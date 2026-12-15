@@ -18,8 +18,7 @@
     "resources": {
       "resources/launch.cjs": "launch.cjs",
       "resources/runtime.tar": "runtime.tar",
-      "resources/runtime.sha256": "runtime.sha256",
-      "resources/MacOS/": "MacOS/"
+      "resources/runtime.sha256": "runtime.sha256"
     },
     "macOS": {
       "minimumSystemVersion": "12.0",
