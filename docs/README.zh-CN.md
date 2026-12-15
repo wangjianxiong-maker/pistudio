@@ -6,10 +6,6 @@
 
 **[在线体验演示 →](https://wangjianxiong-maker.github.io/pistudio/)**：真实的 PiStudio 界面直接在浏览器里运行，带有示例会话、文件和模型。无需安装；回复都是预设内容，不会调用任何模型。
 
-中文微信群：请查看 [GitHub Discussions 帖子](https://github.com/wangjianxiong-maker/pistudio/discussions/271)。
-
-![PiStudio 展示包含结构化 Markdown、工具调用和项目导航的 pi 会话](https://raw.githubusercontent.com/wangjianxiong-maker/pistudio/main/docs/screenshot2.png)
-
 ## 功能
 
 - **会话工作区**：按项目查找、继续、重命名、导出和删除对话，并查看运行状态、上下文占用、花费和压缩信息。
@@ -126,8 +122,8 @@ npx pistudio@latest
 - **扩展的网页卡片**：pi 扩展可以把它的工具调用和命令画成聊天里或侧边标签页里的卡片，在 pi CLI 里仍是原来的 TUI。装上两个示例，再开一个新会话，它会提示你试什么：
 
   ```bash
-  pi install npm:@agegr/pi-ask-user
-  pi install npm:@agegr/pi-tic-tac-toe
+  pi install ./examples/pi-ask-user
+  pi install ./examples/pi-tic-tac-toe
   ```
 
   `/ask-user-demo` 让 agent 用卡片问你几道选择题；`/tic-tac-toe` 打开一个和 agent 对弈的棋盘。自己写一个：见 [Integration Hooks](./integrations.md#web-cards-for-extension-tools-and-commands)。

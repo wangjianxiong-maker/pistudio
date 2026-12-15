@@ -14,10 +14,10 @@ tool's card.
 ## Install
 
 ```bash
-pi install npm:@agegr/pi-tic-tac-toe
+pi install ./examples/pi-tic-tac-toe
 ```
 
-Or in PiStudio: Settings › Plugins, add `npm:@agegr/pi-tic-tac-toe`. Start a new
+Or in PiStudio: Settings › Plugins, add `npm:@wangjianxiong-maker/pi-tic-tac-toe`. Start a new
 session (the first one says this once) and run `/tic-tac-toe`. You are X and go
 first; the board keeps the score until it closes. If the agent's turn ends
 without a move (Stop, or it answered in words), the board offers to ask again.

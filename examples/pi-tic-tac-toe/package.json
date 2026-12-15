@@ -1,5 +1,5 @@
 {
-  "name": "@agegr/pi-tic-tac-toe",
+  "name": "@wangjianxiong-maker/pi-tic-tac-toe",
   "version": "0.1.0",
   "description": "Tic-tac-toe against the agent for pi: a board a command keeps open, drawn as a card in a PiStudio tab",
   "type": "module",

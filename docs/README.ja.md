@@ -6,8 +6,6 @@
 
 **[インタラクティブデモを試す →](https://wangjianxiong-maker.github.io/pistudio/)**：実際の PiStudio UI がブラウザー内だけで動作し、サンプルのセッション、ファイル、モデルを確認できます。インストールは不要です。返信はあらかじめ用意された内容で、モデルは呼び出しません。
 
-![構造化された Markdown、ツール呼び出し、プロジェクトナビゲーションとともに pi セッションを表示する PiStudio](https://raw.githubusercontent.com/wangjianxiong-maker/pistudio/main/docs/screenshot2.png)
-
 ## 機能
 
 - **セッションワークスペース**：プロジェクトごとに会話を閲覧、再開、名前変更、エクスポート、削除し、実行状態、コンテキスト使用量、コスト、コンパクション情報を確認できます。
@@ -124,8 +122,8 @@ npx pistudio@latest
 - **拡張機能の Web カード**：pi 拡張機能はツール呼び出しやコマンドを、チャット内やサイドのタブにカードとして描けます。pi CLI では従来どおり TUI です。2 つの例をインストールして新しいセッションを開くと、何を試せばよいか表示されます：
 
   ```bash
-  pi install npm:@agegr/pi-ask-user
-  pi install npm:@agegr/pi-tic-tac-toe
+  pi install ./examples/pi-ask-user
+  pi install ./examples/pi-tic-tac-toe
   ```
 
   `/ask-user-demo` ではエージェントがカードで選択式の質問をし、`/tic-tac-toe` ではエージェントと対戦する盤面が開きます。自作するには [Integration Hooks](./integrations.md#web-cards-for-extension-tools-and-commands) を参照してください。

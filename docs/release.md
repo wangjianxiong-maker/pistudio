@@ -275,11 +275,11 @@ Expected:
 
 ## Example Packages
 
-The two web card examples are published to npm from their folders, so a user who installed PiStudio from npm can try them with one `pi install`: `@agegr/pi-ask-user` (`examples/pi-ask-user`) and `@agegr/pi-tic-tac-toe` (`examples/pi-tic-tac-toe`). They are not part of a PiStudio release and have their own versions. Publish one by hand, with npm's 2FA prompt, only when its folder changed since its last version.
+The two web card examples are published to npm from their folders, so a user who installed PiStudio from npm can try them with one `pi install`: `@wangjianxiong-maker/pi-ask-user` (`examples/pi-ask-user`) and `@wangjianxiong-maker/pi-tic-tac-toe` (`examples/pi-tic-tac-toe`). They are not part of a PiStudio release and have their own versions. Publish one by hand, with npm's 2FA prompt, only when its folder changed since its last version.
 
 ```bash
 cd examples/pi-ask-user          # or examples/pi-tic-tac-toe
-npm view @agegr/pi-ask-user version --registry https://registry.npmjs.org/   # the last published version (E404 before the first)
+npm view @wangjianxiong-maker/pi-ask-user version --registry https://registry.npmjs.org/   # the last published version (E404 before the first)
 npm version patch --no-git-tag-version                                         # not for the first publish, which is 0.1.0
 npm pack --dry-run                                                             # the files: extension, TUI, first-run hint, web card, README
 npm publish
@@ -288,5 +288,5 @@ npm publish
 Commit the version bump on `main` with the change it publishes. Check it from a scratch agent dir, which leaves your own pi setup alone:
 
 ```bash
-PI_CODING_AGENT_DIR=$(mktemp -d) pi install npm:@agegr/pi-ask-user
+PI_CODING_AGENT_DIR=$(mktemp -d) pi install ./examples/pi-ask-user
 ```

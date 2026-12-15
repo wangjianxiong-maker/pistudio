@@ -6,8 +6,6 @@ Local browser UI for the [pi coding agent](https://github.com/earendil-works/pi)
 
 **[Try the interactive demo →](https://wangjianxiong-maker.github.io/pistudio/)** The real PiStudio UI runs entirely in your browser, with sample sessions, files and models. There is nothing to install; replies are pre-written and no model is called.
 
-![PiStudio displaying a pi session with structured Markdown, tool calls, and project navigation](https://raw.githubusercontent.com/wangjianxiong-maker/pistudio/main/docs/screenshot2.png)
-
 ## Features
 
 - **Session workspace**: browse, resume, rename, export, and delete conversations grouped by project, with running state, context usage, cost, and compaction details.
@@ -125,8 +123,8 @@ npx pistudio@latest
 - **Web cards for extensions**: a pi extension can draw its tool calls and commands as cards in the chat or a side tab, and keeps its TUI in the pi CLI. Try the two examples, then start a new session; it tells you what to run:
 
   ```bash
-  pi install npm:@agegr/pi-ask-user
-  pi install npm:@agegr/pi-tic-tac-toe
+  pi install ./examples/pi-ask-user
+  pi install ./examples/pi-tic-tac-toe
   ```
 
   `/ask-user-demo` has the agent ask you multiple-choice questions in a card; `/tic-tac-toe` opens a board you play against the agent. Writing your own: [Integration Hooks](./docs/integrations.md#web-cards-for-extension-tools-and-commands).

@@ -1,5 +1,5 @@
 {
-  "name": "@agegr/pi-ask-user",
+  "name": "@wangjianxiong-maker/pi-ask-user",
   "version": "0.1.0",
   "description": "An ask_user tool for pi: up to four multiple-choice questions, drawn as a card in PiStudio",
   "type": "module",

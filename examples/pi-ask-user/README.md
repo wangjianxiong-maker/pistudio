@@ -12,10 +12,10 @@ extension, and falls back to that questionnaire if the card cannot load.
 ## Install
 
 ```bash
-pi install npm:@agegr/pi-ask-user
+pi install ./examples/pi-ask-user
 ```
 
-Or in PiStudio: Settings › Plugins, add `npm:@agegr/pi-ask-user`. Then start a
+Or in PiStudio: Settings › Plugins, add `npm:@wangjianxiong-maker/pi-ask-user`. Then start a
 new session. The first one after install says what to try, once:
 
 ```text
