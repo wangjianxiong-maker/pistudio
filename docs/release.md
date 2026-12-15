@@ -1,10 +1,18 @@
 # Release Checklist
 
-This repo publishes three artifacts for each release:
+This repo publishes four artifacts for each release, all from the same `v*` tag
+pushed to `.github/workflows/publish.yml`:
 
-- npm package: `pistudio`, published by GitHub Actions (`.github/workflows/publish.yml`) when a `v*` tag is pushed
-- Docker image: `ghcr.io/wangjianxiong-maker/pistudio`, tagged `<version>`, `<major>.<minor>` and `latest`, published by the same workflow on the same tag (see [docker.md](./docker.md))
-- GitHub Release: `wangjianxiong-maker/pistudio`
+- npm package: `@wangjianxiong/pistudio`
+- Docker image: `ghcr.io/wangjianxiong-maker/pistudio`, tagged `<version>`, `<major>.<minor>` and `latest` (see [docker.md](./docker.md))
+- desktop app: the macOS `.dmg` (Apple Silicon) and the Windows `.exe` installer, built on `macos-14` and `windows-latest` from the Tauri project in `packaging/desktop`
+- GitHub Release: `wangjianxiong-maker/pistudio`, created by the workflow once npm, the image and both installers are through, with the two installers attached
+
+The desktop job bundles an official Node 22 build for its platform, packs the
+standalone Next server into `runtime.tar` (its sha256 names the cache directory
+the app unpacks to), and lets Tauri sign the bundle ad hoc on macOS; the Windows
+installer uses NSIS. A platform whose installer fails fails the run, and the
+Release job never runs.
 
 Use this checklist from a clean `main` checkout.
 
@@ -205,16 +213,14 @@ Prepared from commits in `v<previous>..v<version>`.
 - Published npm package `pistudio@<version>`.
 ```
 
-## 5. Create or Update the GitHub Release
+## 5. Review the GitHub Release the workflow created
 
-Create a new release:
+The `release` job creates the release for the tag you pushed and attaches the
+two installers. Check it, then edit the notes (the workflow's generated ones
+only list commits):
 
 ```bash
-gh release create v<version> \
-  --repo wangjianxiong-maker/pistudio \
-  --verify-tag \
-  --title "v<version>" \
-  --notes-file "$NOTES"
+gh release view v<version> --repo wangjianxiong-maker/pistudio
 ```
 
 If the release already exists and only the notes need updating:
