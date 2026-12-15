@@ -4,8 +4,6 @@
 
 Local browser UI for the [pi coding agent](https://github.com/earendil-works/pi). PiStudio uses the same local configuration and session files as pi, so you can browse and resume conversations, run agent turns, configure models and resources, and inspect project files from a browser.
 
-**[Try the interactive demo →](https://wangjianxiong-maker.github.io/pistudio/)** The real PiStudio UI runs entirely in your browser, with sample sessions, files and models. There is nothing to install; replies are pre-written and no model is called.
-
 ## Features
 
 - **Session workspace**: sessions grouped by project, with running state, context usage, cost and compaction details; rename, export, archive, delete.
@@ -171,7 +169,6 @@ lib/             Session, agent, model, file, Git, and security logic
 public/          Static assets and PWA files
 bin/             npm CLI entrypoint and launch option parsing
 docs/            Focused user and contributor guides
-demo/            Static browser demo published to GitHub Pages (see demo/README.md)
 ```
 
 See [AGENTS.md](./AGENTS.md) for the architecture notes, API routes and topic notes.
