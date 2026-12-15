@@ -8,15 +8,15 @@ import test, { after } from "node:test";
 import { ProjectTrustStore } from "@earendil-works/pi-coding-agent";
 import { createJiti } from "jiti";
 
-const root = realpathSync(await mkdtemp(join(tmpdir(), "pi-web-mcp-route-")));
+const root = realpathSync(await mkdtemp(join(tmpdir(), "pistudio-mcp-route-")));
 const agentDir = join(root, "agent");
 const workspace = join(root, "workspace");
 const cwd = join(workspace, "project");
 const outside = join(root, "outside");
 const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
-const previousDisable = process.env.PI_WEB_DISABLE_MCP;
+const previousDisable = process.env.PI_STUDIO_DISABLE_MCP;
 process.env.PI_CODING_AGENT_DIR = agentDir;
-delete process.env.PI_WEB_DISABLE_MCP;
+delete process.env.PI_STUDIO_DISABLE_MCP;
 await mkdir(agentDir, { recursive: true });
 await mkdir(join(cwd, ".pi"), { recursive: true });
 await mkdir(outside, { recursive: true });
@@ -29,8 +29,8 @@ allowFileRoot(cwd);
 after(async () => {
   if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
   else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
-  if (previousDisable === undefined) delete process.env.PI_WEB_DISABLE_MCP;
-  else process.env.PI_WEB_DISABLE_MCP = previousDisable;
+  if (previousDisable === undefined) delete process.env.PI_STUDIO_DISABLE_MCP;
+  else process.env.PI_STUDIO_DISABLE_MCP = previousDisable;
   await rm(root, { recursive: true, force: true });
 });
 
@@ -122,16 +122,16 @@ test("a cwd outside the allowed folders, relative, with .., or not a folder is r
   assert.deepEqual(await get(forCwd(projectPath)), { status: 400, body: { error: "cwd must be a directory", reason: "cwd-not-directory" } });
 });
 
-test("PI_WEB_DISABLE_MCP and -builtin:mcp turn MCP off with a reason, and the servers are still listed", async (t) => {
+test("PI_STUDIO_DISABLE_MCP and -builtin:mcp turn MCP off with a reason, and the servers are still listed", async (t) => {
   t.after(async () => {
-    delete process.env.PI_WEB_DISABLE_MCP;
+    delete process.env.PI_STUDIO_DISABLE_MCP;
     await rm(settingsPath, { force: true });
   });
-  process.env.PI_WEB_DISABLE_MCP = "1";
+  process.env.PI_STUDIO_DISABLE_MCP = "1";
   let { body } = await get();
-  assert.deepEqual(body.mcp, { available: false, reason: "operator-disabled", error: "PI_WEB_DISABLE_MCP is set" });
+  assert.deepEqual(body.mcp, { available: false, reason: "operator-disabled", error: "PI_STUDIO_DISABLE_MCP is set" });
   assert.deepEqual(body.servers.map((server) => server.name), ["docs", "shared"]);
-  delete process.env.PI_WEB_DISABLE_MCP;
+  delete process.env.PI_STUDIO_DISABLE_MCP;
 
   await writeFile(settingsPath, JSON.stringify({ extensions: ["-builtin:mcp", "-builtin:codemode"] }));
   ({ body } = await get());
@@ -202,7 +202,7 @@ test("Code mode reports the global preference and a self-test nobody has run yet
     builtinDisabled: false,
     preference: "automatic",
     mode: { settingsPath, value: "on" },
-    inlineBudget: { settingsPath, default: 3000, max: 1_000_000 },
+    inlineBudget: { settingsPath, default: 0, max: 1_000_000 },
   });
 
   await writeFile(settingsPath, JSON.stringify({ defaultTools: ["+codemode"] }));
@@ -234,7 +234,7 @@ test("the inline budget is reported as sessions read it, with a trusted project'
     assert.equal(status, 200);
     return body.codemode.inlineBudget;
   };
-  const limits = { settingsPath, default: 3000, max: 1_000_000 };
+  const limits = { settingsPath, default: 0, max: 1_000_000 };
 
   // A malformed defaultTools leaves the budget readable.
   await writeFile(settingsPath, JSON.stringify({ defaultTools: "codemode", codemode: { mode: "on", inlineBudget: 1200 } }));
