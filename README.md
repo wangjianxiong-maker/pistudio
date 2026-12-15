@@ -37,7 +37,7 @@ node --version
 然后直接运行：
 
 ```bash
-npx pistudio@latest
+npx @wangjianxiong/pistudio@latest
 ```
 
 CLI 会在服务器就绪后打开浏览器。如果没打开，访问 [http://127.0.0.1:30141](http://127.0.0.1:30141)。默认只监听 `127.0.0.1`。
@@ -47,7 +47,7 @@ CLI 会在服务器就绪后打开浏览器。如果没打开，访问 [http://1
 全局安装命令：
 
 ```bash
-npm install -g pistudio@latest
+npm install -g @wangjianxiong/pistudio@latest
 pistudio
 ```
 
@@ -61,7 +61,7 @@ pistudio open [--port N]  # 在浏览器里打开一个服务
 pistudio update [--check] # 更新全局安装
 ```
 
-更新时先 `pistudio stop`，再 `pistudio update`（或重新执行安装命令）。卸载用 `npm uninstall -g pistudio`。
+更新时先 `pistudio stop`，再 `pistudio update`（或重新执行安装命令）。卸载用 `npm uninstall -g @wangjianxiong/pistudio`。
 
 ## 配置
 
@@ -115,7 +115,7 @@ PI_STUDIO_PASSWORD='your-long-random-password' pistudio --hostname 0.0.0.0
 HTTP_PROXY=http://127.0.0.1:7890 \
 HTTPS_PROXY=http://127.0.0.1:7890 \
 NO_PROXY=localhost,127.0.0.1 \
-npx pistudio@latest
+npx @wangjianxiong/pistudio@latest
 ```
 
 Windows PowerShell：
@@ -124,7 +124,7 @@ Windows PowerShell：
 $env:HTTP_PROXY = "http://127.0.0.1:7890"
 $env:HTTPS_PROXY = "http://127.0.0.1:7890"
 $env:NO_PROXY = "localhost,127.0.0.1"
-npx pistudio@latest
+npx @wangjianxiong/pistudio@latest
 ```
 
 ## 说明

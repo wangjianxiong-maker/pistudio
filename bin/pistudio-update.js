@@ -7,9 +7,13 @@ const fs = require("fs");
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const path = require("path");
 
-const NPM_LATEST_URL = "https://registry.npmjs.org/pistudio/latest";
+// The published package name, scoped: `pistudio` alone is too close to the
+// existing `pi-studio` for npm to accept it.
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const PACKAGE_NAME = require("../package.json").name;
+const NPM_LATEST_URL = `https://registry.npmjs.org/${encodeURIComponent(PACKAGE_NAME)}/latest`;
 const FETCH_TIMEOUT_MS = 10_000;
-const MANUAL_COMMAND = "npm install -g pistudio@latest";
+const MANUAL_COMMAND = `npm install -g ${PACKAGE_NAME}@latest`;
 
 // Port of lib/app-update.ts (bin cannot import TypeScript).
 function parseStableVersion(version) {
@@ -64,16 +68,14 @@ function realpathOrSelf(target, realpath = fs.realpathSync) {
   }
 }
 
-// "global": pkgDir is <npm root -g>/pistudio; "npx": an npx cache; else "other".
+// "global": pkgDir is <npm root -g>/<PACKAGE_NAME>; "npx": an npx cache; else "other".
 function getInstallKind({ pkgDir, npmRoot, realpath = fs.realpathSync }) {
   const realPkgDir = realpathOrSelf(pkgDir, realpath);
   if (realPkgDir.split(/[\\/]/).includes("_npx")) return "npx";
   if (!npmRoot) return "other";
-  // `pistudio` is unscoped, so the package folder sits directly under the global root.
-  const inGlobalRoot =
-    path.basename(realPkgDir) === "pistudio" &&
-    realpathOrSelf(path.dirname(realPkgDir), realpath) === realpathOrSelf(npmRoot, realpath);
-  return inGlobalRoot ? "global" : "other";
+  // A scoped name is two path segments under the global root.
+  const expected = path.join(realpathOrSelf(npmRoot, realpath), ...PACKAGE_NAME.split("/"));
+  return realPkgDir === expected ? "global" : "other";
 }
 
 function getGlobalNpmRoot() {
@@ -87,7 +89,7 @@ function getGlobalNpmRoot() {
 }
 
 function runNpmInstall(version) {
-  const invocation = findNpmInvocation(["install", "-g", `pistudio@${version}`]);
+  const invocation = findNpmInvocation(["install", "-g", `${PACKAGE_NAME}@${version}`]);
   if (!invocation) return null;
   const result = spawnSync(invocation.command, invocation.args, { stdio: "inherit" });
   return result.status ?? 1;
@@ -129,7 +131,7 @@ async function runUpdate({
 
   const kind = getInstallKind({ pkgDir, npmRoot: getNpmRoot(), realpath });
   if (kind === "npx") {
-    error("This pistudio runs from the npx cache. Run `npx pistudio@latest` instead.");
+    error(`This pistudio runs from the npx cache. Run \`npx ${PACKAGE_NAME}@latest\` instead.`);
     return 1;
   }
   if (kind !== "global") {
