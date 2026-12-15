@@ -188,7 +188,9 @@ jobs:
             packaging/desktop/target/**/bundle/**/*.exe
 
   release:
-    needs: [npm, container, desktop]
+    # The installers are the release's own assets; npm and the image publish in
+    # parallel, so a registry hiccup does not cost the tag its release.
+    needs: [desktop]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
