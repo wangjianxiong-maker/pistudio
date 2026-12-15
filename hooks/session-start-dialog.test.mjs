@@ -37,7 +37,10 @@ function setup(props = {}) {
   globalThis.fetch = async (url, init = {}) => {
     const command = init.body ? JSON.parse(init.body) : null;
     if (url.startsWith("/api/models")) return json({ models: {}, modelList: [] });
-    if (url === "/api/agent/new") return json({ sessionId: "s1", model: { provider: "p", modelId: "before" }, thinkingLevel: "low" });
+    if (url === "/api/agent/new") {
+      assert.equal(Object.hasOwn(command, "toolNames"), false, "the server chooses defaultTools");
+      return json({ sessionId: "s1", model: { provider: "p", modelId: "before" }, thinkingLevel: "low" });
+    }
     if (url.startsWith("/api/agent/") && command) {
       commands.push(`${url.slice("/api/agent/".length)} ${command.type}`);
       if (command.type === "get_commands" || command.type === "get_state") {

@@ -5,11 +5,11 @@ import { dirname, extname, isAbsolute, relative, resolve } from "node:path";
 // Web plugins (ADR 0008): a pi extension registers a browser card for one of its tools
 // with a message on pi's event bus, and hands a `ctx.ui.custom` request to that card with
 // another. A command's `custom()` names its card in the claim itself. Nothing here is a
-// pi-web setting: a card exists only where pi registered the tool or command, and its module
+// pistudio setting: a card exists only where pi registered the tool or command, and its module
 // is read from inside that tool's or command's own folder.
 
-export const WEB_CARD_CHANNEL = "pi-web/v1/tool-card";
-export const WEB_CLAIM_CHANNEL = "pi-web/v1/claim-ui";
+export const WEB_CARD_CHANNEL = "pistudio/v1/tool-card";
+export const WEB_CLAIM_CHANNEL = "pistudio/v1/claim-ui";
 
 /** A card module is one self-contained file; bigger than this is refused. */
 export const WEB_CARD_MAX_BYTES = 2 * 1024 * 1024;
@@ -38,7 +38,7 @@ export type WebCard = WebCardModuleRef & { tool: string };
 export type WebCardPlacement = "float" | "panel";
 
 /**
- * `pi-web/v1/claim-ui`. A tool's call names the call, whose tool registered the card. A
+ * `pistudio/v1/claim-ui`. A tool's call names the call, whose tool registered the card. A
  * command's `custom()` names its card's module and placement, and hands over two functions
  * on pi's in-process bus: `props()`, the JSON its card draws, and `onMessage`, what the card
  * sends back.
@@ -191,12 +191,12 @@ export function resolveWebCardModule(sourceInfo: unknown, entry: string): WebCar
 }
 
 declare global {
-  var __piWebCardsByCwd: Map<string, Map<string, WebCard>> | undefined;
+  var __piStudioCardsByCwd: Map<string, Map<string, WebCard>> | undefined;
 }
 
 function cardsByCwd(): Map<string, Map<string, WebCard>> {
-  globalThis.__piWebCardsByCwd ??= new Map();
-  return globalThis.__piWebCardsByCwd;
+  globalThis.__piStudioCardsByCwd ??= new Map();
+  return globalThis.__piStudioCardsByCwd;
 }
 
 /**

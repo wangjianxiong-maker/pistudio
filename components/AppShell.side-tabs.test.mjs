@@ -1,3 +1,4 @@
+import { mountPanelSwitch } from "./panel-switch-fixture.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { stripTypeScriptTypes } from "node:module";
@@ -81,33 +82,47 @@ test("two unnamed side tabs match the Agents list regardless of open order", () 
   assert.deepEqual(Array.from(context.tabs, (tab) => tab.label), ["Side chat 2", "Side chat 1"]);
 });
 
-test("a project switch still drops subagent tabs but saves the current side tabs", () => {
-  const start = source.indexOf("  const changeFileWorkspace = useCallback(");
-  const end = source.indexOf("  // Same @mention format", start);
-  assert.ok(start !== -1 && end > start);
+test("two conversations in one folder restore independent panels, subagents and tab order", () => {
   const store = new Map();
   const context = vm.createContext({
-    useCallback: (callback) => callback,
-    activeFileTabId: "agent:side-a",
-    agentTabs: [
-      { sessionId: "side-a", label: "A", side: true },
-      { sessionId: "child-a", label: "Plan" },
-    ],
-    fileTabs: [], rightPanelOpen: true,
-    fileWorkspaceStatesRef: { current: new Map() },
-    fileWorkspaceGenerationRef: { current: 0 },
-    sideTabsReadyRef: { current: true },
-    sideTabOwnerRef: { current: "main-a" },
+    selectedSession: { id: "main-a" }, sessionKey: 1, activeCwd: "/shared",
+    activeFileTabId: "file:/shared/file.md", fileTabs: [{ id: "file:/shared/file.md" }],
+    rightPanelOpen: true, rightPanelExpanded: true, rightFilesTabOpen: true,
+    panelTabOrder: ["agent:child-a", "file:/shared/file.md"], recentClosedTabs: [{ id: "last-a" }],
+    agentTabs: [{ sessionId: "side-a", side: true }, { sessionId: "child-a" }],
+    terminalTabs: [{ id: "shell-a", cwd: "/shared" }],
+    sideTabsReadyRef: { current: true }, sideTabOwnerRef: { current: "main-a" },
     sideTabsSavedOnWorkspaceSwitchRef: { current: false },
-    switchFileWorkspace: () => ({ tabs: [], activeTabId: null, open: false }),
-    rememberSideTabs(key) { store.set(key, context.agentTabs.filter((tab) => tab.side)); },
-    setFileWorkspaceGeneration() {}, setFileTabs() {}, setKeptFileTabIds() {},
-    setAgentTabs(update) { context.agentTabs = update(context.agentTabs); },
-    setActiveFileTabId(value) { context.activeFileTabId = value; },
-    setRightPanelOpen(value) { context.rightPanelOpen = value; },
+    rememberSideTabs(key) { store.set(key, context.agentTabs.filter(tab => tab.side)); },
   });
-  vm.runInContext(`${stripTypeScriptTypes(source.slice(start, end))}\nchangeFileWorkspace("/a", "/b")`, context);
-  assert.deepEqual(Array.from(context.agentTabs, (tab) => tab.sessionId), ["side-a"]);
-  assert.deepEqual(Array.from(store.get("main-a"), (tab) => tab.sessionId), ["side-a"]);
+  const commit = mountPanelSwitch(context);
+  const pick = id => { context.selectedSession = { id }; context.sessionKey++; commit(); };
+  pick("main-b");
+  assert.equal(context.rightPanelOpen, false);
+  assert.equal(context.fileTabs.length + context.terminalTabs.length + context.recentClosedTabs.length, 0);
+  assert.deepEqual(Array.from(context.agentTabs, tab => tab.sessionId), ["side-a"]);
+  assert.equal(store.get("main-a")[0].sessionId, "side-a");
   assert.equal(context.sideTabsSavedOnWorkspaceSwitchRef.current, true);
+  context.activeFileTabId = "mcp-app:main-b:excalidraw";
+  pick("main-a");
+  assert.equal(context.activeFileTabId, "file:/shared/file.md");
+  assert.equal(context.rightPanelOpen && context.rightPanelExpanded && context.rightFilesTabOpen, true);
+  assert.equal(context.panelTabOrder[0], "agent:child-a");
+  assert.equal(context.recentClosedTabs[0].id, "last-a");
+  assert.equal(context.terminalTabs[0].restored, true);
+  assert.equal(context.agentTabs[0].sessionId, "child-a");
+  pick("main-b");
+  assert.equal(context.activeFileTabId, "mcp-app:main-b:excalidraw");
+  assert.equal(context.rightPanelOpen, false);
+});
+
+test("promoting a draft preserves its active canvas without switching conversations", () => {
+  const context = vm.createContext({ selectedSession: null, newSessionDraftId: "draft", sessionKey: 5,
+    activeFileTabId: "mcp-app:real:excalidraw", rightPanelOpen: true, fileTabs: [] });
+  const commit = mountPanelSwitch(context);
+  context.selectedSession = { id: "real" };
+  commit();
+  assert.equal(context.activeFileTabId, "mcp-app:real:excalidraw");
+  assert.equal(context.rightPanelOpen, true);
+  assert.equal(context.fileWorkspaceGenerationRef.current, 0);
 });

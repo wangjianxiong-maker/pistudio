@@ -19,7 +19,6 @@ import {
 import {
   ConfigAddSourcePanel,
   ConfigButton,
-  ConfigDetail,
   ConfigDetailActions,
   ConfigDetailGrid,
   ConfigDetailGridRow,
@@ -27,27 +26,23 @@ import {
   ConfigDetailHeaderInfo,
   ConfigDetailStack,
   ConfigDetailTitle,
-  ConfigEmptyState,
-  ConfigFooter,
   ConfigFooterStatus,
-  ConfigListAction,
   ConfigPanelShell,
   ConfigSaveTarget,
   ConfigScopeTag,
-  ConfigSidebar,
-  ConfigSidebarGroupLabel,
   ConfigSidebarGroupStatus,
   ConfigSidebarGroupSwitch,
-  ConfigSidebarItem,
-  ConfigSidebarList,
-  ConfigSidebarText,
   ConfigSectionTitle,
-  ConfigSplitView,
-  ConfigStatusDot,
   ConfigSwitch,
   ConfigTrustNotice,
 } from "./SettingsUi";
 import { itemsToSwitch, projectTrustReloadKey, scopeLabel } from "./settings-ui-helpers";
+import {
+  PluginScopeMenu,
+  buildScopeProjectOptions,
+  type PluginScopeProjectOption,
+} from "./PluginScopeMenu";
+import { listStyles } from "./settings-resource-classes";
 import type { Translate } from "@/lib/i18n/types";
 import { readJsonOrThrow } from "@/lib/fetch-json";
 import { errorMessage } from "@/lib/errors";
@@ -558,6 +553,7 @@ function StandaloneExtensionDetail({ extension }: { extension: PluginStandaloneE
 
 export function PluginsConfig({
   cwd,
+  projects = [],
   sessionId,
   onClose,
   onReloaded,
@@ -565,6 +561,7 @@ export function PluginsConfig({
   trust,
 }: {
   cwd: string;
+  projects?: readonly PluginScopeProjectOption[];
   sessionId: string | null;
   onClose: () => void;
   onReloaded?: () => void;
@@ -573,11 +570,25 @@ export function PluginsConfig({
   trust?: ProjectTrustStatus | null;
 }) {
   const { t } = useI18n();
+  const projectOptions = useMemo(
+    () => buildScopeProjectOptions(cwd, projects),
+    [cwd, projects],
+  );
+  const [selectedScopeKey, setSelectedScopeKey] = useState<string>("user");
+  useEffect(() => {
+    if (selectedScopeKey !== "user" && !projectOptions.some((p) => p.cwd === selectedScopeKey)) {
+      setSelectedScopeKey("user");
+    }
+  }, [selectedScopeKey, projectOptions]);
+  const isUserView = selectedScopeKey === "user";
+  const effectiveCwd = isUserView ? cwd : selectedScopeKey;
+
   const [data, setData] = useState<PluginsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [selected, setSelected] = useState<string | null>(() => getLastSettingsSelection("plugins", cwd));
-  const [addMode, setAddMode] = useState(false);
+  const [selected, setSelected] = useState<string | null>(() => getLastSettingsSelection("plugins", effectiveCwd));
+  const [viewMode, setViewMode] = useState<"list" | "detail" | "add">("list");
+  const [searchQuery, setSearchQuery] = useState("");
   const [installSource, setInstallSource] = useState("");
   const [installScope, setInstallScope] = useState<PluginScope>("global");
   const [busyKey, setBusyKey] = useState<string | null>(null);
@@ -591,27 +602,45 @@ export function PluginsConfig({
   const [updateError, setUpdateError] = useState<string | null>(null);
   const [updatingAll, setUpdatingAll] = useState(false);
 
-  const packages = useMemo(() => data?.packages ?? [], [data?.packages]);
-  const standaloneExtensions = useMemo(() => data?.standaloneExtensions ?? [], [data?.standaloneExtensions]);
+  const packages = useMemo(() => {
+    const all = data?.packages ?? [];
+    return isUserView ? all.filter((pkg) => pkg.scope === "global") : all;
+  }, [data?.packages, isUserView]);
+  const standaloneExtensions = useMemo(() => {
+    const all = data?.standaloneExtensions ?? [];
+    return isUserView ? all.filter((ext) => ext.scope !== "project") : all;
+  }, [data?.standaloneExtensions, isUserView]);
   const selectedPackage = packages.find((pkg) => packageKey(pkg) === selected) ?? null;
   const selectedExtension = standaloneExtensions.find((extension) => extensionKey(extension) === selected) ?? null;
   const projectResourcesLoaded = data?.projectResourcesLoaded ?? true;
 
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const visibleExtensions = useMemo(() => {
+    if (!normalizedQuery) return standaloneExtensions;
+    return standaloneExtensions.filter((ext) =>
+      `${ext.name} ${ext.path}`.toLowerCase().includes(normalizedQuery),
+    );
+  }, [standaloneExtensions, normalizedQuery]);
+
   const groupedPackages = useMemo(() => {
+    const filtered = normalizedQuery
+      ? packages.filter((pkg) =>
+          `${pkg.packageName ?? ""} ${pkg.source} ${pkg.description ?? ""}`.toLowerCase().includes(normalizedQuery),
+        )
+      : packages;
     return (["project", "global"] as PluginScope[])
-      .map((scope) => ({ scope, packages: packages.filter((pkg) => pkg.scope === scope) }))
+      .map((scope) => ({ scope, packages: filtered.filter((pkg) => pkg.scope === scope) }))
       .filter((group) => group.packages.length > 0);
-  }, [packages]);
+  }, [packages, normalizedQuery]);
 
   const loadPlugins = useCallback(async () => {
     setLoading(true);
     setError(null);
     setGroupStatus(null);
     try {
-      const res = await fetch(`/api/plugins?cwd=${encodeURIComponent(cwd)}`);
+      const res = await fetch(`/api/plugins?cwd=${encodeURIComponent(effectiveCwd)}`);
       const next = await readJsonOrThrow<PluginsResponse>(res);
       setData(next);
-      setAddMode((current) => (next.packages.length === 0 && next.standaloneExtensions.length === 0) || current);
       setSelected((current) => {
         if (current && (
           next.packages.some((pkg) => packageKey(pkg) === current)
@@ -628,19 +657,14 @@ export function PluginsConfig({
     } finally {
       setLoading(false);
     }
-  }, [cwd]);
+  }, [effectiveCwd]);
 
   useEffect(() => {
     setUpdateStatuses({});
     setUpdateError(null);
     void loadPlugins();
-  }, [cwd]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [effectiveCwd]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Whether project packages load, and the Project scope can be chosen, follows
-  // the folder's trust, which can change while this section stays mounted
-  // (hidden) in Settings: trusting from Settings › MCP. A new decision loads the
-  // list again in place, keeping the selection and any update checks; the first
-  // load is the effect above.
   const trustKey = projectTrustReloadKey(trust);
   const loadedTrustKeyRef = useRef(trustKey);
   useEffect(() => {
@@ -650,8 +674,8 @@ export function PluginsConfig({
   }, [trustKey, loadPlugins]);
 
   useEffect(() => {
-    if (selected) setLastSettingsSelection("plugins", selected, cwd);
-  }, [cwd, selected]);
+    if (selected) setLastSettingsSelection("plugins", selected, effectiveCwd);
+  }, [effectiveCwd, selected]);
 
   const checkForUpdates = useCallback(async (pkg?: PluginPackageInfo) => {
     const targets = pkg ? [pkg] : packages.filter((item) => item.canCheckForUpdates);
@@ -666,7 +690,7 @@ export function PluginsConfig({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          cwd,
+          cwd: effectiveCwd,
           source: pkg?.source,
           scope: pkg?.scope,
         }),
@@ -689,7 +713,7 @@ export function PluginsConfig({
       });
       if (!pkg) setCheckingAll(false);
     }
-  }, [cwd, packages]);
+  }, [effectiveCwd, packages]);
 
   const updateAllPluginsAction = useCallback(async () => {
     setUpdatingAll(true);
@@ -700,7 +724,7 @@ export function PluginsConfig({
       const res = await fetch("/api/plugins", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "update", cwd }),
+        body: JSON.stringify({ action: "update", cwd: effectiveCwd }),
       });
       const next = await readJsonOrThrow<PluginsResponse>(res);
       setData(next);
@@ -714,7 +738,7 @@ export function PluginsConfig({
     } finally {
       setUpdatingAll(false);
     }
-  }, [cwd, sessionId, t]);
+  }, [effectiveCwd, sessionId, t]);
 
   const runAction = useCallback(async (action: PluginAction, pkg: PluginPackageInfo) => {
     const key = packageKey(pkg);
@@ -726,7 +750,7 @@ export function PluginsConfig({
       const res = await fetch("/api/plugins", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action, source: pkg.source, scope: pkg.scope, cwd }),
+        body: JSON.stringify({ action, source: pkg.source, scope: pkg.scope, cwd: effectiveCwd }),
       });
       const next = await readJsonOrThrow<PluginsResponse>(res);
       setData(next);
@@ -736,7 +760,7 @@ export function PluginsConfig({
           : next.standaloneExtensions[0]
             ? extensionKey(next.standaloneExtensions[0])
             : null);
-        if (next.packages.length === 0 && next.standaloneExtensions.length === 0) setAddMode(true);
+        setViewMode("list");
         setActionMessage(t("i18n.packageRemoved"));
         setUpdateStatuses((current) => {
           const nextStatuses = { ...current };
@@ -764,12 +788,8 @@ export function PluginsConfig({
     } finally {
       setBusyKey(null);
     }
-  }, [cwd, t]);
+  }, [effectiveCwd, t]);
 
-  // Behaves like the package switch, for every package of one scope: the
-  // confirmation appears in the package detail and the session is reloaded by
-  // hand. Packages the route refuses keep their state and are named under the
-  // scope's heading, and so are the filtered packages switching off leaves on.
   const setGroupPackages = useCallback(async (
     scope: PluginScope,
     groupPackages: PluginPackageInfo[],
@@ -790,7 +810,7 @@ export function PluginsConfig({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           action,
-          cwd,
+          cwd: effectiveCwd,
           packages: targets.map(({ source }) => ({ source, scope })),
         }),
       });
@@ -818,7 +838,7 @@ export function PluginsConfig({
     } finally {
       setBusyKey(null);
     }
-  }, [cwd, sessionId, t]);
+  }, [effectiveCwd, sessionId, t]);
 
   const installPlugin = useCallback(async () => {
     const source = normalizePluginSourceInput(installSource).trim();
@@ -833,13 +853,13 @@ export function PluginsConfig({
       const res = await fetch("/api/plugins", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "install", source, scope: installScope, cwd }),
+        body: JSON.stringify({ action: "install", source, scope: installScope, cwd: effectiveCwd }),
       });
       const next = await readJsonOrThrow<PluginsResponse>(res);
       setData(next);
       const installed = findInstalledPackage(next.packages, source, installScope);
       setSelected(installed ? packageKey(installed) : key);
-      setAddMode(false);
+      setViewMode("list");
       setInstallSource("");
       setActionMessage(t("i18n.packageInstalled"));
     } catch (err) {
@@ -847,7 +867,7 @@ export function PluginsConfig({
     } finally {
       setBusyKey(null);
     }
-  }, [cwd, installScope, installSource, t]);
+  }, [effectiveCwd, installScope, installSource, t]);
 
   const reloadSession = useCallback(async () => {
     if (!sessionId) return;
@@ -875,198 +895,332 @@ export function PluginsConfig({
   const footerBusy = loading || busyKey !== null || checkingUpdates.size > 0 || updatingAll;
 
   return (
-    <ConfigPanelShell embedded={embedded} title={t("common.plugins")} subtitle={shortenPath(cwd)} closeLabel={t("i18n.close")} onClose={onClose}>
+    <ConfigPanelShell embedded={embedded} title={t("common.plugins")} subtitle={shortenPath(effectiveCwd)} closeLabel={t("i18n.close")} onClose={onClose}>
+      <div className={`${listStyles.root} scrollbar-subtle`}>
+        <div className={listStyles.inner}>
+          {viewMode === "add" ? (
+            <>
+              <div className={listStyles.detailHeader}>
+                <button type="button" className={listStyles.detailBackBtn} onClick={() => setViewMode("list")}>
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="m15 18-6-6 6-6" />
+                  </svg>
+                  <span>返回插件列表</span>
+                </button>
+                <span className={listStyles.detailTitle}>{t("i18n.addPlugin")}</span>
+              </div>
+              <div className={listStyles.detailCard}>
+                <AddPluginPanel
+                  cwd={effectiveCwd}
+                  source={installSource}
+                  scope={installScope}
+                  projectResourcesLoaded={projectResourcesLoaded}
+                  busy={addBusy}
+                  actionError={actionError}
+                  onSourceChange={setInstallSource}
+                  onScopeChange={setInstallScope}
+                  onInstall={installPlugin}
+                />
+              </div>
+            </>
+          ) : viewMode === "detail" && (selectedExtension || selectedPackage) ? (
+            <>
+              <div className={listStyles.detailHeader}>
+                <button type="button" className={listStyles.detailBackBtn} onClick={() => setViewMode("list")}>
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="m15 18-6-6 6-6" />
+                  </svg>
+                  <span>返回插件列表</span>
+                </button>
+                <span className={listStyles.detailTitle}>
+                  {selectedExtension ? selectedExtension.name : (selectedPackage?.packageName || selectedPackage?.source)}
+                </span>
+              </div>
+              <div className={listStyles.detailCard}>
+                {selectedExtension ? (
+                  <StandaloneExtensionDetail extension={selectedExtension} />
+                ) : selectedPackage ? (
+                  <PackageDetail
+                    key={packageKey(selectedPackage)}
+                    pkg={selectedPackage}
+                    cwd={effectiveCwd}
+                    busyKey={busyKey}
+                    actionError={actionError}
+                    actionMessage={actionMessage}
+                    sessionId={sessionId}
+                    updateStatus={updateStatuses[packageKey(selectedPackage)]}
+                    checkingUpdate={checkingUpdates.has(packageKey(selectedPackage))}
+                    updateError={updateError}
+                    onAction={runAction}
+                    onCheckUpdate={() => void checkForUpdates(selectedPackage)}
+                    onReloadSession={reloadSession}
+                  />
+                ) : null}
+              </div>
+            </>
+          ) : (
+            <>
+              <div className={listStyles.toolbar}>
+                <div className={listStyles.toolbarLeft}>
+                  <PluginScopeMenu
+                    selectedScopeKey={selectedScopeKey}
+                    projects={projectOptions}
+                    onChange={(nextKey) => {
+                      setSelectedScopeKey(nextKey);
+                      setViewMode("list");
+                    }}
+                    disabled={footerBusy}
+                  />
+                </div>
+                <div className={listStyles.toolbarRight}>
+                  <div className={listStyles.searchWrap}>
+                    <span className={listStyles.searchIcon} aria-hidden="true">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                        <circle cx="11" cy="11" r="8" />
+                        <path d="m21 21-4.3-4.3" />
+                      </svg>
+                    </span>
+                    <input
+                      type="text"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder="搜索插件"
+                      aria-label="搜索插件"
+                      className={listStyles.searchInput}
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    className={listStyles.iconBtn}
+                    title={t("i18n.refresh")}
+                    aria-label={t("i18n.refresh")}
+                    disabled={footerBusy}
+                    onClick={() => void loadPlugins()}
+                  >
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+                      <path d="M3 3v5h5" />
+                      <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" />
+                      <path d="M16 16h5v5" />
+                    </svg>
+                  </button>
+                  <button
+                    type="button"
+                    className={listStyles.addBtn}
+                    onClick={() => {
+                      setInstallScope(!isUserView && projectResourcesLoaded ? "project" : "global");
+                      setActionError(null);
+                      setActionMessage(null);
+                      setViewMode("add");
+                    }}
+                  >
+                    <span>+ {t("i18n.addPlugin")}</span>
+                  </button>
+                </div>
+              </div>
 
-        {!projectResourcesLoaded && <ConfigTrustNotice message={t("trust.pluginsNotLoaded")} />}
+              {!isUserView && !projectResourcesLoaded && <ConfigTrustNotice message={t("trust.pluginsNotLoaded")} />}
+              {actionError && <div role="alert" className={listStyles.errorBox}>{actionError}</div>}
 
-        <ConfigSplitView>
-          <ConfigSidebar>
-            <ConfigSidebarList>
               {loading ? (
-                <div className="config-sidebar-message">
-                  {t("i18n.loading")}
-                </div>
+                <div className={listStyles.empty}>{t("i18n.loading")}</div>
               ) : error ? (
-                <div className="config-sidebar-message is-error">
-                  {error}
-                </div>
-              ) : packages.length === 0 && standaloneExtensions.length === 0 ? (
-                <div className="config-sidebar-message is-empty">
-                  {t("i18n.noPlugins")}
+                <div role="alert" className={listStyles.errorBox}>{error}</div>
+              ) : groupedPackages.length === 0 && visibleExtensions.length === 0 ? (
+                <div className={listStyles.empty}>
+                  {normalizedQuery ? "没有匹配的插件" : t("i18n.noPlugins")}
                 </div>
               ) : (
                 <>
-                  {standaloneExtensions.length > 0 && (
-                    <div className="config-sidebar-group">
-                      <ConfigSidebarGroupLabel>{t("i18n.extensions")}</ConfigSidebarGroupLabel>
-                      {standaloneExtensions.map((extension) => {
-                        const key = extensionKey(extension);
-                        return (
-                          <ConfigSidebarItem
-                            key={key}
-                            active={!addMode && selected === key}
-                            title={extension.path}
-                            onClick={() => {
-                              setSelected(key);
-                              setAddMode(false);
-                              setActionError(null);
-                              setActionMessage(null);
-                            }}
-                          >
-                            <ConfigStatusDot active={extension.enabled} />
-                            <ConfigSidebarText className={`is-grow${extension.enabled ? "" : " is-muted"}`}>
-                              {extension.name}
-                            </ConfigSidebarText>
-                          </ConfigSidebarItem>
-                        );
-                      })}
-                    </div>
-                  )}
                   {groupedPackages.map((group) => {
                     const enabledCount = group.packages.filter((pkg) => !pkg.disabled).length;
                     const allEnabled = enabledCount === group.packages.length;
                     return (
-                      <div key={group.scope} className="config-sidebar-group">
-                        <ConfigSidebarGroupLabel
-                          aside={
-                            <ConfigSidebarGroupSwitch
-                              enabled={enabledCount}
-                              total={group.packages.length}
-                              disabled={footerBusy}
-                              loading={busyKey === `bulk:${group.scope}`}
-                              label={t(allEnabled ? "plugins.groupSwitchOn" : "plugins.groupSwitchOff", { group: scopeLabel(group.scope, t) })}
-                              onChange={(enabled) => void setGroupPackages(group.scope, group.packages, enabled)}
-                            />
-                          }
-                        >
-                          {scopeLabel(group.scope, t)}
-                        </ConfigSidebarGroupLabel>
+                      <section key={group.scope} className={listStyles.group}>
+                        <div className={listStyles.groupHeader}>
+                          <h3 className={listStyles.groupTitle}>
+                            <span>{scopeLabel(group.scope, t)}</span>
+                            <span className={listStyles.groupCount}>{group.packages.length}</span>
+                          </h3>
+                          <ConfigSidebarGroupSwitch
+                            enabled={enabledCount}
+                            total={group.packages.length}
+                            disabled={footerBusy}
+                            loading={busyKey === `bulk:${group.scope}`}
+                            label={t(allEnabled ? "plugins.groupSwitchOn" : "plugins.groupSwitchOff", { group: scopeLabel(group.scope, t) })}
+                            onChange={(enabled) => void setGroupPackages(group.scope, group.packages, enabled)}
+                          />
+                        </div>
                         {groupStatus?.scope === group.scope && (
                           <ConfigSidebarGroupStatus error={groupStatus.error} note={groupStatus.note} />
                         )}
-                        {group.packages.map((pkg) => {
-                          const key = packageKey(pkg);
-                          const isSelected = !addMode && selected === key;
+                        <div className={listStyles.list}>
+                          {group.packages.map((pkg) => {
+                            const key = packageKey(pkg);
+                            const enabled = !pkg.disabled;
+                            const hasUpdate = updateStatuses[key]?.state === "update-available";
+                            const pkgBusy = busyKey === `enable:${key}` || busyKey === `disable:${key}`;
+                            const displayName = pkg.packageName || pkg.source;
+                            const desc = pkg.description || `${resourceSummary(pkg, t)} · ${pkg.source}`;
+                            return (
+                              <div
+                                key={key}
+                                role="button"
+                                tabIndex={0}
+                                className={`${listStyles.row}${enabled ? "" : ` ${listStyles.rowMuted}`}`}
+                                onClick={() => {
+                                  setSelected(key);
+                                  setActionError(null);
+                                  setActionMessage(null);
+                                  setViewMode("detail");
+                                }}
+                                onKeyDown={(e) => {
+                                  if (e.key === "Enter" || e.key === " ") {
+                                    e.preventDefault();
+                                    setSelected(key);
+                                    setActionError(null);
+                                    setActionMessage(null);
+                                    setViewMode("detail");
+                                  }
+                                }}
+                              >
+                                <div className={listStyles.rowIconBox} aria-hidden="true">
+                                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                                    <path d="M9 7V2M15 7V2M6 13V8a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v5a6 6 0 0 1-12 0ZM12 19v3" />
+                                  </svg>
+                                  <span
+                                    className={`${listStyles.rowStatusCorner}${
+                                      pkg.status === "loaded"
+                                        ? ` ${listStyles.rowStatusOk}`
+                                        : pkg.status === "installed"
+                                          ? ` ${listStyles.rowStatusWarn}`
+                                          : pkg.status === "missing"
+                                            ? ` ${listStyles.rowStatusError}`
+                                            : ""
+                                    }`}
+                                  />
+                                </div>
+                                <div className={listStyles.rowBody}>
+                                  <div className={listStyles.rowTitleLine}>
+                                    <span className={listStyles.rowTitle}>{displayName}</span>
+                                    {pkg.version && <span className={listStyles.rowBadge}>v{pkg.version}</span>}
+                                    {hasUpdate && (
+                                      <span className={`${listStyles.rowBadge} ${listStyles.rowBadgeAccent}`}>
+                                        {t("i18n.updateAvailable")}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className={listStyles.rowDesc}>{desc}</div>
+                                </div>
+                                <div
+                                  className={listStyles.rowActions}
+                                  onClick={(e) => e.stopPropagation()}
+                                  onKeyDown={(e) => e.stopPropagation()}
+                                >
+                                  <ConfigSwitch
+                                    checked={enabled}
+                                    loading={pkgBusy}
+                                    disabled={footerBusy && !pkgBusy}
+                                    label={enabled ? t("i18n.disablePackage") : t("i18n.enablePackage")}
+                                    onChange={(nextEnabled) => void runAction(nextEnabled ? "enable" : "disable", pkg)}
+                                  />
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </section>
+                    );
+                  })}
+
+                  {visibleExtensions.length > 0 && (
+                    <section className={listStyles.group}>
+                      <div className={listStyles.groupHeader}>
+                        <h3 className={listStyles.groupTitle}>
+                          <span>{t("i18n.extensions")}</span>
+                          <span className={listStyles.groupCount}>{visibleExtensions.length}</span>
+                        </h3>
+                      </div>
+                      <div className={listStyles.list}>
+                        {visibleExtensions.map((extension) => {
+                          const key = extensionKey(extension);
                           return (
-                            <ConfigSidebarItem
+                            <div
                               key={key}
-                              active={isSelected}
-                              title={pkg.description ?? pkg.source}
+                              role="button"
+                              tabIndex={0}
+                              className={`${listStyles.row}${extension.enabled ? "" : ` ${listStyles.rowMuted}`}`}
                               onClick={() => {
                                 setSelected(key);
-                                setAddMode(false);
                                 setActionError(null);
                                 setActionMessage(null);
+                                setViewMode("detail");
+                              }}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter" || e.key === " ") {
+                                  e.preventDefault();
+                                  setSelected(key);
+                                  setActionError(null);
+                                  setActionMessage(null);
+                                  setViewMode("detail");
+                                }
                               }}
                             >
-                              <ConfigStatusDot active={!pkg.disabled} color={statusColor(pkg.status)} />
-                              <ConfigSidebarText className={`is-grow${pkg.disabled ? " is-muted" : ""}`}>
-                                {pkg.source}
-                              </ConfigSidebarText>
-                              {updateStatuses[packageKey(pkg)]?.state === "update-available" && (
-                                <span title={t("i18n.updateAvailable")} className="skill-update-indicator">
-                                  ↑
-                                </span>
-                              )}
-                            </ConfigSidebarItem>
+                              <div className={listStyles.rowIconBox} aria-hidden="true">
+                                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                                  <path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4" />
+                                </svg>
+                              </div>
+                              <div className={listStyles.rowBody}>
+                                <div className={listStyles.rowTitleLine}>
+                                  <span className={listStyles.rowTitle}>{extension.name}</span>
+                                </div>
+                                <div className={listStyles.rowDesc}>{shortenPath(extension.path)}</div>
+                              </div>
+                            </div>
                           );
                         })}
                       </div>
-                    );
-                  })}
+                    </section>
+                  )}
                 </>
               )}
-            </ConfigSidebarList>
-            <ConfigListAction
-                active={addMode}
-                onClick={() => {
-                  setAddMode(true);
-                  setActionError(null);
-                  setActionMessage(null);
-                }}
-              >
-                 {t("i18n.addPlugin")}
-            </ConfigListAction>
-          </ConfigSidebar>
 
-          <ConfigDetail>
-            <ConfigDetailStack className="is-fill">
-              {addMode ? (
-              <AddPluginPanel
-                cwd={cwd}
-                source={installSource}
-                scope={installScope}
-                projectResourcesLoaded={projectResourcesLoaded}
-                busy={addBusy}
-                actionError={actionError}
-                onSourceChange={setInstallSource}
-                onScopeChange={setInstallScope}
-                onInstall={installPlugin}
-              />
-            ) : loading ? null : selectedExtension ? (
-              <StandaloneExtensionDetail extension={selectedExtension} />
-            ) : selectedPackage ? (
-              <PackageDetail
-                key={packageKey(selectedPackage)}
-                pkg={selectedPackage}
-                cwd={cwd}
-                busyKey={busyKey}
-                actionError={actionError}
-                actionMessage={actionMessage}
-                sessionId={sessionId}
-                updateStatus={updateStatuses[packageKey(selectedPackage)]}
-                checkingUpdate={checkingUpdates.has(packageKey(selectedPackage))}
-                updateError={updateError}
-                onAction={runAction}
-                onCheckUpdate={() => void checkForUpdates(selectedPackage)}
-                onReloadSession={reloadSession}
-              />
-              ) : (
-                <ConfigEmptyState>{t("i18n.selectPackage")}</ConfigEmptyState>
-              )}
-            </ConfigDetailStack>
-          </ConfigDetail>
-        </ConfigSplitView>
-
-        <ConfigFooter status={
-            availableUpdateCount > 0 ? (
-              <span style={{ fontSize: 12, color: "var(--accent)" }}>
-                {availableUpdateCount}{" "}
-                {availableUpdateCount === 1 ? t("i18n.update") : t("i18n.updates")}
-              </span>
-            ) : data?.diagnostics.length ? (
-              <ConfigFooterStatus
-                tone={data.diagnostics.some((d) => d.type === "error") ? "error" : "warning"}
-                summary={data.diagnostics.length === 1
-                  ? t("plugins.diagnostic")
-                  : t("plugins.diagnostics", { count: data.diagnostics.length })}
-                details={data.diagnostics.map(diagnosticText)}
-              />
-            ) : (
-              <ConfigFooterStatus summary={data ? totalsSummary(data.totals, t) : ""} />
-            )}
-        >
-          {!embedded && <ConfigButton onClick={onClose}>{t("i18n.close")}</ConfigButton>}
-          {hasCheckablePackages && (
-            <ConfigButton
-              variant={availableUpdateCount > 0 ? "primary" : "secondary"}
-              onClick={() => void (availableUpdateCount > 0 ? updateAllPluginsAction() : checkForUpdates())}
-              disabled={footerBusy}
-              title={availableUpdateCount > 0 ? t("i18n.updateAllPluginsHint") : undefined}
-            >
-              {updatingAll
-                ? t("i18n.updating")
-                : checkingAll
-                  ? t("i18n.checking")
-                  : availableUpdateCount > 0
-                    ? `${t("i18n.updateAllPlugins")} (${availableUpdateCount})`
-                    : t("i18n.checkUpdates")}
-            </ConfigButton>
+              <div className={listStyles.footerBar}>
+                <div>
+                  {data?.diagnostics.length ? (
+                    <ConfigFooterStatus
+                      tone={data.diagnostics.some((d) => d.type === "error") ? "error" : "warning"}
+                      summary={data.diagnostics.length === 1
+                        ? t("plugins.diagnostic")
+                        : t("plugins.diagnostics", { count: data.diagnostics.length })}
+                      details={data.diagnostics.map(diagnosticText)}
+                    />
+                  ) : (
+                    <span>{data ? totalsSummary(data.totals, t) : ""}</span>
+                  )}
+                </div>
+                {hasCheckablePackages && (
+                  <ConfigButton
+                    variant={availableUpdateCount > 0 ? "primary" : "secondary"}
+                    size="small"
+                    onClick={() => void (availableUpdateCount > 0 ? updateAllPluginsAction() : checkForUpdates())}
+                    disabled={footerBusy}
+                  >
+                    {updatingAll
+                      ? t("i18n.updating")
+                      : checkingAll
+                        ? t("i18n.checking")
+                        : availableUpdateCount > 0
+                          ? `${t("i18n.updateAllPlugins")} (${availableUpdateCount})`
+                          : t("i18n.checkUpdates")}
+                  </ConfigButton>
+                )}
+              </div>
+            </>
           )}
-          <ConfigButton variant="secondary" onClick={() => void loadPlugins()} disabled={footerBusy}>
-             {t("i18n.refresh")}
-          </ConfigButton>
-        </ConfigFooter>
+        </div>
+      </div>
     </ConfigPanelShell>
   );
 }

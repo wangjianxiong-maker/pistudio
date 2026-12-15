@@ -31,8 +31,55 @@ export function extractHashQuery(textBeforeCursor: string): HashQueryMatch | nul
   if (!token) return null;
   const query = token[1];
   // `# `, `## `, `### ` … is a Markdown heading: a space right after the
-  // hashes is the title being typed, not a session search.
+  // hashes is the title being typed, not a search.
   if (/^#*\s/.test(query)) return null;
+  return {
+    start: textBeforeCursor.length - (query.length + 1),
+    query,
+  };
+}
+
+/**
+ * Detect a `$` session reference token immediately before the cursor.
+ * `$` must be at line start or preceded by whitespace; a space right after `$`
+ * does not trigger so currency/shell text like `$ 10` stays normal text.
+ */
+export function extractDollarQuery(textBeforeCursor: string): HashQueryMatch | null {
+  const token = /(?:^|\s)\$((?:(?!\s\$)[^\n])*)$/.exec(textBeforeCursor);
+  if (!token) return null;
+  const query = token[1];
+  if (/^\s/.test(query)) return null;
+  return {
+    start: textBeforeCursor.length - (query.length + 1),
+    query,
+  };
+}
+
+/**
+ * Detect an `@` plugin picker token immediately before the cursor.
+ * `@` must be at line start or preceded by whitespace; a space right after `@`
+ * does not trigger.
+ */
+export function extractAtPluginQuery(textBeforeCursor: string): HashQueryMatch | null {
+  const token = /(?:^|\s)@((?:(?!\s@)[^\n])*)$/.exec(textBeforeCursor);
+  if (!token) return null;
+  const query = token[1];
+  if (/^\s/.test(query)) return null;
+  return {
+    start: textBeforeCursor.length - (query.length + 1),
+    query,
+  };
+}
+
+/**
+ * Detect a `$` or `¥` skill picker token immediately before the cursor.
+ * Supports both English `$` and Chinese IME `¥`.
+ */
+export function extractSkillQuery(textBeforeCursor: string): HashQueryMatch | null {
+  const token = /(?:^|\s)[$¥]((?:(?!\s[$¥])[^\n])*)$/.exec(textBeforeCursor);
+  if (!token) return null;
+  const query = token[1];
+  if (/^\s/.test(query)) return null;
   return {
     start: textBeforeCursor.length - (query.length + 1),
     query,

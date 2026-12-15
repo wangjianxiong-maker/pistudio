@@ -387,3 +387,64 @@ test("a level picked while a started session's model switch is in flight, or bac
   assert.equal(state.result().displayThinkingLevel, "medium");
   assert.equal(pi.level, "medium");
 });
+
+function withModelStorage(t) {
+  const previous = globalThis.window;
+  const values = new Map();
+  globalThis.window = Object.assign(new EventTarget(), {
+    localStorage: { getItem: (key) => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) },
+  });
+  t.after(() => { globalThis.window = previous; });
+}
+
+const modelCatalog = {
+  models: { "custom:test": "Test", "custom:fast": "Fast" },
+  modelList: [{ provider: "custom", id: "test" }, { provider: "custom", id: "fast" }],
+  defaultModel: { provider: "custom", modelId: "test" },
+  thinkingLevelPins: { "custom/fast": "low" },
+};
+
+test("a draft pick survives a new chat without changing the star or bypassing project scope", async (t) => {
+  withModelStorage(t);
+  const catalog = async () => Response.json(modelCatalog);
+  const draft = await setup(t, catalog);
+  await draft.result().handleModelChange("custom", "fast");
+  await draft.teardown();
+
+  const scoped = await setup(t, async () => Response.json({
+    ...modelCatalog, isScoped: true, modelList: [modelCatalog.modelList[0], { provider: "other", id: "fast" }],
+  }));
+  assert.equal(scoped.result().newSessionModelOverrideRef.current, null);
+  assert.deepEqual(scoped.result().displayModel, modelCatalog.defaultModel);
+  await scoped.teardown();
+
+  const next = await setup(t, catalog);
+  assert.deepEqual(next.result().displayModel, { provider: "custom", modelId: "fast" });
+  assert.deepEqual(next.result().newSessionDefaultModel, modelCatalog.defaultModel);
+  assert.equal(next.result().displayThinkingLevel, "low");
+  await next.teardown();
+});
+
+test("a live pick reaches the first session start even when the catalog is slow", async (t) => {
+  withModelStorage(t);
+  const live = await renderSession(t, { server: { commands: {
+    set_model: ({ provider, modelId }) => ({ provider, id: modelId }),
+  } } });
+  await live.hook.result.handleModelChange("custom", "fast");
+  await live.teardown();
+
+  let resolveCatalog;
+  const models = new Promise((resolve) => { resolveCatalog = resolve; });
+  const next = await renderSession(t, { session: null, server: { models } });
+  const start = next.hook.result.handleSend("hello");
+  await next.step();
+  const creation = () => next.requests.find(({ url }) => url === "/api/agent/new")?.command;
+  assert.equal(creation(), undefined);
+  resolveCatalog(modelCatalog);
+  await next.step();
+  await next.emit({ type: "connected", sessionId: "s1", isStreaming: false });
+  await start;
+  assert.equal(creation().provider, "custom");
+  assert.equal(creation().modelId, "fast");
+  await next.teardown();
+});

@@ -5,7 +5,7 @@
  * (see lib/agent-event-stream.ts), so the debug route would see another module-level Set than
  * the files route's. Symbol.for + globalThis shares one.
  */
-const FILE_WATCH_REGISTRY: symbol = Symbol.for("pi-web:file-watch-streams");
+const FILE_WATCH_REGISTRY: symbol = Symbol.for("pistudio:file-watch-streams");
 
 function fileWatches(): Set<object> | undefined {
   const watches = (globalThis as Record<symbol, unknown>)[FILE_WATCH_REGISTRY];

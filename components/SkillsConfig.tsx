@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback, useLayoutEffect, useRef } from "react";
+import { useState, useEffect, useCallback, useLayoutEffect, useMemo, useRef } from "react";
 import { useI18n } from "@/hooks/useI18n";
 import type {
   SkillContentResponse,
@@ -21,27 +21,16 @@ import {
 import {
   ConfigAddSourceHeading,
   ConfigButton,
-  ConfigDetail,
   ConfigDetailActions,
   ConfigDetailHeader,
   ConfigDetailHeaderInfo,
   ConfigDetailStack,
-  ConfigEmptyState,
   ConfigField,
-  ConfigFooter,
-  ConfigListAction,
   ConfigPanelShell,
   ConfigSaveTarget,
   ConfigScopeTag,
-  ConfigSidebar,
-  ConfigSidebarGroupLabel,
   ConfigSidebarGroupStatus,
   ConfigSidebarGroupSwitch,
-  ConfigSidebarItem,
-  ConfigSidebarList,
-  ConfigSidebarText,
-  ConfigSplitView,
-  ConfigStatusDot,
   ConfigSwitch,
   ConfigTrustNotice,
 } from "./SettingsUi";
@@ -50,6 +39,12 @@ import { MarkdownBody } from "./MarkdownBody";
 import type { Translate } from "@/lib/i18n/types";
 import { readJsonOrThrow } from "@/lib/fetch-json";
 import { errorMessage } from "@/lib/errors";
+import {
+  PluginScopeMenu,
+  buildScopeProjectOptions,
+  type PluginScopeProjectOption,
+} from "./PluginScopeMenu";
+import { listStyles } from "./settings-resource-classes";
 
 type SkillScope = "global" | "project" | "path";
 function sourceLabel(skill: Skill): SkillScope {
@@ -155,7 +150,7 @@ function SkillDetail({
   onUpdate,
 }: {
   skill: Skill;
-  cwd: string;
+  cwd: string | null;
   onToggle: (skill: Skill) => void;
   toggling: boolean;
   saveError: string | null;
@@ -203,7 +198,9 @@ function SkillDetail({
 
     const load = async () => {
       try {
-        const params = new URLSearchParams({ cwd, filePath: skill.filePath });
+        const params = new URLSearchParams({ filePath: skill.filePath });
+        if (cwd) params.set("cwd", cwd);
+        else params.set("scope", "user");
         if (documentPath !== rootDocument) params.set("document", documentPath);
         const response = await fetch(`/api/skills/content?${params}`, { signal: controller.signal });
         const data = await readJsonOrThrow<Partial<SkillContentResponse>>(response);
@@ -227,7 +224,7 @@ function SkillDetail({
           <ConfigDetailHeaderInfo>
             <ConfigScopeTag scope={label}>{scopeLabel(label, t)}</ConfigScopeTag>
             <span className="config-detail-path">
-              {label === "project" ? displayPathWithin(skill.filePath, cwd) : shortenPath(skill.filePath)}
+              {label === "project" && cwd ? displayPathWithin(skill.filePath, cwd) : shortenPath(skill.filePath)}
             </span>
           </ConfigDetailHeaderInfo>
           <ConfigDetailActions>
@@ -371,7 +368,7 @@ function AddSkillPanel({
   projectResourcesLoaded,
   onInstalled,
 }: {
-  cwd: string;
+  cwd: string | null;
   installedPackages: Record<SkillInstallScope, ReadonlySet<string>>;
   projectResourcesLoaded: boolean;
   onInstalled: () => void;
@@ -386,8 +383,13 @@ function AddSkillPanel({
   const [newlyInstalledPkgs, setNewlyInstalledPkgs] = useState<Set<string>>(
     new Set(),
   );
-  const [scope, setScope] = useState<"global" | "project">("global");
+  const canInstallProject = Boolean(cwd) && projectResourcesLoaded;
+  const [scope, setScope] = useState<"global" | "project">(canInstallProject ? "project" : "global");
   const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    setScope(canInstallProject ? "project" : "global");
+  }, [canInstallProject, cwd]);
 
   useEffect(() => {
     inputRef.current?.focus();
@@ -429,7 +431,7 @@ function AddSkillPanel({
         const res = await fetch("/api/skills/install", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ package: pkg, scope, cwd }),
+          body: JSON.stringify({ package: pkg, scope, ...(scope === "project" && cwd ? { cwd } : {}) }),
         });
         const d = (await res.json()) as { success?: boolean; error?: string };
         if (!res.ok || d.error) {
@@ -450,7 +452,7 @@ function AddSkillPanel({
   );
 
   const installPath =
-    scope === "global"
+    scope === "global" || !cwd
       ? "~/.pi/agent/skills/"
       : `${shortenPath(cwd)}/.pi/skills/`;
 
@@ -474,10 +476,10 @@ function AddSkillPanel({
               label={t("config.saveTo")}
               options={[
                 { value: "global", label: scopeLabel("global", t) },
-                { value: "project", label: scopeLabel("project", t), disabled: !projectResourcesLoaded },
+                { value: "project", label: scopeLabel("project", t), disabled: !canInstallProject },
               ]}
               path={installPath}
-              disabledReason={t("trust.projectScopeUnavailable")}
+              disabledReason={cwd ? t("trust.projectScopeUnavailable") : "请先在上方切换至具体项目"}
               onChange={setScope}
             />
           }
@@ -638,27 +640,47 @@ function AddSkillPanel({
 
 export function SkillsConfig({
   cwd,
+  projects = [],
   onClose,
   embedded = false,
   trust,
+  onTrustProject,
+  onProjectTrustChanged,
 }: {
-  cwd: string;
+  cwd: string | null;
+  projects?: readonly PluginScopeProjectOption[];
   onClose: () => void;
   embedded?: boolean;
   /** The page's trust status for `cwd`; a new decision loads the list again. */
   trust?: ProjectTrustStatus | null;
+  onTrustProject?: () => void;
+  onProjectTrustChanged?: (cwd: string, status: ProjectTrustStatus) => void;
 }) {
   const { t } = useI18n();
+  const projectOptions = useMemo(
+    () => buildScopeProjectOptions(cwd, projects),
+    [cwd, projects],
+  );
+  // ZCode parity: default to "user" (global) and allow switching to any real project.
+  const [selectedScopeKey, setSelectedScopeKey] = useState<string>("user");
+  useEffect(() => {
+    if (selectedScopeKey !== "user" && !projectOptions.some((p) => p.cwd === selectedScopeKey)) {
+      setSelectedScopeKey("user");
+    }
+  }, [selectedScopeKey, projectOptions]);
+  const activeCwd = selectedScopeKey === "user" ? null : selectedScopeKey;
+
   const [skills, setSkills] = useState<Skill[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [selected, setSelected] = useState<string | null>(() => getLastSettingsSelection("skills", cwd));
+  const [selected, setSelected] = useState<string | null>(() => getLastSettingsSelection("skills", activeCwd));
   const [toggling, setToggling] = useState<Set<string>>(new Set());
   const [saveError, setSaveError] = useState<string | null>(null);
   // The group switch that is running, and what the last one left undone.
   const [bulkGroup, setBulkGroup] = useState<string | null>(null);
   const [groupStatus, setGroupStatus] = useState<{ group: string; error: string } | null>(null);
-  const [addMode, setAddMode] = useState(false);
+  const [viewMode, setViewMode] = useState<"list" | "detail" | "add">("list");
+  const [searchQuery, setSearchQuery] = useState("");
   const [updateStatuses, setUpdateStatuses] = useState<Record<string, SkillUpdateResult>>({});
   const [checkingUpdates, setCheckingUpdates] = useState<Set<string>>(new Set());
   const [checkingAll, setCheckingAll] = useState(false);
@@ -670,11 +692,14 @@ export function SkillsConfig({
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch(`/api/skills?cwd=${encodeURIComponent(cwd)}`);
+      const url = activeCwd
+        ? `/api/skills?cwd=${encodeURIComponent(activeCwd)}`
+        : "/api/skills?scope=user";
+      const res = await fetch(url);
       const d = await readJsonOrThrow<Partial<SkillsResponse>>(res);
       const list = d.skills ?? [];
       setSkills(list);
-      setProjectResourcesLoaded(d.projectResourcesLoaded ?? true);
+      setProjectResourcesLoaded(activeCwd ? (d.projectResourcesLoaded ?? true) : true);
       setSelected((current) => {
         if (current && list.some((skill) => skill.filePath === current)) return current;
         const initialSkill = list.find((skill) => !skill.disableModelInvocation) ?? list[0];
@@ -687,13 +712,15 @@ export function SkillsConfig({
     } finally {
       setLoading(false);
     }
-  }, [cwd]);
+  }, [activeCwd]);
 
   useEffect(() => {
     setUpdateStatuses({});
     setUpdateError(null);
+    setSaveError(null);
+    setGroupStatus(null);
     void loadSkills();
-  }, [cwd]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [activeCwd]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Whether the project's skills load follows its trust, which can change while
   // this section stays mounted (hidden) in Settings: trusting from Settings ›
@@ -708,8 +735,30 @@ export function SkillsConfig({
   }, [trustKey, loadSkills]);
 
   useEffect(() => {
-    if (selected) setLastSettingsSelection("skills", selected, cwd);
-  }, [cwd, selected]);
+    if (selected) setLastSettingsSelection("skills", selected, activeCwd);
+  }, [activeCwd, selected]);
+
+  const handleTrustActiveProject = useCallback(async () => {
+    if (!activeCwd) return;
+    if (activeCwd === cwd && onTrustProject) {
+      onTrustProject();
+      return;
+    }
+    try {
+      const res = await fetch("/api/project-trust", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ cwd: activeCwd }),
+      });
+      if (res.ok) {
+        const nextStatus = await res.json() as ProjectTrustStatus;
+        onProjectTrustChanged?.(activeCwd, nextStatus);
+        void loadSkills();
+      }
+    } catch {
+      void loadSkills();
+    }
+  }, [activeCwd, cwd, loadSkills, onProjectTrustChanged, onTrustProject]);
 
   const checkForUpdates = useCallback(async (skill?: Skill) => {
     const targets = skill
@@ -728,7 +777,7 @@ export function SkillsConfig({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          cwd,
+          ...(activeCwd ? { cwd: activeCwd } : { userOnly: true }),
           package: skill?.install?.package,
           scope: skill?.install?.scope,
         }),
@@ -751,7 +800,7 @@ export function SkillsConfig({
       });
       if (!skill) setCheckingAll(false);
     }
-  }, [cwd, skills]);
+  }, [activeCwd, skills]);
 
   const updateInstalledSkill = useCallback(async (skill: Skill) => {
     if (!skill.install) return;
@@ -763,7 +812,7 @@ export function SkillsConfig({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          cwd,
+          ...(activeCwd ? { cwd: activeCwd } : {}),
           package: skill.install.package,
           scope: skill.install.scope,
         }),
@@ -793,7 +842,7 @@ export function SkillsConfig({
     } finally {
       setUpdatingSkill(null);
     }
-  }, [cwd, loadSkills]);
+  }, [activeCwd, loadSkills]);
 
   const toggle = useCallback(async (skill: Skill) => {
     const next = !skill.disableModelInvocation;
@@ -805,7 +854,7 @@ export function SkillsConfig({
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          cwd,
+          ...(activeCwd ? { cwd: activeCwd } : { scope: "user" }),
           filePath: skill.filePath,
           disableModelInvocation: next,
         }),
@@ -831,7 +880,7 @@ export function SkillsConfig({
         return n;
       });
     }
-  }, [cwd, t]);
+  }, [activeCwd, t]);
 
   // One PATCH for the whole group: each file is edited on its own and
   // reported separately, so the skills the route refuses keep their state and
@@ -849,7 +898,11 @@ export function SkillsConfig({
       const res = await fetch("/api/skills", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ cwd, filePaths, disableModelInvocation }),
+        body: JSON.stringify({
+          ...(activeCwd ? { cwd: activeCwd } : { scope: "user" }),
+          filePaths,
+          disableModelInvocation,
+        }),
       });
       const d = await readJsonOrThrow<{ results?: SkillToggleResult[] }>(res);
       if (!d.results) throw new Error(`HTTP ${res.status}`);
@@ -876,223 +929,310 @@ export function SkillsConfig({
         return next;
       });
     }
-  }, [cwd, t]);
+  }, [activeCwd, t]);
 
   const selectedSkill = skills.find((s) => s.filePath === selected) ?? null;
   const bulkBusy = loading || toggling.size > 0 || updatingSkill !== null;
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const visibleSkills = useMemo(() => {
+    if (!normalizedQuery) return skills;
+    return skills.filter((skill) =>
+      `${skill.name} ${skill.description ?? ""} ${skill.filePath}`.toLowerCase().includes(normalizedQuery),
+    );
+  }, [skills, normalizedQuery]);
+
+  const skillGroups = useMemo(() => {
+    const groups: { label: string; skills: Skill[] }[] = [];
+    const scopeLabels = {
+      project: t("skills.scope.project"),
+      global: t("skills.scope.global"),
+      path: t("skills.scope.path"),
+    };
+    const groupDefinitions = [
+      {
+        label: `${scopeLabels.project} / skills.sh`,
+        matches: (skill: Skill) => sourceLabel(skill) === "project" && Boolean(skill.install?.skillsShUrl),
+      },
+      {
+        label: scopeLabels.project,
+        matches: (skill: Skill) => sourceLabel(skill) === "project" && !skill.install?.skillsShUrl,
+      },
+      {
+        label: `${scopeLabels.global} / skills.sh`,
+        matches: (skill: Skill) => sourceLabel(skill) === "global" && Boolean(skill.install?.skillsShUrl),
+      },
+      {
+        label: scopeLabels.global,
+        matches: (skill: Skill) => sourceLabel(skill) === "global" && !skill.install?.skillsShUrl,
+      },
+      {
+        label: scopeLabels.path,
+        matches: (skill: Skill) => sourceLabel(skill) === "path",
+      },
+    ];
+    for (const { label, matches } of groupDefinitions) {
+      const grpSkills = visibleSkills.filter(matches);
+      if (grpSkills.length > 0) groups.push({ label, skills: grpSkills });
+    }
+    return groups;
+  }, [visibleSkills, t]);
+
+  const availableUpdatesCount = Object.values(updateStatuses).filter(
+    (status) => status.state === "update-available",
+  ).length;
 
   return (
-    <ConfigPanelShell embedded={embedded} title={t("common.skills")} subtitle={shortenPath(cwd)} closeLabel={t("i18n.close")} onClose={onClose}>
+    <ConfigPanelShell embedded={embedded} title={t("common.skills")} subtitle={activeCwd ? shortenPath(activeCwd) : undefined} closeLabel={t("i18n.close")} onClose={onClose}>
+      <div className={`${listStyles.root} scrollbar-subtle`}>
+        <div className={listStyles.inner}>
+          {viewMode === "add" ? (
+            <>
+              <div className={listStyles.detailHeader}>
+                <button type="button" className={listStyles.detailBackBtn} onClick={() => setViewMode("list")}>
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="m15 18-6-6 6-6" />
+                  </svg>
+                  <span>返回技能列表</span>
+                </button>
+                <span className={listStyles.detailTitle}>{t("i18n.addSkill")}</span>
+              </div>
+              <div className={listStyles.detailCard}>
+                <AddSkillPanel
+                  cwd={activeCwd}
+                  projectResourcesLoaded={projectResourcesLoaded}
+                  installedPackages={{
+                    global: new Set(
+                      skills
+                        .filter((skill) => skill.install?.scope === "global")
+                        .map((skill) => skill.install!.package),
+                    ),
+                    project: new Set(
+                      skills
+                        .filter((skill) => skill.install?.scope === "project")
+                        .map((skill) => skill.install!.package),
+                    ),
+                  }}
+                  onInstalled={() => {
+                    void loadSkills();
+                  }}
+                />
+              </div>
+            </>
+          ) : viewMode === "detail" && selectedSkill ? (
+            <>
+              <div className={listStyles.detailHeader}>
+                <button type="button" className={listStyles.detailBackBtn} onClick={() => setViewMode("list")}>
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="m15 18-6-6 6-6" />
+                  </svg>
+                  <span>返回技能列表</span>
+                </button>
+                <span className={listStyles.detailTitle}>{selectedSkill.name}</span>
+              </div>
+              <div className={listStyles.detailCard}>
+                <SkillDetail
+                  key={selectedSkill.filePath}
+                  skill={selectedSkill}
+                  cwd={activeCwd}
+                  onToggle={toggle}
+                  toggling={toggling.has(selectedSkill.filePath)}
+                  saveError={saveError}
+                  updateStatus={
+                    updateKey(selectedSkill)
+                      ? updateStatuses[updateKey(selectedSkill)!]
+                      : undefined
+                  }
+                  checkingUpdate={
+                    updateKey(selectedSkill)
+                      ? checkingUpdates.has(updateKey(selectedSkill)!)
+                      : false
+                  }
+                  updating={updatingSkill === updateKey(selectedSkill)}
+                  updateError={updateError}
+                  onCheckUpdate={() => void checkForUpdates(selectedSkill)}
+                  onUpdate={() => void updateInstalledSkill(selectedSkill)}
+                />
+              </div>
+            </>
+          ) : (
+            <>
+              <div className={listStyles.toolbar}>
+                <div className={listStyles.toolbarLeft}>
+                  <PluginScopeMenu
+                    selectedScopeKey={selectedScopeKey}
+                    projects={projectOptions}
+                    onChange={(nextKey) => {
+                      setSelectedScopeKey(nextKey);
+                      setSelected(getLastSettingsSelection("skills", nextKey === "user" ? null : nextKey));
+                      setViewMode("list");
+                    }}
+                    disabled={bulkBusy}
+                  />
+                </div>
+                <div className={listStyles.toolbarRight}>
+                  <div className={listStyles.searchWrap}>
+                    <span className={listStyles.searchIcon} aria-hidden="true">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                        <circle cx="11" cy="11" r="8" />
+                        <path d="m21 21-4.3-4.3" />
+                      </svg>
+                    </span>
+                    <input
+                      type="text"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder="搜索技能"
+                      aria-label="搜索技能"
+                      className={listStyles.searchInput}
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    className={listStyles.iconBtn}
+                    title="刷新"
+                    aria-label="刷新"
+                    disabled={loading}
+                    onClick={() => void loadSkills()}
+                  >
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+                      <path d="M3 3v5h5" />
+                      <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" />
+                      <path d="M16 16h5v5" />
+                    </svg>
+                  </button>
+                  <button
+                    type="button"
+                    className={listStyles.addBtn}
+                    onClick={() => setViewMode("add")}
+                  >
+                    <span>+ {t("i18n.addSkill")}</span>
+                  </button>
+                </div>
+              </div>
 
-        {!projectResourcesLoaded && <ConfigTrustNotice message={t("trust.skillsNotLoaded")} />}
+              {activeCwd && !projectResourcesLoaded && (
+                <ConfigTrustNotice
+                  message={t("trust.skillsNotLoaded")}
+                  trustLabel={t("mcp.trust.trustButton")}
+                  onTrust={() => void handleTrustActiveProject()}
+                />
+              )}
 
-        {/* Body */}
-        <ConfigSplitView>
-          {/* Left: skill list */}
-          <ConfigSidebar>
-            <ConfigSidebarList>
+              {saveError && <div role="alert" className={listStyles.errorBox}>{saveError}</div>}
+
               {loading ? (
-                <div className="config-sidebar-message">
-                   {t("i18n.loading")}
-                </div>
+                <div className={listStyles.empty}>{t("i18n.loading")}</div>
               ) : error ? (
-                <div className="config-sidebar-message is-error">
-                  {error}
-                </div>
-              ) : skills.length === 0 ? (
-                <div className="config-sidebar-message is-empty">
-                   {t("i18n.noSkills")}
+                <div role="alert" className={listStyles.errorBox}>{error}</div>
+              ) : skillGroups.length === 0 ? (
+                <div className={listStyles.empty}>
+                  {normalizedQuery ? "没有匹配的技能" : t("i18n.noSkills")}
                 </div>
               ) : (
-                (() => {
-                  const groups: { label: string; skills: typeof skills }[] = [];
-                  const scopeLabels = {
-                    project: t("skills.scope.project"),
-                    global: t("skills.scope.global"),
-                    path: t("skills.scope.path"),
-                  };
-                  const groupDefinitions = [
-                    {
-                      label: `${scopeLabels.project} / skills.sh`,
-                      matches: (skill: Skill) =>
-                        sourceLabel(skill) === "project" &&
-                        Boolean(skill.install?.skillsShUrl),
-                    },
-                    {
-                      label: scopeLabels.project,
-                      matches: (skill: Skill) =>
-                        sourceLabel(skill) === "project" &&
-                        !skill.install?.skillsShUrl,
-                    },
-                    {
-                      label: `${scopeLabels.global} / skills.sh`,
-                      matches: (skill: Skill) =>
-                        sourceLabel(skill) === "global" &&
-                        Boolean(skill.install?.skillsShUrl),
-                    },
-                    {
-                      label: scopeLabels.global,
-                      matches: (skill: Skill) =>
-                        sourceLabel(skill) === "global" &&
-                        !skill.install?.skillsShUrl,
-                    },
-                    {
-                      label: scopeLabels.path,
-                      matches: (skill: Skill) => sourceLabel(skill) === "path",
-                    },
-                  ];
-                  for (const { label, matches } of groupDefinitions) {
-                    const grpSkills = skills.filter(matches);
-                    if (grpSkills.length > 0)
-                      groups.push({ label, skills: grpSkills });
-                  }
-                  const renderSkillRow = (skill: Skill) => {
-                    const isSelected =
-                      !addMode && selected === skill.filePath;
-                    const disabled = skill.disableModelInvocation;
-                    return (
-                      <ConfigSidebarItem
-                        key={skill.filePath}
-                        active={isSelected}
-                        onClick={() => {
-                          setSelected(skill.filePath);
-                          setAddMode(false);
-                        }}
-                      >
-                        <ConfigStatusDot active={!disabled} />
-                        <ConfigSidebarText className={`is-grow${disabled ? " is-muted" : ""}`}>
-                          {skill.name}
-                        </ConfigSidebarText>
-                        {(() => {
+                skillGroups.map(({ label: grpLabel, skills: grpSkills }) => {
+                  const visible = grpSkills.filter((skill) => !skill.disableModelInvocation).length;
+                  const allVisible = visible === grpSkills.length;
+                  return (
+                    <section key={grpLabel} className={listStyles.group}>
+                      <div className={listStyles.groupHeader}>
+                        <h3 className={listStyles.groupTitle}>
+                          <span>{grpLabel}</span>
+                          <span className={listStyles.groupCount}>{grpSkills.length}</span>
+                        </h3>
+                        <ConfigSidebarGroupSwitch
+                          enabled={visible}
+                          total={grpSkills.length}
+                          disabled={bulkBusy}
+                          loading={bulkGroup === grpLabel}
+                          label={t(allVisible ? "skills.groupSwitchOn" : "skills.groupSwitchOff", { group: grpLabel })}
+                          onChange={(enabled) => void setGroupSkills(grpLabel, grpSkills, enabled)}
+                        />
+                      </div>
+                      {groupStatus?.group === grpLabel && <ConfigSidebarGroupStatus error={groupStatus.error} />}
+                      <div className={listStyles.list}>
+                        {orderSkillsByDormancy(grpSkills).map((skill) => {
+                          const enabled = !skill.disableModelInvocation;
                           const key = updateKey(skill);
                           const status = key ? updateStatuses[key] : undefined;
-                          if (status?.state !== "update-available") return null;
+                          const hasUpdate = status?.state === "update-available";
                           return (
-                            <span title={t("i18n.updateAvailable")} className="skill-update-indicator">
-                              ↑
-                            </span>
+                            <div
+                              key={skill.filePath}
+                              role="button"
+                              tabIndex={0}
+                              className={`${listStyles.row}${enabled ? "" : ` ${listStyles.rowMuted}`}`}
+                              onClick={() => {
+                                setSelected(skill.filePath);
+                                setViewMode("detail");
+                              }}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter" || e.key === " ") {
+                                  e.preventDefault();
+                                  setSelected(skill.filePath);
+                                  setViewMode("detail");
+                                }
+                              }}
+                            >
+                              <div className={listStyles.rowIconBox} aria-hidden="true">
+                                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                                  <path d="m12 2-10 5 10 5 10-5-10-5Z" />
+                                  <path d="m2 12 10 5 10-5M2 17l10 5 10-5" />
+                                </svg>
+                              </div>
+                              <div className={listStyles.rowBody}>
+                                <div className={listStyles.rowTitleLine}>
+                                  <span className={listStyles.rowTitle}>{skill.name}</span>
+                                  {hasUpdate && (
+                                    <span className={`${listStyles.rowBadge} ${listStyles.rowBadgeAccent}`}>
+                                      {t("i18n.updateAvailable")}
+                                    </span>
+                                  )}
+                                </div>
+                                <div className={listStyles.rowDesc}>
+                                  {skill.description || shortenPath(skill.filePath)}
+                                </div>
+                              </div>
+                              <div
+                                className={listStyles.rowActions}
+                                onClick={(e) => e.stopPropagation()}
+                                onKeyDown={(e) => e.stopPropagation()}
+                              >
+                                <ConfigSwitch
+                                  checked={enabled}
+                                  loading={toggling.has(skill.filePath)}
+                                  label={enabled ? t("i18n.visibleInPrompt") : t("i18n.hiddenFromPrompt")}
+                                  onChange={() => void toggle(skill)}
+                                />
+                              </div>
+                            </div>
                           );
-                        })()}
-                      </ConfigSidebarItem>
-                    );
-                  };
-                  return groups.map(
-                    ({ label: grpLabel, skills: grpSkills }) => {
-                      const visible = grpSkills.filter((skill) => !skill.disableModelInvocation).length;
-                      const allVisible = visible === grpSkills.length;
-                      return (
-                        <div key={grpLabel} className="config-sidebar-group">
-                          <ConfigSidebarGroupLabel
-                            aside={
-                              <ConfigSidebarGroupSwitch
-                                enabled={visible}
-                                total={grpSkills.length}
-                                disabled={bulkBusy}
-                                loading={bulkGroup === grpLabel}
-                                label={t(allVisible ? "skills.groupSwitchOn" : "skills.groupSwitchOff", { group: grpLabel })}
-                                onChange={(enabled) => void setGroupSkills(grpLabel, grpSkills, enabled)}
-                              />
-                            }
-                          >
-                            {grpLabel}
-                          </ConfigSidebarGroupLabel>
-                          {groupStatus?.group === grpLabel && <ConfigSidebarGroupStatus error={groupStatus.error} />}
-                          {orderSkillsByDormancy(grpSkills).map(renderSkillRow)}
-                        </div>
-                      );
-                    },
+                        })}
+                      </div>
+                    </section>
                   );
-                })()
+                })
               )}
-            </ConfigSidebarList>
-            {/* Add skill button */}
-            <ConfigListAction
-                onClick={() => setAddMode(true)}
-                active={addMode}
-              >
-                 {t("i18n.addSkill")}
-            </ConfigListAction>
-          </ConfigSidebar>
 
-          {/* Right: detail or add panel */}
-          <ConfigDetail>
-            <ConfigDetailStack className="is-fill">
-              {addMode ? (
-              <AddSkillPanel
-                cwd={cwd}
-                projectResourcesLoaded={projectResourcesLoaded}
-                installedPackages={{
-                  global: new Set(
-                    skills
-                      .filter((skill) => skill.install?.scope === "global")
-                      .map((skill) => skill.install!.package),
-                  ),
-                  project: new Set(
-                    skills
-                      .filter((skill) => skill.install?.scope === "project")
-                      .map((skill) => skill.install!.package),
-                  ),
-                }}
-                onInstalled={() => {
-                  void loadSkills();
-                }}
-              />
-            ) : loading ? null : selectedSkill ? (
-              <SkillDetail
-                key={selectedSkill.filePath}
-                skill={selectedSkill}
-                cwd={cwd}
-                onToggle={toggle}
-                toggling={toggling.has(selectedSkill.filePath)}
-                saveError={saveError}
-                updateStatus={
-                  updateKey(selectedSkill)
-                    ? updateStatuses[updateKey(selectedSkill)!]
-                    : undefined
-                }
-                checkingUpdate={
-                  updateKey(selectedSkill)
-                    ? checkingUpdates.has(updateKey(selectedSkill)!)
-                    : false
-                }
-                updating={updatingSkill === updateKey(selectedSkill)}
-                updateError={updateError}
-                onCheckUpdate={() => void checkForUpdates(selectedSkill)}
-                onUpdate={() => void updateInstalledSkill(selectedSkill)}
-              />
-              ) : (
-                <ConfigEmptyState>{t("i18n.selectSkill")}</ConfigEmptyState>
+              {skills.some((skill) => Boolean(skill.install)) && (
+                <div className={listStyles.footerBar}>
+                  <span>
+                    {availableUpdatesCount > 0 ? `${availableUpdatesCount} 个可更新` : `共 ${skills.length} 个技能`}
+                  </span>
+                  <ConfigButton
+                    variant="secondary"
+                    size="small"
+                    onClick={() => void checkForUpdates()}
+                    disabled={checkingAll || updatingSkill !== null}
+                  >
+                    {checkingAll ? t("i18n.checking") : t("i18n.checkUpdates")}
+                  </ConfigButton>
+                </div>
               )}
-            </ConfigDetailStack>
-          </ConfigDetail>
-        </ConfigSplitView>
-
-        {/* Footer */}
-        <ConfigFooter status={
-            Object.values(updateStatuses).filter(
-              (status) => status.state === "update-available",
-            ).length > 0 && (
-              <span style={{ fontSize: 12, color: "var(--warning)" }}>
-                {
-                  Object.values(updateStatuses).filter(
-                    (status) => status.state === "update-available",
-                  ).length
-                }{" "}
-                {Object.values(updateStatuses).filter(
-                  (status) => status.state === "update-available",
-                ).length === 1
-                   ? t("i18n.update")
-                   : t("i18n.updates")}
-              </span>
-            )}
-        >
-          {!embedded && <ConfigButton onClick={onClose}>{t("i18n.close")}</ConfigButton>}
-          {skills.some((skill) => Boolean(skill.install)) && (
-            <ConfigButton variant="secondary" onClick={() => void checkForUpdates()} disabled={checkingAll || updatingSkill !== null}>
-              {checkingAll ? t("i18n.checking") : t("i18n.checkUpdates")}
-            </ConfigButton>
+            </>
           )}
-        </ConfigFooter>
+        </div>
+      </div>
     </ConfigPanelShell>
   );
 }

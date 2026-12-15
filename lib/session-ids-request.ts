@@ -10,7 +10,7 @@ export function noStoreRefusal(status: number, error: string): Response {
 
 /**
  * The `ids` of a `POST { ids: string[] }` that acts on sessions (delete,
- * stats): a request of Pi Web's own, a JSON body, and 1 to `max` session ids.
+ * stats): a request of PiStudio's own, a JSON body, and 1 to `max` session ids.
  * Anything else is answered with the refusal to send.
  */
 export async function readSessionIdsRequest(req: Request, max: number): Promise<string[] | Response> {

@@ -1,4 +1,4 @@
-// The board's web card for Pi Web (ADR 0008), drawn in a right-panel tab. It runs in a
+// The board's web card for PiStudio (ADR 0008), drawn in a right-panel tab. It runs in a
 // sandboxed frame with no network, as one self-contained module: no imports, so the board's
 // shape (../board.ts, ../game.ts) is copied here. Erasable TypeScript only, and nothing newer
 // than old Safari (16.2) parses. Colors are the app theme's variables, so it follows the theme.

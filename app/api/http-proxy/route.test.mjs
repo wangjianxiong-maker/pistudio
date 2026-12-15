@@ -7,7 +7,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { createJiti } from "jiti";
 
-const agentDir = await mkdtemp(join(tmpdir(), "pi-web-http-proxy-route-"));
+const agentDir = await mkdtemp(join(tmpdir(), "pistudio-http-proxy-route-"));
 const settingsPath = join(agentDir, "settings.json");
 const proxyKeys = ["http_proxy", "https_proxy", "no_proxy", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY"];
 const originalEnv = new Map(["PI_CODING_AGENT_DIR", ...proxyKeys].map((key) => [key, process.env[key]]));

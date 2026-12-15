@@ -110,7 +110,7 @@ export function WebCardFrame({ title, loadModule, tool, props, requestId, fill =
   const fail = useCallback((reason: string) => {
     if (failedRef.current) return;
     failedRef.current = true;
-    console.warn(`[pi-web] web card ${title} failed: ${reason}`);
+    console.warn(`[pistudio] web card ${title} failed: ${reason}`);
     if (requestIdRef.current) onFallBack(requestIdRef.current);
     onFailed();
   }, [onFailed, onFallBack, title]);
@@ -133,7 +133,7 @@ export function WebCardFrame({ title, loadModule, tool, props, requestId, fill =
   useEffect(() => {
     if (code === null || !frameLoaded || initSentRef.current) return;
     initSentRef.current = true;
-    post({ type: "pi-web-card:init", code, card: snapshotRef.current });
+    post({ type: "pistudio-card:init", code, card: snapshotRef.current });
   }, [code, frameLoaded, post]);
 
   useEffect(() => {
@@ -148,21 +148,21 @@ export function WebCardFrame({ title, loadModule, tool, props, requestId, fill =
       const message = parseWebCardFrameMessage(event.data);
       if (!message) return;
       switch (message.type) {
-        case "pi-web-card:ready":
+        case "pistudio-card:ready":
           setReady(true);
           break;
-        case "pi-web-card:error":
+        case "pistudio-card:error":
           fail(message.message);
           break;
-        case "pi-web-card:resize":
+        case "pistudio-card:resize":
           setHeight(Math.min(message.height, WEB_CARD_MAX_HEIGHT));
           break;
-        case "pi-web-card:answer": {
+        case "pistudio-card:answer": {
           const id = requestIdRef.current;
           if (id) onAnswer(id, message.cancelled ? undefined : message.value);
           break;
         }
-        case "pi-web-card:message": {
+        case "pistudio-card:message": {
           const id = requestIdRef.current;
           if (id) onMessage?.(id, message.message);
           break;
@@ -174,7 +174,7 @@ export function WebCardFrame({ title, loadModule, tool, props, requestId, fill =
   }, [fail, onAnswer, onMessage]);
 
   useEffect(() => {
-    if (ready) post({ type: "pi-web-card:update", card: snapshot });
+    if (ready) post({ type: "pistudio-card:update", card: snapshot });
   }, [post, ready, snapshot]);
 
   // A card that waits on the person takes the keyboard, as the extension's panel would.

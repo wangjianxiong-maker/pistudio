@@ -7,7 +7,7 @@
 
 import { loadBrowserFlag, saveBrowserFlag, type FlagStorage } from "./browser-flag";
 
-const STORAGE_KEY = "pi-web:agent-strip-locked";
+const STORAGE_KEY = "pistudio:agent-strip-locked";
 
 export function loadAgentStripLocked(storage?: FlagStorage | null): boolean {
   return loadBrowserFlag(STORAGE_KEY, storage);

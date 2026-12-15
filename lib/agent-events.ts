@@ -5,11 +5,11 @@ import type { AgentMessage, ExtensionUiRequest } from "./types";
 // A session's events on both sides of its stream (`GET /api/agent/[id]/events`), as
 // discriminated unions. Types only, so client and server share them.
 //  - `ServerAgentEvent`: what the session's wrapper hands the server's listeners, which is
-//    pi's own session events (a few with a field pi-web adds) and pi-web's events.
+//    pi's own session events (a few with a field pistudio adds) and pistudio's events.
 //  - `AgentWireEvent`: what the browser parses, which is what `toClientAgentEvent()` makes
 //    of a `ServerAgentEvent`.
 // Both start from the SDK's `AgentSessionEvent`, so a field pi renames or drops fails the
-// typecheck where pi-web reads it.
+// typecheck where pistudio reads it.
 
 type SdkEvent<T extends AgentSessionEvent["type"]> = Extract<AgentSessionEvent, { type: T }>;
 
@@ -18,14 +18,15 @@ export type OmittedSdkEventType = "turn_start" | "turn_end" | "entry_appended" |
 
 /** One event as `AgentSessionWrapper.onEvent()` delivers it. */
 export type ServerAgentEvent =
-  | Exclude<AgentSessionEvent, { type: "message_end" | "agent_settled" | "tool_execution_start" }>
+  | (SdkEvent<"queue_update"> & { queueRevision?: string })
+  | Exclude<AgentSessionEvent, { type: "queue_update" | "message_end" | "agent_settled" | "tool_execution_start" }>
   /** With the notices pi's TUI shows under the message (`notices.*`, #1265). */
   | (SdkEvent<"message_end"> & { transcriptNotices?: TranscriptNotice[] })
   /** `subagentsActive` while a subagent may still start a run here. */
   | (SdkEvent<"agent_settled"> & { subagentsActive?: true })
   /** A start replayed to a stream that opened mid-call says how long the call has run. */
   | (SdkEvent<"tool_execution_start"> & { elapsedMs?: number })
-  | PiWebAgentEvent;
+  | PiStudioAgentEvent;
 
 /** pi's events that `toClientAgentEvent()` passes on unchanged. */
 type PassedSdkEvent = Exclude<
@@ -99,8 +100,8 @@ export type ToolExecutionEndWireEvent = {
   parentToolCallId?: string;
 };
 
-/** The events pi-web's server adds to pi's own. */
-export type PiWebAgentEvent =
+/** The events pistudio's server adds to pi's own. */
+export type PiStudioAgentEvent =
   /** The stream's first event; the server then replays what the session still holds. */
   | { type: "connected"; sessionId: string; isStreaming: boolean; pendingExtensionUiIds: string[] }
   | { type: "heartbeat" }
@@ -119,11 +120,23 @@ export type PiWebAgentEvent =
   | { type: "bash_output"; command: string; output: string }
   | { type: "editor_paste"; text: string }
   | { type: "extension_ui_closed"; id: string }
+  | {
+      type: "mcp_app_open";
+      server: string;
+      toolName: string;
+      toolCallId: string;
+      resourceUri: string;
+      title: string;
+      toolInput?: unknown;
+      toolResult?: unknown;
+      isError?: boolean;
+    }
   | ExtensionUiRequest;
 
 /** One event on a session's stream, as the browser receives it. */
 export type AgentWireEvent =
-  | PassedSdkEvent
+  | Exclude<PassedSdkEvent, { type: "queue_update" }>
+  | (SdkEvent<"queue_update"> & { queueRevision?: string })
   | ClientMessageUpdateEvent
   | { type: "message_start"; message: AnnouncedMessage }
   | MessageEndWireEvent
@@ -132,4 +145,6 @@ export type AgentWireEvent =
   | ToolExecutionStartWireEvent
   | ToolExecutionUpdateWireEvent
   | ToolExecutionEndWireEvent
-  | PiWebAgentEvent;
+  | PiStudioAgentEvent;
+
+export type McpAppOpenEvent = Extract<PiStudioAgentEvent, { type: "mcp_app_open" }>;

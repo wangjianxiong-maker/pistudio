@@ -7,7 +7,7 @@
 
 import { loadBrowserFlag, saveBrowserFlag, type FlagStorage } from "./browser-flag";
 
-const STORAGE_KEY = "pi-web:minimap-preview-locked";
+const STORAGE_KEY = "pistudio:minimap-preview-locked";
 
 export function loadMinimapPreviewLocked(storage?: FlagStorage | null): boolean {
   return loadBrowserFlag(STORAGE_KEY, storage);

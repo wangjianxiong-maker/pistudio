@@ -16,9 +16,9 @@ const path = require("path");
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const fs = require("fs");
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const { getHelpText, parseCommandLine } = require("./pi-web-options");
+const { getHelpText, parseCommandLine } = require("./pistudio-options");
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const { getNextNodeArgs } = require("./pi-web-node-args");
+const { getNextNodeArgs } = require("./pistudio-node-args");
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { ignoreClosedOutput, wireChildProcessLifecycle } = require("./process-lifecycle");
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -28,7 +28,7 @@ const { openWhenServing } = require("./browser-opener");
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { createRunRecordTracker, getOpenUrl, getRunDir } = require("./run-records");
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const { getPackageVersion, runCommand } = require("./pi-web-commands");
+const { getPackageVersion, runCommand } = require("./pistudio-commands");
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { formatReachableAddresses } = require("./network-addresses");
 
@@ -92,7 +92,7 @@ function startServer({ port, hostname, openBrowser }) {
   }
 
   const loopbackHostnames = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
-  const passwordEnabled = Boolean(process.env.PI_WEB_PASSWORD);
+  const passwordEnabled = Boolean(process.env.PI_STUDIO_PASSWORD);
 
   if (!fs.existsSync(nextDir)) {
     console.error("Build artifacts not found. Please report this issue.");
@@ -110,11 +110,11 @@ function startServer({ port, hostname, openBrowser }) {
   if (!loopbackHostnames.has(hostname)) {
     if (passwordEnabled) {
       console.warn(
-        `Warning: pi-web is listening on ${hostname} with password authentication over HTTP. Use HTTPS or a trusted VPN to protect the password in transit.`,
+        `Warning: pistudio is listening on ${hostname} with password authentication over HTTP. Use HTTPS or a trusted VPN to protect the password in transit.`,
       );
     } else {
       console.warn(
-        `Warning: pi-web is listening on ${hostname} without authentication. Only use this on a trusted network.`,
+        `Warning: pistudio is listening on ${hostname} without authentication. Only use this on a trusted network.`,
       );
     }
   }
@@ -130,7 +130,7 @@ function startServer({ port, hostname, openBrowser }) {
   const child = spawn(process.execPath, getNextNodeArgs(nextBin, nextArgs), {
     cwd: pkgDir,
     stdio: ["inherit", "pipe", "inherit", "ipc"],
-    env: { ...process.env, PI_WEB_HOSTNAME: hostname, PI_WEB_LAUNCHER_IPC: "1" },
+    env: { ...process.env, PI_STUDIO_HOSTNAME: hostname, PI_STUDIO_LAUNCHER_IPC: "1" },
   });
   wireChildProcessLifecycle(child);
 

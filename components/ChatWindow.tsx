@@ -1,4 +1,7 @@
 "use client";
+import { WorkProgress } from "./GoalMarker";
+import { PlanPreview, usePlanText } from "./PlanPreview";
+import { displayPlanMessage, planHistory, workProgress } from "@/lib/goal-progress";
 import type { Translate } from "@/lib/i18n/types";
 import { registerAbortHandler } from "@/hooks/useKeyboardShortcuts";
 import { isHiddenRelation, SIDE_BOUNDARY_MESSAGE_TYPE } from "@/lib/session-family";
@@ -34,14 +37,15 @@ import {
   LIVE_OUTPUT_PREVIEW_LINES,
   sumCost,
 } from "@/lib/message-display";
-import { extractTurnWrittenFiles, type WrittenFile } from "@/lib/turn-written-files";
+import { collectTurnDisplayFiles, type WrittenFile } from "@/lib/turn-written-files";
 import { getFinalAnswerViews, keepWrittenFiles, type FinalAnswerViews } from "@/lib/turn-views";
-import { formatTurnDuration, getTurnDurationMs } from "@/lib/turn-duration";
+import { formatTurnDuration, getTurnDurationMs, recordedMs } from "@/lib/turn-duration";
 import type { DroppedItem } from "@/lib/file-upload-client";
 import { attachFilesToChat, dropIntoChat, type ChatDropTarget } from "@/lib/chat-drop";
 import type { SessionReferenceTarget } from "@/lib/session-reference-target";
 import { MessageView } from "./MessageView";
 import { MarkdownBody } from "./MarkdownBody";
+import { WorkingLoader, WorkingStatusText } from "./WorkingLoader";
 import { ChatInput, type ChatInputHandle } from "./ChatInput";
 import { getUserMessageDraftImages, getUserMessageText } from "@/lib/composer-images";
 import { DirectoryPicker } from "./DirectoryPicker";
@@ -56,7 +60,7 @@ import { createChatToolbarFeed, type ChatToolbarFeed } from "@/lib/chat-toolbar-
 import { PluginUiCard, showsPluginUiCard } from "./PluginUiCard";
 import { useI18n } from "@/hooks/useI18n";
 import { phaseLabel } from "@/lib/chat-phase-label";
-import { useAgentSession, type AgentEndInfo, type NewSessionChoices } from "@/hooks/useAgentSession";
+import { useAgentSession, type UseAgentSessionOptions, type AgentEndInfo, type NewSessionChoices } from "@/hooks/useAgentSession";
 import { useTranscriptScroll, type TranscriptScroll } from "@/hooks/useTranscriptScroll";
 import type { NoticeItem } from "@/lib/notice-queue";
 import { selectHasStreamingContent, selectIsStreaming, selectStreamingMessage, useStreamingSelector } from "@/hooks/useStreamingSelector";
@@ -100,11 +104,17 @@ interface Props {
   newSessionDraftKey: string | null;
   /** Shown above the composer while a fresh composer is still empty: where its session starts. */
   newSessionContextBar?: ReactNode;
+  agentStrip?: ReactNode;
   /** A fresh composer's model and reasoning picks, carried from the composer it replaces. */
   initialNewSessionChoices?: NewSessionChoices | null;
   onNewSessionChoicesChange?: (choices: NewSessionChoices) => void;
+  onLaunchPlugin?: (id: string) => void;
+  onOutputFiles?: (sid: string, paths: string[]) => void;
   onAgentEnd?: (end: AgentEndInfo) => void;
   onSessionEnded?: (sessionId: string) => void;
+  onMcpAppOpen?: UseAgentSessionOptions["onMcpAppOpen"];
+  getActivePanel?: UseAgentSessionOptions["getActivePanel"];
+  getActiveDiagram?: UseAgentSessionOptions["getActiveDiagram"];
   onToolEnd?: (toolName: string) => void;
   onAttentionNeeded?: (request: BlockingExtensionUiRequest) => void;
   onSessionCreated?: (session: SessionInfo, sourceDraftKey: string) => void;
@@ -115,6 +125,7 @@ interface Props {
   onSideSession?: (session: SessionInfo, prompt: string | null) => void;
   modelsRefreshKey?: number;
   chatInputRef?: React.RefObject<ChatInputHandle | null>;
+  onComposerReady?: (input: ChatInputHandle, ensureSession: () => Promise<string | null>) => void;
   /**
    * The main chat's side of the page's toolbar (branches, system prompt and tools, session info
    * and usage, the debug panel's reader); null once this chat unmounts.
@@ -128,10 +139,12 @@ interface Props {
   onSessionStatsPanelOpen?: () => void;
   /** Opens Settings on a section: a bare `/mcp` that pi's built-in MCP extension owns opens Settings › MCP. */
   onOpenSettings?: (section: SettingsSection) => void;
+  onOpenPlanDetail?: (file: string) => void;
   onOpenFile?: (filePath: string, target?: FileLinkTarget) => void;
   /** Files dropped onto the chat were written into the working directory. */
   onFilesUploaded?: () => void;
   onOpenSubagent?: (sessionId: string, label: string) => void;
+  onOpenPluginByServer?: (serverName: string, filePath?: string) => void;
   quoteSelectionEnabled?: boolean;
   initialPrompt?: string;
   onInitialPromptConsumed?: () => void;
@@ -246,7 +259,99 @@ function getUserInputText(message: AgentMessage): string | null {
   return text.length > 0 ? text : null;
 }
 
-function ProcessDetailsGroup({ messageCount, toolCallCount, durationMs, cost, cacheMisses, defaultExpanded = false, reveal = false, children, t }: { messageCount: number; toolCallCount: number; durationMs?: number; cost?: number; cacheMisses?: CacheMissSummary; defaultExpanded?: boolean; reveal?: boolean; children: ReactNode; t: Translate }) {
+function formatChineseDuration(ms: number): string {
+  const totalSeconds = Math.max(1, Math.round(ms / 1000));
+  if (totalSeconds < 60) return `${totalSeconds} 秒`;
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  if (minutes < 60) return seconds > 0 ? `${minutes} 分 ${seconds} 秒` : `${minutes} 分钟`;
+  const hours = Math.floor(minutes / 60);
+  const remMinutes = minutes % 60;
+  return remMinutes > 0 ? `${hours} 小时 ${remMinutes} 分` : `${hours} 小时`;
+}
+
+/**
+ * Isolated live timer row shown while the agent is working before text streams.
+ * Keeps its 1s tick inside this small component so ChatWindow never re-renders on ticks.
+ */
+function LiveWorkingIndicator({ startedAt }: { startedAt?: number }) {
+  const [initialStart] = useState(() => startedAt ?? Date.now());
+  const fallbackStartRef = useRef(initialStart);
+  useEffect(() => {
+    if (startedAt !== undefined) fallbackStartRef.current = startedAt;
+  }, [startedAt]);
+
+  const origin = startedAt ?? fallbackStartRef.current;
+  const [elapsedMs, setElapsedMs] = useState(() => Math.max(0, Date.now() - origin));
+
+  useEffect(() => {
+    const update = () => setElapsedMs(Math.max(0, Date.now() - origin));
+    update();
+    const timer = window.setInterval(update, 1000);
+    return () => window.clearInterval(timer);
+  }, [origin]);
+
+  const totalSeconds = Math.max(0, Math.floor(elapsedMs / 1000));
+  const durationText = totalSeconds < 60
+    ? `${totalSeconds} 秒`
+    : formatChineseDuration(elapsedMs);
+
+  return (
+    <div className="uwork-live-status break-words py-2 text-[13.5px]" role="status" aria-live="polite">
+      <WorkingLoader size={18} />
+      <WorkingStatusText>{`工作中 ${durationText}`}</WorkingStatusText>
+    </div>
+  );
+}
+
+function getFallbackTurnDurationMs(messages: AgentMessage[], userIdx: number, endIdx: number): number | undefined {
+  let sumDuration = 0;
+  let hasDuration = false;
+  let lastTs: number | undefined;
+  for (let i = userIdx + 1; i < endIdx; i++) {
+    const m = messages[i];
+    if (m.role === "assistant") {
+      const d = recordedMs(m.durationMs);
+      if (d !== undefined) {
+        sumDuration += d;
+        hasDuration = true;
+      }
+      const ts = recordedMs(m.timestamp);
+      if (ts !== undefined) lastTs = Math.max(lastTs ?? ts, ts);
+    } else if (m.role === "toolResult") {
+      const ts = recordedMs(m.timestamp);
+      if (ts !== undefined) lastTs = Math.max(lastTs ?? ts, ts);
+    }
+  }
+  if (hasDuration) return sumDuration;
+  const startTs = recordedMs(messages[userIdx]?.timestamp);
+  if (startTs !== undefined && lastTs !== undefined && lastTs >= startTs) {
+    return lastTs - startTs;
+  }
+  return undefined;
+}
+
+function ProcessDetailsGroup({
+  messageCount,
+  toolCallCount,
+  durationMs,
+  cost,
+  cacheMisses,
+  defaultExpanded = false,
+  reveal = false,
+  children,
+  t,
+}: {
+  messageCount: number;
+  toolCallCount: number;
+  durationMs?: number;
+  cost?: number;
+  cacheMisses?: CacheMissSummary;
+  defaultExpanded?: boolean;
+  reveal?: boolean;
+  children?: ReactNode;
+  t: Translate;
+}) {
   const [expanded, setExpanded] = useState(defaultExpanded);
   useLayoutEffect(() => {
     if (reveal) setExpanded(true);
@@ -257,43 +362,49 @@ function ProcessDetailsGroup({ messageCount, toolCallCount, durationMs, cost, ca
   if (durationMs !== undefined) parts.push(t("chat.turnDuration", { time: formatTurnDuration(durationMs) }));
   // Folded, the cost of the steps inside is added up here (#1768); open, each shows under its step.
   if (cost !== undefined && !(expanded || reveal)) parts.push(`$${cost.toFixed(4)}`);
+  const isOpen = expanded || reveal;
+  const workedLabel = durationMs !== undefined
+    ? `已工作 ${formatChineseDuration(durationMs)}`
+    : "已工作几秒";
   // Folded, the cache misses inside are added up here (#1265); open, each shows under its step.
-  const cacheMissText = cacheMisses && !(expanded || reveal) ? cacheMissSummaryText(t, cacheMisses) : undefined;
+  const cacheMissText = cacheMisses && !isOpen ? cacheMissSummaryText(t, cacheMisses) : undefined;
 
   return (
-    <div style={{ marginBottom: 14 }}>
-      <button
-        type="button"
-        aria-expanded={expanded || reveal}
-        aria-label={[t("chat.processDetails"), ...parts, ...(cacheMissText ? [cacheMissText] : [])].join(" · ")}
-        onClick={() => setExpanded((v) => !v)}
-        style={{
-          display: "flex",
-          alignItems: "center",
-          gap: 8,
-          width: "auto",
-          maxWidth: "100%",
-          minHeight: 24,
-          padding: "2px 0",
-          border: "none",
-          background: "transparent",
-          color: "var(--text-muted)",
-          cursor: "pointer",
-          fontSize: 12,
-          textAlign: "left",
-        }}
-        title={expanded ? t("chat.collapseProcess") : t("chat.expandProcess")}
-      >
-        <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0, transform: expanded ? "rotate(90deg)" : "none", transition: "transform 0.15s" }}>
-          <polyline points="4 2.5 7.5 6 4 9.5" />
-        </svg>
-        <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-          {parts.join(" · ")}
+    <div className="uwork-turn-worked-block">
+      <div className="uwork-turn-worked-wrap">
+        <button
+          type="button"
+          className="uwork-turn-worked-btn"
+          aria-expanded={isOpen}
+          aria-label={[t("chat.processDetails"), ...parts, ...(cacheMissText ? [cacheMissText] : [])].join(" · ")}
+          onClick={() => setExpanded((v) => !v)}
+          title={expanded ? t("chat.collapseProcess") : t("chat.expandProcess")}
+        >
+          <span>{workedLabel}</span>
           {cacheMissText && <span style={{ color: TRANSCRIPT_NOTICE_WARNING_COLOR }}>{` · ${cacheMissText}`}</span>}
-        </span>
-      </button>
-      {(expanded || reveal) && (
-        <div style={{ marginTop: 8 }}>
+          <svg
+            width="13"
+            height="13"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.9"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            style={{
+              flexShrink: 0,
+              transform: isOpen ? "rotate(0deg)" : "rotate(-90deg)",
+              transition: "transform 0.16s ease",
+              opacity: 0.72,
+            }}
+            aria-hidden="true"
+          >
+            <polyline points="6 9 12 15 18 9" />
+          </svg>
+        </button>
+      </div>
+      {isOpen && children && (
+        <div className="uwork-process-timeline uwork-process-timeline-root">
           {children}
         </div>
       )}
@@ -304,7 +415,7 @@ function ProcessDetailsGroup({ messageCount, toolCallCount, durationMs, cost, ca
 /** Whether this page has already put the caret in the main composer once (#1973). */
 let composerFocusedOnPageLoad = false;
 
-export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initialScrollPosition, onScrollPositionChange, sessionRunning, newSessionCwd, newSessionDraftKey, newSessionContextBar, initialNewSessionChoices, onNewSessionChoicesChange, onAgentEnd, onSessionEnded, onToolEnd, onAttentionNeeded, onSessionCreated, onSessionForked, panel = false, onSideSession, modelsRefreshKey, chatInputRef, onToolbarFeed, onLongLivedUiFeed, onSessionStatsPanelOpen, onOpenSettings, onOpenFile, onFilesUploaded, onOpenSubagent, quoteSelectionEnabled = false, initialPrompt, onInitialPromptConsumed, soundEnabled = true, onSoundToggle, playDoneSound = () => {}, unlockAudio, holdAudio }: Props) {
+export function ChatWindow({ agentStrip, onLaunchPlugin, onOutputFiles, session, searchTarget, onSearchTargetHandled, initialScrollPosition, onScrollPositionChange, sessionRunning, newSessionCwd, newSessionDraftKey, newSessionContextBar, initialNewSessionChoices, onNewSessionChoicesChange, onAgentEnd, onSessionEnded, onToolEnd, onMcpAppOpen, getActivePanel, getActiveDiagram, onAttentionNeeded, onSessionCreated, onSessionForked, panel = false, onSideSession, modelsRefreshKey, chatInputRef, onToolbarFeed, onLongLivedUiFeed, onSessionStatsPanelOpen, onOpenSettings, onOpenPlanDetail, onOpenFile, onFilesUploaded, onOpenSubagent, onOpenPluginByServer, quoteSelectionEnabled = false, initialPrompt, onInitialPromptConsumed, soundEnabled = true, onSoundToggle, playDoneSound = () => {}, unlockAudio, holdAudio, onComposerReady }: Props) {
   const { t } = useI18n();
   const isMobile = useIsMobile();
   const completionNotificationsEnabled = !isHiddenRelation(session?.relation);
@@ -333,6 +444,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
   const soundEnabledRef = useRef(soundEnabled);
   soundEnabledRef.current = soundEnabled;
   const extensionDialogShownRef = useRef(false);
+  const finishedOutput = useRef(false);
   const wrappedOnAgentEnd = useCallback((end: AgentEndInfo) => {
     // A run someone stopped did not finish anything, and one whose subagents still work did not finish the task.
     if (completionNotificationsEnabled && soundEnabledRef.current && !end.aborted && !end.subagentsActive) {
@@ -340,6 +452,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
       const sid = sessionIdRef.current ?? session?.id;
       if (!sid || claimDoneChime([sid], Date.now() - DONE_CHIME_SAME_EVENT_MS)) playDoneSoundRef.current();
     }
+    finishedOutput.current = !end.aborted && !end.subagentsActive;
     onAgentEnd?.(end);
   // sessionIdRef is useAgentSession's ref, declared below: a dependency would read it before then.
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -376,8 +489,8 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
   }, [toolbarFeed, onToolbarFeed]);
 
   const {
-    loading, error, messages, activeToolResults, toolClocks, entryIds, messageKeys, liveUserEntryIds, historyCursor, hasEarlierMessages, earlierTurnCount, streamingStore,
-    agentRunning, bashRunning, pendingBash, modelNames, modelList, modelError, missingCwd, canForkMissingCwd, modelScopeWarnings, isModelScopeActive, allModelList, modelThinkingLevels, modelThinkingLevelMaps, toolPreset, thinkingLevel,
+    loading, error, messages: rawMessages, activeToolResults, toolClocks, entryIds, messageKeys, liveUserEntryIds, historyCursor, hasEarlierMessages, earlierTurnCount, streamingStore,
+    agentRunning, bashRunning, pendingBash, modelNames, modelList, modelError, missingCwd, canForkMissingCwd, modelScopeWarnings, isModelScopeActive, allModelList, modelThinkingLevels, modelThinkingLevelMaps, thinkingLevel,
     retryInfo, contextUsage, forkingEntryId,
     isCompacting, compactError, compactResult, displayModel: displayModelValue, modelSwitching, sessionStats,
     slashCommands, slashCommandsLoading, queuedMessages,
@@ -390,21 +503,22 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     agentPhase,
     isNew,
     editEntryId,
-    sessionIdRef, agentRunningRef,
+    sessionIdRef, agentRunningRef, ensureNewSession,
     handleSend, handleAbort, startSideChat, handleFork, forkIntoCwd, handleEditContent, cancelEdit, handleModelChange,
     handleCompact, handleSteer, handleFollowUp, handlePromptWithStreamingBehavior, handleAbortCompaction,
     dismissCompactError,
-    handleRecallQueue,
+    handleRecallQueue, handlePromoteFollowUp,
     handleBuiltinSlashCommand,
-    handleToolPresetChange, handleThinkingLevelChange, handleSetDefaultModel, handleSetDefaultThinkingLevel, loadSlashCommands, requestArgumentCompletions, loadAllModels,
+    handleThinkingLevelChange, handleSetDefaultModel, handleSetDefaultThinkingLevel, loadSlashCommands, requestArgumentCompletions, loadAllModels,
     loadContext, activeLeafId,
   } = useAgentSession({
-    session, sessionRunning, newSessionCwd, newSessionDraftKey, initialNewSessionChoices, onNewSessionChoicesChange, onAgentEnd: wrappedOnAgentEnd, onSessionEnded, onToolEnd, onAttentionNeeded, onSessionCreated, onSessionForked, onSideSession,
+    session, sessionRunning, newSessionCwd, newSessionDraftKey, initialNewSessionChoices, onNewSessionChoicesChange, onAgentEnd: wrappedOnAgentEnd, onSessionEnded, onToolEnd, onMcpAppOpen, getActivePanel, getActiveDiagram, onAttentionNeeded, onSessionCreated, onSessionForked, onSideSession,
     modelsRefreshKey, chatInputRef, onSessionStatsPanelOpen, onOpenSettings, t,
     ...toolbarReports,
     onPromptSent: anchorSentPrompt,
     onStreamOutput: followStreamOutput,
   });
+  const messages = useMemo(() => rawMessages.map(displayPlanMessage), [rawMessages]);
   const transcriptScroll = useTranscriptScroll({
     messageCount: messages.length,
     loading,
@@ -457,8 +571,12 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
   }, [panel, longLivedUiFeed, onLongLivedUiFeed]);
   const extensionUiWaiting = Boolean(extensionDialog || extensionCustomUi || webCardWaits.size > 0);
   // The new session starts with the forked message in its composer, ready to send again or change.
-  const forkFromMessage = useCallback((entryId: string, message: UserMessage) => {
-    void handleFork(entryId, { value: getUserMessageText(message), images: getUserMessageDraftImages(message) });
+  const forkFromMessage = useCallback((entryId: string, message?: UserMessage) => {
+    if (message) {
+      void handleFork(entryId, { value: getUserMessageText(message), images: getUserMessageDraftImages(message) });
+    } else {
+      void handleFork(entryId);
+    }
   }, [handleFork]);
   // While this session's run is under way its chime may come with the phone
   // locked, where a suspended context cannot start again (#1157).
@@ -864,7 +982,24 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
       root.style.removeProperty("--chat-scrollbar");
     };
   }, [scrollContainerRef, transcriptShown]);
+  const plans = useMemo(() => planHistory(rawMessages), [rawMessages]);
   const messageCwd = session?.cwd ?? newSessionCwd ?? undefined;
+  useEffect(() => {
+    if (!finishedOutput.current || agentRunning || isStreaming || !session?.id || !onOutputFiles) return;
+    finishedOutput.current = false;
+    const last = messages.at(-1);
+    if (last?.role !== "assistant" || last.stopReason === "error" || last.stopReason === "aborted") return;
+    const text = last.content.filter(b => b.type === "text").map(b => b.text).join("\n");
+    const blocks: AssistantContentBlock[] = [];
+    for (let i = messages.length - 1; i >= 0 && messages[i].role !== "user"; i--) {
+      if (plans.executionStarts.has(i)) break;
+      if (plans.submissions.has(i)) return;
+      const m = messages[i];
+      if (m.role === "assistant") blocks.push(...m.content);
+    }
+    const files = collectTurnDisplayFiles(blocks, toolResultsMap, text, messageCwd).filter(f => !plans.documents.has(f.filePath));
+    if (files.length) onOutputFiles(session.id, files.map(f => f.filePath));
+  }, [agentRunning, isStreaming, session?.id, messages, plans, toolResultsMap, messageCwd, onOutputFiles]);
   const webCardSessionId = session?.id;
   const webCards = useWebCards(webCardSessionId, messageCwd, webCardsRevision);
   const webCardContext = useMemo<WebCardContextValue | null>(() => (
@@ -980,9 +1115,85 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     ? (modelThinkingLevelMaps[`${displayModelValue.provider}:${displayModelValue.modelId}`] ?? null)
     : null;
 
+  const editingMessageLabel = useMemo(() => {
+    if (!editEntryId) return null;
+    let lastUserEntryId: string | null = null;
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i].role === "user" && entryIds[i]) {
+        lastUserEntryId = entryIds[i];
+        break;
+      }
+    }
+    return editEntryId === lastUserEntryId ? "正在编辑上一条消息" : "正在编辑此条消息";
+  }, [editEntryId, entryIds, messages]);
+
+  useEffect(() => {
+    if (!loading && !error && chatInputRef?.current) onComposerReady?.(chatInputRef.current, ensureNewSession);
+  }, [loading, error, chatInputRef, onComposerReady, ensureNewSession]);
+
+  const [planSelected, setPlanSelected] = useState(false);
+  const progress = useMemo(() => panel || isEmptyNew ? null : workProgress(rawMessages, extensionWidgets, extensionStatuses, plans, sessionBusy, planSelected),
+    [panel, isEmptyNew, rawMessages, extensionWidgets, extensionStatuses, plans, sessionBusy, planSelected]);
+  const visiblePlan = plans.current ?? (planSelected ? plans.previous : undefined);
+  const planFile = visiblePlan?.files.find(path => path.endsWith("/plan.md")) ?? visiblePlan?.files[0] ?? "";
+  const planText = usePlanText(planFile, session?.id, plans.current?.revision, progress?.mode === "plan");
+  // The file, the review controls and the transcript arrive independently.
+  // Keep the bottom visible across those resizes only while still following it.
+  const followPlan = transcriptScroll.followLiveOutput;
+  const reviewingDocument = plans.current?.state === "review";
+  useLayoutEffect(() => {
+    const viewport = scrollContainerRef.current;
+    const rows = messageContentRef.current;
+    if (!viewport || !rows || pendingScrollRestore || searchTarget || !reviewingDocument) return;
+    const observer = new ResizeObserver(followPlan);
+    observer.observe(viewport);
+    observer.observe(rows);
+    return () => observer.disconnect();
+  }, [followPlan, scrollContainerRef, reviewingDocument, pendingScrollRestore, searchTarget, loading]);
+  const pauseAfterStop = useRef<string | null>(null);
+  useEffect(() => {
+    if (!pauseAfterStop.current || sessionBusy) return;
+    const key = pauseAfterStop.current;
+    pauseAfterStop.current = null;
+    if (progress?.mode === "goal" && progress.key === key && progress.state === "active" && !editEntryId) {
+      void handleSend("/goal pause");
+    }
+  }, [sessionBusy, progress, editEntryId, handleSend]);
+  const progressAction = !progress || editEntryId || extensionUiWaiting || bashRunning || isCompacting ? undefined
+    : progress.mode === "plan" ? (!sessionBusy && (progress.state === "planning" || progress.state === "review") ? () => {
+      chatInputRef?.current?.clearPlanMode?.();
+      void handleSend("/plan abort");
+    } : undefined)
+    : progress.state === "paused" || progress.state === "blocked" ? (!sessionBusy ? () => handleSend("/goal resume") : undefined)
+    : progress.state === "active" ? () => {
+      if (!agentRunning) return void handleSend("/goal pause");
+      pauseAfterStop.current = progress.key;
+      void handleAbort();
+    } : undefined;
+  const keepDisplay = (item: { key: string }) => {
+    if (item.key === "goal" && plans.linkedGoal) return false;
+    if (!progress) return true;
+    if (item.key === "goal") return progress.mode !== "goal" && progress.state !== "executing";
+    return item.key !== "plan-mode" || progress.mode !== "plan";
+  };
+  const planning = progress?.mode === "plan" && (progress.state === "planning" || progress.state === "review");
+  const progressView = progress && <WorkProgress
+    key={progress.key}
+    progress={progress}
+    content={progress.mode === "plan" ? planText : undefined}
+    onAction={progressAction}
+    onOpenPlanDetail={onOpenPlanDetail}
+  />;
+  const composerHeader = isEmptyNew ? newSessionContextBar : planning ? <>{progressView}{agentStrip}</> : agentStrip;
   const chatInputElement = (
     <ChatInput
       ref={chatInputRef}
+      onPlanSelection={setPlanSelected}
+      planActive={planning}
+      planContinuation={!!planFile && !planning && plans.current?.state !== "planning" && plans.current?.state !== "review"}
+      editingMessageLabel={editingMessageLabel}
+      onCancelEdit={cancelEdit}
+      onLaunchPlugin={onLaunchPlugin}
       onSend={handleSend}
       onAbort={handleAbort}
       onSideChat={onSideSession && !isHiddenRelation(session?.relation) ? askInSideChat : undefined}
@@ -1001,17 +1212,17 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
       allModelList={allModelList}
       onLoadAllModels={isModelScopeActive ? loadAllModels : undefined}
       onModelChange={handleModelChange}
+      onOpenSettings={onOpenSettings}
       modelSwitching={modelSwitching}
       defaultModel={defaultModel}
       onSetDefaultModel={handleSetDefaultModel}
       onCompact={session || isNew ? handleCompact : undefined}
       onAbortCompaction={handleAbortCompaction}
       isCompacting={isCompacting}
+      contextUsage={contextUsage}
       compactError={compactError}
       onDismissCompactError={dismissCompactError}
       compactResult={compactResult}
-      toolPreset={toolPreset}
-      onToolPresetChange={(session && !isHiddenRelation(session.relation)) || isNew ? handleToolPresetChange : undefined}
       thinkingLevel={thinkingLevel}
       isAutoThinkingSelection={isAutoThinkingSelection}
       onThinkingLevelChange={session || isNew ? handleThinkingLevelChange : undefined}
@@ -1023,6 +1234,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
       queuedMessages={queuedMessages}
       inputHistory={inputHistory}
       onRecallQueue={handleRecallQueue}
+      onPromoteFollowUp={handlePromoteFollowUp}
       slashCommands={slashCommands}
       slashCommandsLoading={slashCommandsLoading}
       onLoadSlashCommands={loadSlashCommands}
@@ -1036,6 +1248,8 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
       draftKey={session?.id ?? newSessionDraftKey ?? undefined}
       cwd={session?.cwd ?? newSessionCwd}
       onAttachFiles={onAttachFiles}
+      centered={isEmptyNew}
+      contextHeader={composerHeader}
     />
   );
 
@@ -1136,19 +1350,22 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
         {!isEmptyNew && <>
         <div
           ref={scrollContainerRef}
-          // The message list is the one place long output has to be dragged through,
-          // so it shows its scrollbar instead of hiding it behind the minimap (#788).
-          // A stable gutter keeps the centred column from shifting when a short
-          // session grows past one screen.
-          className="scrollbar-subtle min-w-0 flex-1 overflow-x-hidden overflow-y-auto pt-4 [scrollbar-gutter:stable]"
+          // The message list scrolls without a scrollbar (chat-transcript-scroll):
+          // turns are reached from the history on the left, and a hidden bar
+          // leaves the centred column the full width of the composer's.
+          className="chat-transcript-scroll min-w-0 flex-1 overflow-x-hidden overflow-y-auto pt-7 sm:pt-8"
           style={{ visibility: pendingScrollRestore ? "hidden" : undefined }}
         >
-          <div style={{ minWidth: 0, padding: `0 ${CHAT_COLUMN_PADDING}px` }}>
-            <div ref={messageContentRef} style={{ width: "100%", minWidth: 0, maxWidth: "var(--chat-content-max-width, 820px)", margin: "0 auto" }}>
+          <div style={{ minWidth: 0, padding: `0 ${isMobile ? CHAT_COLUMN_PADDING : 48}px` }}>
+            <div ref={messageContentRef} style={{ width: "100%", minWidth: 0, maxWidth: "var(--chat-content-max-width, 1040px)", margin: "0 auto" }}>
             {(() => {
               let lastUserIdx = -1;
               for (let i = messages.length - 1; i >= 0; i--) {
                 if (messages[i].role === "user") { lastUserIdx = i; break; }
+              }
+              let lastAssistantIdx = -1;
+              for (let i = messages.length - 1; i >= 0; i--) {
+                if (messages[i].role === "assistant") { lastAssistantIdx = i; break; }
               }
               // Anchor for live-tail detection. A compaction summary or subagent
               // completion can sit after the last user message and own the
@@ -1171,7 +1388,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
                 if (idx === lastUserIdx) { (lastUserMsgRef as { current: HTMLDivElement | null }).current = el; }
               };
 
-              const renderMessage = (idx: number, options: { attachRef?: boolean; keyPrefix?: string; messageOverride?: AgentMessage; showTimestamp?: boolean; writtenFiles?: WrittenFile[]; recoverTruncation?: boolean; turnDurationMs?: number; withNotices?: boolean } = {}): ReactNode => {
+              const renderMessage = (idx: number, options: { attachRef?: boolean; keyPrefix?: string; messageOverride?: AgentMessage; showTimestamp?: boolean; writtenFiles?: WrittenFile[]; recoverTruncation?: boolean; turnDurationMs?: number; withNotices?: boolean; processMode?: "live" | "folded" } = {}): ReactNode => {
                 const msg = options.messageOverride ?? messages[idx];
                 if (msg.role === "custom" && msg.customType === SIDE_BOUNDARY_MESSAGE_TYPE) return <SideChatDivider key="side-chat-divider" />;
                 if (isHiddenCustomMessage(msg)) return null;
@@ -1208,15 +1425,18 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
                     cwd={messageCwd}
                     onOpenFile={onOpenFile}
                     onOpenSubagent={onOpenSubagent}
+                    onOpenPluginByServer={onOpenPluginByServer}
                     entryId={entryIds[idx]}
                     searchBlock={entryIds[idx] === pendingSearchScroll?.entryId ? searchBlock : undefined}
                     onFork={bashRunning || isNew ? undefined : forkFromMessage}
                     forkEntryId={liveEntryId}
                     forking={forkingEntryId === (entryIds[idx] ?? liveEntryId)}
-                    onEditContent={sessionBusy ? undefined : handleEditContent}
+                    onEditContent={sessionBusy || rawMessages[idx]?.role === "custom" ? undefined : handleEditContent}
                     onCancelEdit={cancelEdit}
                     isEditing={editEntryId === entryIds[idx]}
                     showTimestamp={showTimestamp}
+                    processMode={options.processMode}
+                    isLastAssistant={idx === lastAssistantIdx && !isStreaming}
                     prevTimestamp={idx > 0 ? (messages[idx - 1] as AgentMessage & { timestamp?: number }).timestamp : undefined}
                     sessionId={session?.id ?? sessionIdRef.current ?? undefined}
                     writtenFiles={options.writtenFiles}
@@ -1238,10 +1458,19 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
               };
 
               const rendered: ReactNode[] = [];
+              const appendPlanCards = (index: number, target = rendered, records?: ReactNode[]) => {
+                const files = plans.cards.get(index);
+                files?.forEach((file, pos) => {
+                  target.push(<PlanPreview key={`plan-${messageKeys[index]}-${file}`} file={file} sessionId={session?.id}
+                    records={pos === 0 ? records : undefined} live={file === planFile} content={planText}
+                    onOpenPlanDetail={onOpenPlanDetail} onOpenFile={onOpenFile} />);
+                });
+              };
               for (let idx = 0; idx < messages.length;) {
                 const hasAnchor = turnAnchors[idx];
                 if (!hasAnchor && idx !== 0) {
                   rendered.push(renderMessage(idx));
+                  appendPlanCards(idx);
                   idx += 1;
                   continue;
                 }
@@ -1259,15 +1488,41 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
                 if (finalAssistantIdx === -1) {
                   for (let renderIdx = groupStartIdx; renderIdx < endIdx; renderIdx++) {
                     rendered.push(renderMessage(renderIdx));
+                    appendPlanCards(renderIdx);
                   }
                   idx = endIdx;
                   continue;
                 }
 
                 const isLiveTail = (sessionBusy || isStreaming) && endIdx === messages.length && userIdx === lastAnchorIdx;
+                // Keep the plan at its submission point. Successful bookkeeping
+                // calls stay accessible from that card; prose, errors and search
+                // hits always remain in the timeline at their original positions.
+                const recordRows = new Map<number, ReactNode[]>();
+                const grouped = new Set<number>();
+                let executionStart = -1;
+                for (let i = groupStartIdx; i < endIdx; i++) {
+                  if (plans.executionStarts.has(i)) executionStart = i;
+                  if (!plans.cards.has(i) || pendingSearchScroll) continue;
+                  const rows: ReactNode[] = [];
+                  for (const resultIndex of plans.records.get(i) ?? []) {
+                    const callIndex = resultIndex - 1;
+                    const call = messages[callIndex];
+                    const result = messages[resultIndex];
+                    if (callIndex <= userIdx || resultIndex >= endIdx || call.role !== "assistant" || result.role !== "toolResult"
+                      || call.content.length !== 1 || call.content[0].type !== "toolCall" || call.content[0].toolCallId !== result.toolCallId
+                      || getTranscriptNotices(call).length || call.stopReason === "error" || call.stopReason === "aborted") continue;
+                    rows.push(renderMessage(callIndex, { attachRef: false, keyPrefix: "plan-record", processMode: "folded", showTimestamp: false }));
+                    grouped.add(callIndex);
+                  }
+                  recordRows.set(i, rows);
+                }
+
                 if (isLiveTail) {
                   for (let renderIdx = groupStartIdx; renderIdx < endIdx; renderIdx++) {
-                    rendered.push(renderMessage(renderIdx));
+                    if (grouped.has(renderIdx)) continue;
+                    rendered.push(renderMessage(renderIdx, { processMode: "live" }));
+                    appendPlanCards(renderIdx, rendered, recordRows.get(renderIdx));
                   }
                   idx = endIdx;
                   continue;
@@ -1275,10 +1530,14 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
 
                 if (hasAnchor) rendered.push(renderMessage(userIdx));
 
-                // A leading segment without its anchor has no start time, and neither has the bubble a
-                // send shows at once: it carries the browser's clock, not pi's, until the reload after
-                // the run brings the session file's entry (the only kind with an entry id).
-                const turnDurationMs = hasAnchor && entryIds[userIdx] ? getTurnDurationMs(messages, userIdx, endIdx) : undefined;
+
+                // Prefer pi's authoritative turn duration, falling back to recorded
+                // assistant durationMs or timestamp span so every finished turn —
+                // including plain text answers — shows how long it thought/worked.
+                const turnDurationMs = hasAnchor
+                  ? (entryIds[userIdx] ? getTurnDurationMs(messages, userIdx, endIdx) : undefined)
+                    ?? getFallbackTurnDurationMs(messages, userIdx, endIdx)
+                  : undefined;
 
                 const finalViews = getFinalAnswerViews(finalAnswerViewCache, messages[finalAssistantIdx] as AssistantMessage);
                 const finalAnswerMessage = finalViews.answer;
@@ -1286,11 +1545,16 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
                 const processViews: ReactNode[] = [];
                 // processViews also holds the notice lines of steps that show nothing else.
                 let processMessageCount = 0;
-                let processToolCount = 0;
+                let processToolCount = grouped.size;
                 let processRefIdx: number | undefined;
                 let revealProcess = false;
 
                 for (let processIdx = userIdx + 1; processIdx <= finalAssistantIdx; processIdx++) {
+                  if (plans.cards.has(processIdx)) {
+                    appendPlanCards(processIdx, processViews, recordRows.get(processIdx));
+                    processMessageCount++;
+                  }
+                  if (grouped.has(processIdx)) continue;
                   const processMessage = messages[processIdx];
                   if (processMessage.role === "custom") {
                     // Not counted either: a turn whose only extra is a hidden message has no process details.
@@ -1320,12 +1584,31 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
                     messageOverride: message,
                     showTimestamp: false,
                     withNotices,
+                    processMode: "folded",
                   }));
                 }
 
-                // Only notice lines, from steps that show nothing else: no fold for them.
-                if (processMessageCount === 0) rendered.push(...processViews);
-                else if (processViews.length > 0) {
+                // A tool result may be the last entry of an interrupted turn.
+                for (let i = finalAssistantIdx + 1; i < endIdx; i++) {
+                  if (!plans.cards.has(i)) continue;
+                  appendPlanCards(i, processViews, recordRows.get(i));
+                  processMessageCount++;
+                }
+                if (processMessageCount === 0) {
+                  rendered.push(...processViews);
+                  if (finalAnswerMessage && hasAnchor) {
+                    rendered.push(
+                      <div key={`process-duration-${messageKeys[groupStartIdx]}`}>
+                        <ProcessDetailsGroup
+                          messageCount={0}
+                          toolCallCount={0}
+                          durationMs={turnDurationMs}
+                          t={t}
+                        />
+                      </div>,
+                    );
+                  }
+                } else if (processViews.length > 0) {
                   const answered = collapsesProcessDetails(finalAnswerMessage);
                   // The steps inside the fold: the final message's own notices and usage go under its answer.
                   const foldedMessages = messages.slice(userIdx + 1, finalAnswerMessage ? finalAssistantIdx : finalAssistantIdx + 1);
@@ -1352,23 +1635,31 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
                   // Gather the turn's assistant blocks and derive the file list
                   // from the write/edit calls among them.
                   const turnContent: AssistantContentBlock[] = [];
-                  for (let i = userIdx + 1; i <= finalAssistantIdx; i++) {
+                  for (let i = Math.max(userIdx, executionStart) + 1; i <= finalAssistantIdx; i++) {
                     const m = messages[i];
                     if (m?.role === "assistant") {
                       for (const b of (m as AssistantMessage).content ?? []) turnContent.push(b);
                     }
                   }
-                  const writtenFiles = keepWrittenFiles(finalViews, extractTurnWrittenFiles(turnContent, toolResultsMap, messageCwd));
+                  const answerText = (finalAnswerMessage.content ?? [])
+                    .filter((b): b is { type: "text"; text: string } => b.type === "text")
+                    .map((b) => b.text)
+                    .join("\n");
+                  const submittedPlan = [...plans.submissions].some(i => i >= groupStartIdx && i > executionStart && i < endIdx);
+                  const writtenFiles = submittedPlan ? undefined : keepWrittenFiles(
+                    finalViews,
+                    collectTurnDisplayFiles(turnContent, toolResultsMap, answerText, messageCwd).filter(f => !plans.documents.has(f.filePath)),
+                  );
                   rendered.push(renderMessage(finalAssistantIdx, {
                     messageOverride: finalAnswerMessage,
                     writtenFiles,
-                    // Without process details the turn's time goes under the answer.
-                    turnDurationMs: processViews.length === 0 ? turnDurationMs : undefined,
+                    // Duration is now shown consistently on the ZCode worked/thought divider above.
+                    turnDurationMs: undefined,
                     recoverTruncation: endIdx === messages.length && !isStreaming && !hasAssistantAnswer(finalAnswerMessage),
                   }));
                 }
                 for (let renderIdx = finalAssistantIdx + 1; renderIdx < endIdx; renderIdx++) {
-                  rendered.push(renderMessage(renderIdx));
+                  if (!grouped.has(renderIdx)) rendered.push(renderMessage(renderIdx));
                 }
                 idx = endIdx;
               }
@@ -1386,18 +1677,38 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
               );
             })()}
             {isStreaming && hasStreamingContent && (
-              <StreamingReply store={streamingStore} onCommit={updatePromptAnchor} toolResults={toolResultsMap} modelNames={modelNames} cwd={messageCwd} onOpenFile={onOpenFile} onOpenSubagent={onOpenSubagent} />
+              <StreamingReply store={streamingStore} onCommit={updatePromptAnchor} toolResults={toolResultsMap} modelNames={modelNames} cwd={messageCwd} onOpenFile={onOpenFile} onOpenSubagent={onOpenSubagent} onOpenPluginByServer={onOpenPluginByServer} />
             )}
 
-            {(agentRunning || isCompacting) && !hasStreamingContent && (agentPhase || isCompacting) && (
-              <div className="break-words py-2 text-[13px] text-text-muted">
-                <span className="animate-[pulse_1.5s_infinite]">{phaseLabel(agentPhase, t, isCompacting, (queuedMessages?.steering.length ?? 0) + (queuedMessages?.followUp.length ?? 0))}</span>
+            {isCompacting && (
+              <div className="uwork-live-status break-words py-2 text-[13.5px]">
+                <WorkingLoader size={18} />
+                <span className="uwork-shimmer-text">{phaseLabel(agentPhase, t, true, (queuedMessages?.steering.length ?? 0) + (queuedMessages?.followUp.length ?? 0))}</span>
               </div>
             )}
 
+            {(agentRunning || isStreaming) && !isCompacting && (
+              <LiveWorkingIndicator
+                startedAt={(() => {
+                  for (let i = messages.length - 1; i >= 0; i--) {
+                    if (messages[i].role === "user") {
+                      return recordedMs((messages[i] as UserMessage).timestamp);
+                    }
+                  }
+                  return undefined;
+                })()}
+              />
+            )}
+
             {bashRunning && !pendingBash && (
-              <div className="py-2 text-[13px] text-text-muted">
-                 <span className="animate-[pulse_1.5s_infinite]">{t("chat.runningCommand")}</span>
+              <div className="uwork-live-status py-2 text-[13px]">
+                <span className="uwork-live-status-orb" aria-hidden="true">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" className="uwork-process-spinner">
+                    <circle cx="12" cy="12" r="8.5" strokeOpacity="0.22" />
+                    <path d="M20.5 12a8.5 8.5 0 0 0-8.5-8.5" />
+                  </svg>
+                </span>
+                <span className="uwork-shimmer-text">{t("chat.runningCommand")}</span>
               </div>
             )}
 
@@ -1437,22 +1748,18 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
             </div>
           </div>
         </div>
-        {/* The minimap's room is kept while it hides (a transcript that does
-            not scroll yet, a scroll restore): the column stays put when it
-            shows, and the composer's 52px keeps matching it (#1991). */}
-        {isMobile ? null : (
-          <div style={{ display: "flex", width: CHAT_MINIMAP_WIDTH, flexShrink: 0 }}>
-            {pendingScrollRestore ? null : (
-              <ChatMinimap
-                messages={messages}
-                getStreamingMessage={getStreamingMessage}
-                scrollContainer={scrollContainerRef}
-                messageRefs={messageRefs}
-                onRevealHistory={revealHistoryForMinimap}
-                turnsBefore={earlierTurnCount}
-                turnAnchors={turnAnchors}
-              />
-            )}
+        {/* UWork-style left turn navigator rail */}
+        {!isMobile && !pendingScrollRestore && (
+          <div className="uwork-turn-navigator-host">
+            <ChatMinimap
+              messages={messages}
+              getStreamingMessage={getStreamingMessage}
+              scrollContainer={scrollContainerRef}
+              messageRefs={messageRefs}
+              onRevealHistory={revealHistoryForMinimap}
+              turnsBefore={earlierTurnCount}
+              turnAnchors={turnAnchors}
+            />
           </div>
         )}
         </>}
@@ -1495,34 +1802,17 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
             </button>
           </div>
         )}
-        {/* The brand (the logo, "Pi Web" and its versions line), then the
+        {/* The brand (the logo, "PiStudio" and its versions line), then the
             project/worktree row right above the composer, all on the
             composer's left edge (.new-session-brand, .new-session-meta and
             .new-session-context in app/globals.css; the side padding and
             width are inline here). */}
-        {isEmptyNew && (
-          <div className="new-session-hero" style={{ paddingLeft: 16, paddingRight: isMobile ? 16 : 52 }}>
-            <div className="new-session-hero-inner" style={{ maxWidth: "var(--chat-content-max-width, 820px)" }}>
-              <div className="new-session-brand">
-                <Image src="/icons/apple-touch-icon.png" width={40} height={40} alt="" priority className="new-session-logo" />
-                <div className="new-session-brand-text">
-                  <span className="new-session-brand-name">Pi Web</span>
-                  <span className="new-session-meta">
-                    <span>web v{process.env.NEXT_PUBLIC_APP_VERSION ?? "0.0.0"}</span>
-                    <NewSessionUpdateLink label={(version) => t("appUpdate.releaseNotes", { version })} />
-                    <span aria-hidden="true">·</span>
-                    <span className="new-session-meta-pi">pi v{process.env.NEXT_PUBLIC_PI_VERSION ?? "0.0.0"}</span>
-                  </span>
-                </div>
-              </div>
-              {newSessionContextBar}
-            </div>
-          </div>
-        )}
+        {isEmptyNew && <UWorkDraftEmptyState />}
+        {!planning && progressView}
         {chatInputElement}
         <ExtensionStatusBar
-          statuses={extensionStatuses}
-          widgets={extensionWidgets}
+          statuses={extensionStatuses.filter(keepDisplay)}
+          widgets={extensionWidgets.filter(keepDisplay)}
           onCommand={handleSend}
           commandsDisabled={sessionBusy}
         />
@@ -1557,7 +1847,7 @@ function SideChatDivider() {
   );
 }
 
-const StreamingReply = memo(function StreamingReply({ store, onCommit, toolResults, modelNames, cwd, onOpenFile, onOpenSubagent }: {
+const StreamingReply = memo(function StreamingReply({ store, onCommit, toolResults, modelNames, cwd, onOpenFile, onOpenSubagent, onOpenPluginByServer }: {
   store: StreamingStore;
   /** Runs after each chunk is in the DOM. */
   onCommit: () => void;
@@ -1566,11 +1856,12 @@ const StreamingReply = memo(function StreamingReply({ store, onCommit, toolResul
   cwd?: string;
   onOpenFile?: (filePath: string, target?: FileLinkTarget) => void;
   onOpenSubagent?: (sessionId: string, label: string) => void;
+  onOpenPluginByServer?: (serverName: string, filePath?: string) => void;
 }) {
   const message = useStreamingSelector(store, selectStreamingMessage);
   useLayoutEffect(onCommit, [message, onCommit]);
   if (!message) return null;
-  return <MessageView key={streamRateKey(message)} message={message} toolResults={toolResults} isStreaming modelNames={modelNames} cwd={cwd} onOpenFile={onOpenFile} onOpenSubagent={onOpenSubagent} />;
+  return <MessageView key={streamRateKey(message)} message={message} toolResults={toolResults} isStreaming modelNames={modelNames} cwd={cwd} onOpenFile={onOpenFile} onOpenSubagent={onOpenSubagent} onOpenPluginByServer={onOpenPluginByServer} />;
 });
 
 // A one-line notice is exactly as tall as its entrance animation pins it, and
@@ -2339,6 +2630,30 @@ function ExtensionCustomPanel({
         {!card && showExtraKeys && <TerminalExtraKeys modifiers={modifiers} onKey={sendExtraKey} onToggleModifier={toggleModifier} />}
       </div>
       )}
+    </div>
+  );
+}
+
+function getUWorkTimeGreeting(date: Date): string {
+  const hour = date.getHours();
+  if (hour >= 5 && hour < 9) return "早上好呀，新的一天开始啦";
+  if (hour >= 9 && hour < 12) return "上午好呀，有什么想让我帮忙的吗";
+  if (hour >= 12 && hour < 14) return "中午好呀，要不要先休息一下";
+  if (hour >= 14 && hour < 18) return "下午好呀，接下来交给我吧";
+  if (hour >= 18 && hour < 23) return "晚上好呀，今天辛苦啦";
+  return "夜深啦，别忘了照顾好自己哦";
+}
+
+function UWorkDraftEmptyState() {
+  const [greeting, setGreeting] = useState("今天有什么工作，交给我吧");
+
+  useEffect(() => {
+    setGreeting(getUWorkTimeGreeting(new Date()));
+  }, []);
+
+  return (
+    <div className="uwork-draft-empty-state">
+      <p className="uwork-draft-greeting">{greeting}</p>
     </div>
   );
 }

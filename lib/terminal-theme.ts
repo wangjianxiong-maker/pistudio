@@ -3,7 +3,7 @@ import type { ITheme } from "@xterm/xterm";
 /** The terminal's own light/dark choice, apart from the app theme. */
 export type TerminalTheme = "dark" | "light";
 
-export const TERMINAL_THEME_STORAGE_KEY = "pi-web:terminal-theme";
+export const TERMINAL_THEME_STORAGE_KEY = "pistudio:terminal-theme";
 export const TERMINAL_THEME_DEFAULT: TerminalTheme = "dark";
 
 export function parseTerminalTheme(raw: string | null): TerminalTheme {
@@ -13,22 +13,22 @@ export function parseTerminalTheme(raw: string | null): TerminalTheme {
 // Keep the backgrounds in step with --terminal-bg in app/globals.css.
 export const TERMINAL_XTERM_THEMES: Record<TerminalTheme, ITheme> = {
   dark: {
-    background: "#111318", foreground: "#d7dce5", cursor: "#60a5fa",
-    selectionBackground: "#365b8a",
-    black: "#1d222b", red: "#f87171", green: "#4ade80", yellow: "#facc15",
-    blue: "#60a5fa", magenta: "#c084fc", cyan: "#22d3ee", white: "#e5e7eb",
-    brightBlack: "#6b7280", brightRed: "#fca5a5", brightGreen: "#86efac",
-    brightYellow: "#fde047", brightBlue: "#93c5fd", brightMagenta: "#d8b4fe",
-    brightCyan: "#67e8f9", brightWhite: "#ffffff",
+    background: "#0f0f0f", foreground: "#e5e5e5", cursor: "#f8f8f8",
+    cursorAccent: "#161616", selectionBackground: "rgba(64, 153, 255, 0.28)",
+    black: "#363636", red: "#ff5c5c", green: "#46bf72", yellow: "#ff8a30",
+    blue: "#4099ff", magenta: "#7b5ce5", cyan: "#42c8c8", white: "#adadad",
+    brightBlack: "#747474", brightRed: "#ff9999", brightGreen: "#87d9a4",
+    brightYellow: "#ffb26b", brightBlue: "#7ab8ff", brightMagenta: "#a792ee",
+    brightCyan: "#82dbdb", brightWhite: "#f8f8f8",
   },
-  // ANSI white and bright white stay grey so text meant for a dark screen remains readable.
+  // Aligned with iWork .theme-zai-light terminal tokens.
   light: {
-    background: "#fbfbfc", foreground: "#24292f", cursor: "#2563eb",
-    cursorAccent: "#fbfbfc", selectionBackground: "#bfd7fb",
-    black: "#24292f", red: "#cf222e", green: "#116329", yellow: "#7d4e00",
-    blue: "#0969da", magenta: "#8250df", cyan: "#1b7c83", white: "#6e7781",
-    brightBlack: "#57606a", brightRed: "#a40e26", brightGreen: "#1a7f37",
-    brightYellow: "#633c01", brightBlue: "#218bff", brightMagenta: "#a475f9",
-    brightCyan: "#3192aa", brightWhite: "#8c959f",
+    background: "#f5f5f5", foreground: "#262626", cursor: "#0d0d0d",
+    cursorAccent: "#f5f5f5", selectionBackground: "rgba(11, 127, 255, 0.22)",
+    black: "#5c5c5c", red: "#e03131", green: "#1e8a3e", yellow: "#e07b00",
+    blue: "#0b7fff", magenta: "#9e77ed", cyan: "#0aa7a7", white: "#adadad",
+    brightBlack: "#888888", brightRed: "#e03131", brightGreen: "#1e8a3e",
+    brightYellow: "#e07b00", brightBlue: "#0066dd", brightMagenta: "#9e77ed",
+    brightCyan: "#0aa7a7", brightWhite: "#0d0d0d",
   },
 };

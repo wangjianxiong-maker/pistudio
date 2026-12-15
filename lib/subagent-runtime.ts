@@ -430,7 +430,7 @@ function takeResultConsumed(run: SubagentRunIdentity): boolean {
   return true;
 }
 
-const PARENT_NOTIFICATION_TYPE = "pi-web:subagent-notification";
+const PARENT_NOTIFICATION_TYPE = "pistudio:subagent-notification";
 
 function parentNotificationMessage(run: SubagentRunInfo) {
   return {
@@ -750,7 +750,7 @@ export function createSubagentController(
 
   async function start(request: StartSubagentRequest): Promise<SubagentExecution> {
     const enabled = dependencies.isBuiltInSubagentsEnabled ?? isBuiltInSubagentsEnabled;
-    if (!enabled()) throw new Error("Pi Web built-in sub-agents are disabled");
+    if (!enabled()) throw new Error("PiStudio built-in sub-agents are disabled");
     const parentSessionId = request.parentContext.sessionManager.getSessionId();
     const parent = dependencies.getSession(parentSessionId);
     if (!parent?.isAlive()) throw new Error("Parent session is no longer available");
@@ -771,7 +771,7 @@ export function createSubagentController(
         expectedSubagentModel(parentModelRuntime, request.model, profile.model, parent.inner.model),
       ));
       if (isolation === "worktree") {
-        isolatedWorktree = await addWorktree(parent.cwd, `pi-web-agent-${randomUUID()}`);
+        isolatedWorktree = await addWorktree(parent.cwd, `pistudio-agent-${randomUUID()}`);
       }
       const childCwd = isolatedWorktree?.path ?? parent.cwd;
       const inheritContext = profile.inheritContext;
@@ -978,7 +978,7 @@ export function createSubagentController(
 
   async function resume(request: ResumeSubagentRequest): Promise<SubagentExecution> {
     const enabled = dependencies.isBuiltInSubagentsEnabled ?? isBuiltInSubagentsEnabled;
-    if (!enabled()) throw new Error("Pi Web built-in sub-agents are disabled");
+    if (!enabled()) throw new Error("PiStudio built-in sub-agents are disabled");
     const parentSessionId = request.parentContext.sessionManager.getSessionId();
     const existing = await get(request.sessionId);
     if (!existing) throw new Error(`Subagent not found: ${request.sessionId}`);
@@ -1138,7 +1138,7 @@ export function createSubagentController(
         if (takeResultConsumed(run)) return finish("consumed");
         if (!canSteerAfterTurn(parent, run.parentSessionId, event.message)) return;
         parent.inner.sendCustomMessage(parentNotificationMessage(run), { deliverAs: "steer" }).catch((error) => {
-          console.error("[pi-web] failed to steer subagent completion:", error instanceof Error ? error.message : error);
+          console.error("[pistudio] failed to steer subagent completion:", error instanceof Error ? error.message : error);
         });
       });
       const idleCheck = setInterval(() => {

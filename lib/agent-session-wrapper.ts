@@ -1,11 +1,13 @@
-import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
-import type { PiWebAgentEvent, ServerAgentEvent } from "./agent-events";
+import type { AgentMessage, ThinkingLevel } from "@earendil-works/pi-agent-core";
+import type { PiStudioAgentEvent, ServerAgentEvent } from "./agent-events";
 import { getAgentDir, SessionManager, type AgentSessionEvent, type ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "crypto";
 import { existsSync, statSync } from "fs";
 import { dirname } from "path";
 import { isDeepStrictEqual } from "util";
+import { registeredPlanFile } from "./goal-instructions";
+import { isGoalExtension } from "./goal-mode";
 import { validateAgentImages } from "./image-attachments";
 import { EXTENSION_REPORTED_CODE } from "./agent-client";
 import { cwdMissingError } from "./missing-cwd";
@@ -40,6 +42,8 @@ import { SIDE_SESSION_NAME, sideChatNameFrom } from "./session-family";
 import { getLiveSubagentStatus, hasUnsettledSubagentRun } from "./subagent-runtime";
 import { resolveShellTools } from "./powershell-settings";
 import type { McpHost } from "./mcp-host";
+import { panelAction } from "./diagram-panel";
+import { McpAppRpcError, type McpAppAllowedMethod, type McpAppToolDescriptor } from "./mcp-app-bridge";
 import type { DebugMcpHost, DebugWrapperSnapshot } from "./debug-types";
 import { mcpPromptPreparation, type McpCommandCandidate } from "./mcp-command";
 import { isNestedToolExecutionEvent, liveToolExecutionEvent, parallelToolCallIds } from "./agent-event-wire";
@@ -49,7 +53,7 @@ import { readSessionToolSelection } from "./session-tool-selection";
 import { ExtensionUiHost } from "./extension-ui-host";
 import { recordSessionClosed } from "./rpc-session-lifecycle";
 
-// AgentSessionWrapper: one pi AgentSession as pi-web runs it (commands, events,
+// AgentSessionWrapper: one pi AgentSession as pistudio runs it (commands, events,
 // extension UI, idle shutdown). lib/rpc-manager.ts keeps the registry of live
 // wrappers and starts them (`startRpcSession()`); its public names are re-exported
 // there, so importers keep using rpc-manager.
@@ -109,8 +113,9 @@ type ExtensionCommandContextActionsLike = {
   reload: () => Promise<void>;
 };
 
-// `debugSnapshot` is optional: a host built before a hot reload lacks it.
-type WrapperMcpHost = Pick<McpHost, "prepareForPrompt" | "dispose"> & Partial<Pick<McpHost, "debugSnapshot">>;
+// `debugSnapshot` and MCP Apps helpers are optional: a host built before a hot reload may lack them.
+type WrapperMcpHost = Pick<McpHost, "prepareForPrompt" | "dispose">
+  & Partial<Pick<McpHost, "debugSnapshot" | "mcpAppForTool" | "callMcpAppJsonRpc" | "listMcpApps" | "connectMcpApp" | "withActiveDiagram" | "openMcpAppFile">>;
 
 type AgentSessionWrapperOptions = {
   /**
@@ -176,7 +181,7 @@ const IDLE_RESET_EVENT_TYPES = new Set([
 const DEFAULT_SESSION_IDLE_TIMEOUT_MS = 10 * 60 * 1000;
 
 /**
- * Resolves the PI_WEB_IDLE_TIMEOUT_MS environment variable into a session idle
+ * Resolves the PI_STUDIO_IDLE_TIMEOUT_MS environment variable into a session idle
  * timeout in milliseconds. An unset/blank value returns the 10-minute default,
  * `0` disables idle shutdown, and positive values up to Node's timer limit
  * (2147483647 ms) are used as-is. Invalid or out-of-range values fall back to
@@ -184,12 +189,12 @@ const DEFAULT_SESSION_IDLE_TIMEOUT_MS = 10 * 60 * 1000;
  * @param rawValue Value to parse; defaults to the environment variable.
  */
 export function resolveSessionIdleTimeoutMs(
-  rawValue: string | undefined = process.env.PI_WEB_IDLE_TIMEOUT_MS,
+  rawValue: string | undefined = process.env.PI_STUDIO_IDLE_TIMEOUT_MS,
 ): number {
   if (rawValue !== undefined && rawValue.trim() !== "") {
     const parsed = Number(rawValue);
     if (Number.isFinite(parsed) && parsed >= 0 && parsed <= 2_147_483_647) return parsed;
-    console.warn(`[pi-web] invalid PI_WEB_IDLE_TIMEOUT_MS "${rawValue}", falling back to 10 minutes`);
+    console.warn(`[pistudio] invalid PI_STUDIO_IDLE_TIMEOUT_MS "${rawValue}", falling back to 10 minutes`);
   }
   return DEFAULT_SESSION_IDLE_TIMEOUT_MS;
 }
@@ -200,7 +205,7 @@ export const SESSION_IDLE_TIMEOUT_MS = resolveSessionIdleTimeoutMs();
 const DEFAULT_SESSION_SHUTDOWN_DEADLINE_MS = 5_000;
 
 /**
- * Resolves the PI_WEB_SHUTDOWN_DEADLINE_MS environment variable into the time
+ * Resolves the PI_STUDIO_SHUTDOWN_DEADLINE_MS environment variable into the time
  * extensions get to handle `session_shutdown` before the wrapper disposes the
  * SDK session anyway. An unset/blank value returns the 5-second default, and
  * positive values up to Node's timer limit (2147483647 ms) are used as-is.
@@ -209,12 +214,12 @@ const DEFAULT_SESSION_SHUTDOWN_DEADLINE_MS = 5_000;
  * @param rawValue Value to parse; defaults to the environment variable.
  */
 export function resolveSessionShutdownDeadlineMs(
-  rawValue: string | undefined = process.env.PI_WEB_SHUTDOWN_DEADLINE_MS,
+  rawValue: string | undefined = process.env.PI_STUDIO_SHUTDOWN_DEADLINE_MS,
 ): number {
   if (rawValue !== undefined && rawValue.trim() !== "") {
     const parsed = Number(rawValue);
     if (Number.isFinite(parsed) && parsed > 0 && parsed <= 2_147_483_647) return parsed;
-    console.warn(`[pi-web] invalid PI_WEB_SHUTDOWN_DEADLINE_MS "${rawValue}", falling back to 5 seconds`);
+    console.warn(`[pistudio] invalid PI_STUDIO_SHUTDOWN_DEADLINE_MS "${rawValue}", falling back to 5 seconds`);
   }
   return DEFAULT_SESSION_SHUTDOWN_DEADLINE_MS;
 }
@@ -289,7 +294,7 @@ export const SDK_DEFAULT_THINKING_LEVEL: ThinkingLevel = "medium";
 const EXTENSION_MODE = "tui" as const;
 
 // Tools that belong to the session, not to a branch of it: the ones that reach other tools,
-// and pi-web's subagent tools, which the built-in subagent setting switches on for the whole
+// and pistudio's subagent tools, which the built-in subagent setting switches on for the whole
 // session. Navigation keeps them although the target branch was recorded without them.
 const SESSION_TOOL_NAMES = new Set<string>(["codemode", "tool_search", ...SUBAGENT_CONTROL_TOOL_NAMES]);
 
@@ -350,6 +355,8 @@ export class AgentSessionWrapper {
   // next stream miss that same event.
   private listeners = new Set<EventListener>();
   private activeToolEvents = new Map<string, ActiveToolEvents>();
+  private openMcpApps = new Map<string, Extract<PiStudioAgentEvent, { type: "mcp_app_open" }>>();
+  private activeMcpAppCalls = new Map<string, unknown>();
   private completedToolEvents = new Map<string, SdkEvent<"tool_execution_end">>();
   private pendingParallelToolCalls = new Set<string>();
   /** Extension dialogs, custom UIs, widgets, statuses and web cards (`lib/extension-ui-host.ts`). */
@@ -362,6 +369,7 @@ export class AgentSessionWrapper {
   private activeMutatingCommands = 0;
   private sessionReplacement: "fork" | "clone" | null = null;
   private agentRunNeedsCompletion = false;
+  private pendingResourceReload = false;
   // Whether the last run ended because it was stopped (pi 1.1's `agent_settled.aborted`), not finished.
   private lastRunAborted = false;
   private readonly manualCompactionWork = new Set<Promise<void>>();
@@ -433,7 +441,7 @@ export class AgentSessionWrapper {
     this.ui = new ExtensionUiHost({
       sessionId: () => this.sessionId,
       cwd: () => this.cwd,
-      emit: (event) => this.emitPiWeb(event),
+      emit: (event) => this.emitPiStudio(event),
       isAlive: () => this._alive,
       getAllTools: () => this.inner.getAllTools(),
       toolNameOfCall: (toolCallId) => {
@@ -468,6 +476,19 @@ export class AgentSessionWrapper {
     const compact = inner.compact?.bind(inner);
     this.compactWithoutContinuation = compact;
     if (compact) inner.compact = (...args) => this.trackManualCompactionWork(compact(...args));
+    // pi-plan tries to re-open interrupted CLI dialogs by starting a model turn
+    // during session_start. PiStudio reads the saved plan directly. Loading the
+    // session must leave the plan idle until the user gives a new instruction.
+    const sendCustom = inner.sendCustomMessage?.bind(inner);
+    if (sendCustom) inner.sendCustomMessage = (message, options) => {
+      if (options?.triggerTurn && options.deliverAs === "steer" && message.display === false
+        && message.customType === "plan-context" && typeof message.content === "string"
+        && message.content.startsWith("[PLAN MODE] ")
+        && message.content.split("\n", 1)[0].includes("was interrupted (session restarted).")) {
+        return Promise.resolve();
+      }
+      return sendCustom(message, options);
+    };
     const prompt = inner.prompt?.bind(inner);
     if (prompt) inner.prompt = (...args) => {
       // A completion callback can submit a prompt whose async input/auth preflight
@@ -562,7 +583,7 @@ export class AgentSessionWrapper {
         if (timer) return;
         timer = setTimeout(() => {
           timer = null;
-          this.emitPiWeb({ type: "bash_output", command, output: tail });
+          this.emitPiStudio({ type: "bash_output", command, output: tail });
         }, BASH_OUTPUT_INTERVAL_MS);
       },
       stop: () => {
@@ -696,6 +717,38 @@ export class AgentSessionWrapper {
     return this.mcpHost?.debugSnapshot?.() ?? null;
   }
 
+  /** All MCP Apps (`_meta.ui.resourceUri`) discovered on this session's connected MCP servers. */
+  listMcpApps(): McpAppToolDescriptor[] {
+    return this.mcpHost?.listMcpApps?.() ?? [];
+  }
+
+  async connectMcpApp(server: string, signal: AbortSignal) {
+    await this.waitUntilReady();
+    this.resetIdleTimer();
+    return this.mcpHost?.connectMcpApp?.(server, signal);
+  }
+
+  async openMcpAppFile(serverName: string, toolName: string, args: Record<string, unknown>, signal: AbortSignal) {
+    await this.waitUntilReady();
+    if (!this.mcpHost?.openMcpAppFile) throw new Error("当前会话未加载 MCP 文件打开能力");
+    this.resetIdleTimer();
+    return this.mcpHost.openMcpAppFile(serverName, toolName, args, signal);
+  }
+
+  /** Forward one JSON-RPC request from a mounted MCP App panel to its live MCP server. */
+  callMcpAppJsonRpc(
+    serverName: string,
+    method: McpAppAllowedMethod,
+    params: Record<string, unknown> = {},
+    options?: { timeoutMs?: number; signal?: AbortSignal },
+  ): Promise<unknown> {
+    if (!this.mcpHost?.callMcpAppJsonRpc) {
+      return Promise.reject(new McpAppRpcError(-32000, `MCP Apps bridge unavailable for "${serverName}"`));
+    }
+    this.resetIdleTimer();
+    return this.mcpHost.callMcpAppJsonRpc(serverName, method, params, options);
+  }
+
   start(): void {
     this.startedAt = Date.now();
     this.unsubscribe = this.inner.subscribe((event) => {
@@ -711,6 +764,8 @@ export class AgentSessionWrapper {
         // Every tool call of the run has finished; nothing is left to replay.
         this.activeToolEvents.clear();
         this.completedToolEvents.clear();
+        this.openMcpApps.clear();
+        this.activeMcpAppCalls.clear();
         this.pendingParallelToolCalls.clear();
       }
       // A name from setSessionName(), an extension's included: a title generated
@@ -723,6 +778,10 @@ export class AgentSessionWrapper {
         // Prompts parked while compaction ran go out now, FIFO, whatever its outcome (as the TUI).
         this.flushParkedPrompts();
       }
+      if (event.type === "queue_update") {
+        this.emitQueueUpdate();
+        return;
+      }
       const liveEvent = event.type === "tool_execution_end"
         ? liveToolExecutionEvent(event, this.activeToolEvents.size > 0
           || (!this.inner.agent.signal?.aborted && this.pendingParallelToolCalls.size > 0))
@@ -732,6 +791,25 @@ export class AgentSessionWrapper {
           : liveEvent.type === "agent_settled" ? this.withSubagentsActive(liveEvent)
             : liveEvent,
       );
+      if (event.type === "tool_execution_start") {
+        if (this.mcpHost?.mcpAppForTool?.(event.toolName)) this.activeMcpAppCalls.set(event.toolCallId, event.args);
+      } else if (event.type === "tool_execution_end") {
+        const toolInput = this.activeMcpAppCalls.get(event.toolCallId);
+        this.activeMcpAppCalls.delete(event.toolCallId);
+        const app = this.mcpHost?.mcpAppForTool?.(event.toolName);
+        const action = app ? panelAction(app.server, app.toolName) : "ignore";
+        if (app && !event.isError && action !== "ignore") {
+          const opened = {
+            type: "mcp_app_open" as const,
+            server: app.server, resourceUri: app.resourceUri, title: app.title,
+            toolName: app.toolName, toolCallId: event.toolCallId, toolInput,
+            toolResult: event.result?.structuredContent ?? event.result,
+          };
+          // A reconnect replays the opening call, never a subsequent background edit.
+          if (action === "open") this.openMcpApps.set(JSON.stringify([app.server, app.resourceUri]), opened);
+          this.emitPiStudio(opened);
+        }
+      }
       if (event.type === "message_end") this.announceUserMessageEntry(event.message);
       if (event.type === "agent_settled") this.notifyAgentRunCompleteIfIdle();
       this.checkExtensionShutdown();
@@ -753,7 +831,7 @@ export class AgentSessionWrapper {
       for (let i = branch.length - 1; i >= 0; i--) {
         const entry = branch[i];
         if (entry.type !== "message" || (entry as SessionMessageEntry).message !== message) continue;
-        this.emitPiWeb({
+        this.emitPiStudio({
           type: "user_message_entry",
           entryId: entry.id,
           timestamp: (message as { timestamp?: unknown }).timestamp,
@@ -785,7 +863,7 @@ export class AgentSessionWrapper {
       ), settings);
       return notices.length > 0 ? { ...event, transcriptNotices: notices } : event;
     } catch (error) {
-      console.warn("[pi-web] transcript notices failed:", error instanceof Error ? error.message : error);
+      console.warn("[pistudio] transcript notices failed:", error instanceof Error ? error.message : error);
       return event;
     }
   }
@@ -825,13 +903,41 @@ export class AgentSessionWrapper {
     }
   }
 
+  /** Reloads idle sessions immediately; running sessions reload once their active turn settles. */
+  async scheduleResourceReload(): Promise<{ status: "reloaded" | "deferred" | "skipped" | "failed"; error?: string }> {
+    if (!this.isAlive() || this.chatOnly) return { status: "skipped" };
+    if (this.isSessionRunningForReplacement()) {
+      this.pendingResourceReload = true;
+      return { status: "deferred" };
+    }
+    this.pendingResourceReload = false;
+    try {
+      await this.runReload();
+      return { status: "reloaded" };
+    } catch (error) {
+      return { status: "failed", error: error instanceof Error ? error.message : String(error) };
+    }
+  }
+
+  private flushPendingResourceReload(): void {
+    if (!this.pendingResourceReload || !this.isAlive() || this.chatOnly) return;
+    if (this.isSessionRunningForReplacement()) return;
+    this.pendingResourceReload = false;
+    void this.runReload().catch((error: unknown) => {
+      const msg = error instanceof Error ? error.message : String(error);
+      console.error(`[pistudio] deferred resource reload failed for session ${this.sessionId}:`, msg);
+      this.notifyIssue({ type: "warning", message: `插件配置更新后重载会话失败：${msg}` });
+    });
+  }
+
   private notifyAgentRunCompleteIfIdle(): void {
+    this.flushPendingResourceReload();
     if (!this.agentRunNeedsCompletion || this.isRunning()) return;
     this.agentRunNeedsCompletion = false;
     try {
       this.onDirectTurnSettled?.(this.lastRunAborted);
     } catch (error) {
-      console.error("[pi-web] could not settle the subagent turn:", error instanceof Error ? error.message : error);
+      console.error("[pistudio] could not settle the subagent turn:", error instanceof Error ? error.message : error);
     }
     // A stopped run did not finish a task, as pi's own status reporting has it: nothing to announce.
     if (this.suppressCompletionNotifications || this.lastRunAborted) return;
@@ -841,7 +947,7 @@ export class AgentSessionWrapper {
     try {
       this.onAgentRunComplete?.(this.sessionId, this.inner.sessionManager.getSessionName());
     } catch (error) {
-      console.error("[pi-web] completion listener failed:", error instanceof Error ? error.message : error);
+      console.error("[pistudio] completion listener failed:", error instanceof Error ? error.message : error);
     }
   }
 
@@ -849,7 +955,7 @@ export class AgentSessionWrapper {
    * `prompt_done`, saying `aborted` when the prompt's run was stopped rather than finished, and
    * `subagentsActive` while a subagent under this session can still start another run here.
    */
-  private promptDoneEvent(): Extract<PiWebAgentEvent, { type: "prompt_done" }> {
+  private promptDoneEvent(): Extract<PiStudioAgentEvent, { type: "prompt_done" }> {
     return this.withSubagentsActive({ type: "prompt_done", ...(this.lastRunAborted ? { aborted: true as const } : {}) });
   }
 
@@ -869,16 +975,57 @@ export class AgentSessionWrapper {
   }
 
   /** pi's own queue plus the prompts parked during compaction, as the TUI's `getAllQueuedMessages()`. */
-  private mergedQueuedMessages(): { steering: string[]; followUp: string[] } {
+  private mergedQueuedMessages() {
     const parked = this.parkedQueueMessages(this.parkedDuringCompaction);
     return {
+      ...(this.inner.getFollowUpMessages().length || parked.followUp.length ? { queueRevision: this.queueRevision } : {}),
       steering: [...this.inner.getSteeringMessages(), ...parked.steering],
       followUp: [...this.inner.getFollowUpMessages(), ...parked.followUp],
     };
   }
 
+  private queueRevision = randomUUID();
+
   private emitQueueUpdate(): void {
+    this.queueRevision = randomUUID();
     this.emit({ type: "queue_update", ...this.mergedQueuedMessages() });
+  }
+
+  private promoteFollowUp(index: unknown, revision: unknown): void {
+    if (typeof index !== "number" || !Number.isSafeInteger(index) || index < 0 || revision !== this.queueRevision) {
+      throw refusal("队列已更新，请重新选择消息。", 409);
+    }
+    const follow = this.inner.getFollowUpMessages();
+    if (index >= follow.length) {
+      const parked = this.parkedDuringCompaction.filter(item => item.streamingBehavior === "followUp")[index - follow.length];
+      if (!parked || parked.delivering) throw refusal("这条消息已开始发送。", 409);
+      parked.streamingBehavior = "steer";
+    } else {
+      // SDK 1.8 exposes no move operation. Move the original object synchronously
+      // so pi's image WeakSet, custom extension messages and queue modes survive.
+      // Refuse a changed SDK layout or a drain in flight, never clear/re-submit.
+      const agent = this.inner.agent as unknown as { steer(message: AgentMessage): void; followUpQueue?: { messages?: AgentMessage[] } };
+      const { followUpQueue } = agent;
+      const pending = followUpQueue?.messages;
+      const steering = this.inner.getSteeringMessages();
+      if (typeof agent.steer !== "function" || !Array.isArray(pending) || !Array.isArray(follow) || !Array.isArray(steering) ||
+          follow !== this.inner.getFollowUpMessages() || steering !== this.inner.getSteeringMessages() ||
+          Object.isFrozen(follow) || Object.isFrozen(steering) || Object.isFrozen(pending)) {
+        throw refusal("当前会话不支持移动排队消息。", 409);
+      }
+      const positions = pending.flatMap((m, i) => m.role === "user" ? [i] : []);
+      if (positions.length !== follow.length || positions.some((pos, i) => {
+        const msg = pending[pos];
+        if (msg.role !== "user") return true;
+        const text = typeof msg.content === "string" ? msg.content : msg.content.map(b => b.type === "text" ? b.text : "").join("");
+        return text !== follow[i];
+      })) throw refusal("队列已更新，请重新选择消息。", 409);
+      const [message] = pending.splice(positions[index], 1);
+      const [text] = follow.splice(index, 1);
+      steering.push(text);
+      agent.steer(message);
+    }
+    this.emitQueueUpdate();
   }
 
   private parkDuringCompaction(entry: ParkedPrompt): void {
@@ -898,7 +1045,7 @@ export class AgentSessionWrapper {
     for (const entry of parked) entry.settle();
     this.emitQueueUpdate();
     // A plain prompt's client waits for prompt_done; nothing ran.
-    if (parked.some((entry) => entry.streamingBehavior === undefined)) this.emitPiWeb({ type: "prompt_done", aborted: true });
+    if (parked.some((entry) => entry.streamingBehavior === undefined)) this.emitPiStudio({ type: "prompt_done", aborted: true });
     const images = parked.flatMap((entry) => entry.images ?? []).map(({ data, mimeType }) => ({ data, mimeType }));
     return { ...this.parkedQueueMessages(parked), ...(images.length ? { images } : {}) };
   }
@@ -965,7 +1112,7 @@ export class AgentSessionWrapper {
     if (failure !== undefined) {
       // Refused unsent: keep it as a queue row for Recall or the next compaction end, as the TUI's restoreQueue().
       if (disposition === undefined) this.parkDuringCompaction(entry);
-      this.emitPiWeb({
+      this.emitPiStudio({
         type: "prompt_error",
         errorMessage: failure instanceof Error ? failure.message : String(failure),
       });
@@ -979,7 +1126,7 @@ export class AgentSessionWrapper {
 
   beginExtensionBinding(): void {
     void this.ensureExtensionsBound().catch((err) => {
-      console.error("[pi-web] failed to dispatch session_start to extensions:", err instanceof Error ? err.message : err);
+      console.error("[pistudio] failed to dispatch session_start to extensions:", err instanceof Error ? err.message : err);
     });
   }
 
@@ -1036,7 +1183,7 @@ export class AgentSessionWrapper {
       await Promise.race([this.waitForExtensionsBound(), stopped]);
       if (mcpHost && !controller.signal.aborted) await mcpHost.prepareForPrompt(controller.signal);
     })().catch((error: unknown) => {
-      console.error("[pi-web] MCP servers could not be prepared:", error instanceof Error ? error.message : error);
+      console.error("[pistudio] MCP servers could not be prepared:", error instanceof Error ? error.message : error);
     });
     const wait = { controller, done: waited };
     this.mcpPromptWait = wait;
@@ -1073,7 +1220,7 @@ export class AgentSessionWrapper {
             this.extensionShutdownRequested = true;
             this.checkExtensionShutdown();
           },
-          onError: (error) => this.emitPiWeb({
+          onError: (error) => this.emitPiStudio({
             type: "extension_error",
             extensionPath: error.extensionPath,
             event: error.event,
@@ -1088,7 +1235,7 @@ export class AgentSessionWrapper {
       if (this._alive && !this.closing) await this.afterSessionStart?.();
       this.extensionsBound = true;
       this.ui.rememberCwdWebCards();
-      console.log(`[pi-web] session_start dispatched to extensions for session ${this.inner.sessionId}`);
+      console.log(`[pistudio] session_start dispatched to extensions for session ${this.inner.sessionId}`);
     })().catch((err) => {
       this.extensionBindingError = err;
       throw err;
@@ -1106,7 +1253,7 @@ export class AgentSessionWrapper {
     queueMicrotask(() => {
       if (!this.isAlive() || this.isRunning() || this.activeMutatingCommands > 0) return;
       void this.shutdown().catch((error) => {
-        console.error("[pi-web] extension-requested shutdown failed:", error);
+        console.error("[pistudio] extension-requested shutdown failed:", error);
       });
     });
   }
@@ -1215,7 +1362,7 @@ export class AgentSessionWrapper {
    * on that dead branch, and a side chat or a reopened session reads the model from the
    * branch's latest `model_change` (#1715). Called from pi's `preflightResult("started")`,
    * right before pi's own `_recordSelection()`, which records only virtual selections
-   * because its resume also reads the latest response's model, which pi-web does not.
+   * because its resume also reads the latest response's model, which pistudio does not.
    */
   private recordModelOnBranch(): void {
     const model = this.inner.model;
@@ -1242,8 +1389,8 @@ export class AgentSessionWrapper {
     }
   }
 
-  /** An event pi-web adds to pi's own, in the shape the browser reads (`lib/agent-events.ts`). */
-  private emitPiWeb(event: PiWebAgentEvent): void {
+  /** An event pistudio adds to pi's own, in the shape the browser reads (`lib/agent-events.ts`). */
+  private emitPiStudio(event: PiStudioAgentEvent): void {
     this.emit(event);
   }
 
@@ -1252,7 +1399,7 @@ export class AgentSessionWrapper {
     // pi's TUI shows it then: every stream the page opens hears it, not only one open at that moment.
     if (event.type === "extension_error" && event.event === "session_start" && this.startupNotices && !this.extensionsBound) {
       const message = extensionErrorMessage(event.extensionPath, String(event.error));
-      console.warn(`[pi-web] session ${this.sessionId}: ${message}`);
+      console.warn(`[pistudio] session ${this.sessionId}: ${message}`);
       this.notifyIssue({ type: "error", message });
       return;
     }
@@ -1280,7 +1427,7 @@ export class AgentSessionWrapper {
         listener(event);
       } catch (error) {
         console.error(
-          `[pi-web] failed to deliver ${event.type} event:`,
+          `[pistudio] failed to deliver ${event.type} event:`,
           error instanceof Error ? error.message : error,
         );
       }
@@ -1346,7 +1493,7 @@ export class AgentSessionWrapper {
         return;
       }
       void this.shutdown().catch((error) => {
-        console.error("[pi-web] failed to shut down idle session:", error instanceof Error ? error.message : error);
+        console.error("[pistudio] failed to shut down idle session:", error instanceof Error ? error.message : error);
       });
     }, timeoutMs);
   }
@@ -1380,6 +1527,7 @@ export class AgentSessionWrapper {
       listener({ ...start, elapsedMs: Math.max(0, Math.round(now - startedAt)) });
       if (update) listener(update);
     }
+    for (const event of this.openMcpApps?.values() ?? []) listener(event);
     for (const event of this.completedToolEvents.values()) listener(event);
     for (const event of this.startupNotices ?? []) listener(event);
     return () => {
@@ -1429,7 +1577,7 @@ export class AgentSessionWrapper {
       await this.shutdown();
     } catch (error) {
       console.error(
-        `[pi-web] ${replacement} succeeded, but source session shutdown failed:`,
+        `[pistudio] ${replacement} succeeded, but source session shutdown failed:`,
         error instanceof Error ? error.message : error,
       );
     }
@@ -1477,7 +1625,7 @@ export class AgentSessionWrapper {
         const imageError = validateAgentImages(command.images);
         if (imageError) throw refusal(imageError, 400);
       }
-      // A session whose folder was deleted outside pi-web stays readable, but a
+      // A session whose folder was deleted outside pistudio stays readable, but a
       // run there would reach the model only for its tools to fail (and `write`
       // to recreate the folder). The pi CLI asks to continue elsewhere or fork
       // instead; refuse as /api/agent/new does, and the composer offers the fork.
@@ -1626,6 +1774,10 @@ export class AgentSessionWrapper {
         this.inner.setAutoCompactionEnabled(command.enabled as boolean);
         return null;
       }
+
+      case "promote_follow_up":
+        this.promoteFollowUp(command.index, command.queueRevision);
+        return null;
 
       case "clear_queue": {
         // Full clear only: pi has no single-item dequeue, and clear+requeue
@@ -1785,8 +1937,21 @@ export class AgentSessionWrapper {
       // (inside code or escaped) stay as text. After admission, so a prompt
       // whose referenced file is still being read is never overtaken by one
       // sent after it; inside the try, so a failed read releases admission.
+      let input = command.message as string;
+      // A paged transcript can omit the first turn. Resolve the actual plan
+      // on the admitted branch before invoking the native new-plan command.
+      if (/^\/plan\s+\S/.test(input) && !/^\/plan\s+(?:abort|status)\s*$/.test(input)
+        && !/\s--(?:skills|template)\b/.test(input) && !this.sideChat && !this.chatOnly
+        && this.inner.extensionRunner.getRegisteredCommands().some(c => isGoalExtension({
+          name: c.invocationName, source: "extension", sourceInfo: c.sourceInfo,
+        }))) {
+        const entry = this.inner.sessionManager.getBranch().findLast(e => e.type === "custom" && e.customType === "plan-state");
+        if (entry?.type === "custom" && registeredPlanFile(entry.data, this.cwd)) {
+          input = input.replace(/^\/plan\s+/, "【计划】 ");
+        }
+      }
       const promptMessage = await expandSessionReferences(
-        command.message as string,
+        input,
         (id, maxChars) => resolveSessionReferenceForSend(
           id,
           {
@@ -1860,13 +2025,13 @@ export class AgentSessionWrapper {
       // extension's command skips this, and the built-in `/mcp`, which acts on the
       // registered servers, registers them without waiting (`mcpPromptPreparation()`).
       const mcpPreparation = this.mcpHost && !this.inner.isStreaming
-        ? mcpPromptPreparation(typeof command.message === "string" ? command.message : "", this.extensionCommandCandidates())
+        ? mcpPromptPreparation(input, this.extensionCommandCandidates())
         : "none";
       if (this.mcpHost && mcpPreparation !== "none") {
         const controller = new AbortController();
         const waited = this.mcpHost.prepareForPrompt(controller.signal, { wait: mcpPreparation === "wait" })
           .catch((error: unknown) => {
-            console.error("[pi-web] MCP servers could not be prepared:", error instanceof Error ? error.message : error);
+            console.error("[pistudio] MCP servers could not be prepared:", error instanceof Error ? error.message : error);
           })
           .then(() => {
             if (!controller.signal.aborted) return;
@@ -1896,7 +2061,7 @@ export class AgentSessionWrapper {
         finishPrompt();
         if (!streamingBehavior) this.emit(this.promptDoneEvent());
       };
-      const runPrompt = () => this.inner.prompt(promptMessage, {
+      const submit = () => this.inner.prompt(promptMessage, {
         ...(promptImages?.length ? { images: promptImages } : {}),
         ...(streamingBehavior ? { streamingBehavior } : {}),
         source: "rpc",
@@ -1909,6 +2074,8 @@ export class AgentSessionWrapper {
           acceptPreflight();
         },
       });
+      const runPrompt = () => this.mcpHost?.withActiveDiagram
+        ? this.mcpHost.withActiveDiagram(command.activeDiagramId, submit, command.activePanel) : submit();
       let prompt: Promise<void>;
       try {
         const command = this.extensionCommandForPrompt(promptMessage);
@@ -1954,7 +2121,7 @@ export class AgentSessionWrapper {
         // A preflight rejection is returned by the POST itself. Only an
         // unexpected failure after acceptance needs the asynchronous event.
         if (preflightAccepted) {
-          this.emitPiWeb({
+          this.emitPiStudio({
             type: "prompt_error",
             errorMessage: error instanceof Error ? error.message : String(error),
           });
@@ -1962,7 +2129,7 @@ export class AgentSessionWrapper {
         }
       }).catch((error) => {
         console.error(
-          "[pi-web] prompt completion handler failed:",
+          "[pistudio] prompt completion handler failed:",
           error instanceof Error ? error.message : error,
         );
       });
@@ -2232,7 +2399,7 @@ export class AgentSessionWrapper {
     try {
       this.mcpHost?.dispose();
     } catch (error) {
-      console.error("[pi-web] MCP host dispose failed:", error instanceof Error ? error.message : error);
+      console.error("[pistudio] MCP host dispose failed:", error instanceof Error ? error.message : error);
     }
   }
 
@@ -2243,7 +2410,7 @@ export class AgentSessionWrapper {
     this.disposeMcpHost();
     // Tell attached SSE listeners to drop this instance so the browser
     // EventSource errors and reconnects instead of staying OPEN on a dead wrapper.
-    if (!this.extensionShutdownRequested) this.emitPiWeb({ type: "session_shutdown" });
+    if (!this.extensionShutdownRequested) this.emitPiStudio({ type: "session_shutdown" });
     if (this.idleTimer) clearTimeout(this.idleTimer);
     this.idleDeadlineAt = null;
     if (this.inner.isBashRunning) this.inner.abortBash();
@@ -2268,7 +2435,7 @@ export class AgentSessionWrapper {
           if (this.sessionFile) invalidateSessionManagerCache(this.sessionFile);
           invalidateSessionListCache();
           this.extensionShutdownComplete = true;
-          this.emitPiWeb({ type: "session_ended", sessionId: this.sessionId });
+          this.emitPiStudio({ type: "session_ended", sessionId: this.sessionId });
         }
         this.resolveDisposed();
       }
@@ -2292,7 +2459,7 @@ export class AgentSessionWrapper {
     void this.emitSessionShutdown(emit)
       .catch((error) => {
         console.error(
-          "[pi-web] session_shutdown before dispose failed:",
+          "[pistudio] session_shutdown before dispose failed:",
           error instanceof Error ? error.message : error,
         );
       })
@@ -2317,13 +2484,13 @@ export class AgentSessionWrapper {
             this.ui.cancelExtensionUi();
             if (await this.raceShutdownDeadline(this.waitForExtensionsBound()) === "timeout") {
               console.warn(
-                `[pi-web] extensions did not finish session_start for session ${this.sessionId} within ${SESSION_SHUTDOWN_DEADLINE_MS} ms; shutting it down anyway`,
+                `[pistudio] extensions did not finish session_start for session ${this.sessionId} within ${SESSION_SHUTDOWN_DEADLINE_MS} ms; shutting it down anyway`,
               );
             }
           }
         } catch (error) {
           console.error(
-            "[pi-web] extension binding failed before session shutdown:",
+            "[pistudio] extension binding failed before session shutdown:",
             error instanceof Error ? error.message : error,
           );
         }
@@ -2358,7 +2525,7 @@ export class AgentSessionWrapper {
     })();
     if (await this.raceShutdownDeadline(handled) === "timeout") {
       console.warn(
-        `[pi-web] extensions did not finish session_shutdown for session ${this.sessionId} within ${SESSION_SHUTDOWN_DEADLINE_MS} ms; disposing it anyway`,
+        `[pistudio] extensions did not finish session_shutdown for session ${this.sessionId} within ${SESSION_SHUTDOWN_DEADLINE_MS} ms; disposing it anyway`,
       );
     }
   }
@@ -2398,7 +2565,7 @@ export class AgentSessionWrapper {
             ? "Wait for compaction to finish before reloading."
             : null;
         if (busy) {
-          this.emitPiWeb({
+          this.emitPiStudio({
             type: "extension_ui_request",
             id: randomUUID(),
             method: "notify",
@@ -2438,7 +2605,7 @@ export class AgentSessionWrapper {
       message: issue.message,
     };
     if (this.startupNotices && this.startupNotices.length < STARTUP_NOTICE_LIMIT) this.startupNotices.push(notice);
-    this.emitPiWeb(notice);
+    this.emitPiStudio(notice);
   }
 
   /**
@@ -2452,7 +2619,7 @@ export class AgentSessionWrapper {
     } catch {
       return; // The reload itself went through; its report is best effort.
     }
-    for (const issue of issues) console.warn(`[pi-web] session ${this.sessionId} reload: ${issue.message}`);
+    for (const issue of issues) console.warn(`[pistudio] session ${this.sessionId} reload: ${issue.message}`);
     if (this.startupNotices) this.startupNotices.length = 0;
     for (const issue of limitStartupNotices(issues)) this.notifyIssue(issue);
   }

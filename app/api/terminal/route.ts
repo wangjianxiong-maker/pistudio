@@ -23,7 +23,7 @@ export async function POST(req: Request) {
     try {
       cwdStat = await stat(cwd);
     } catch (error) {
-      // A project folder deleted or moved outside pi-web: the typed refusal the
+      // A project folder deleted or moved outside pistudio: the typed refusal the
       // other routes give, not a 500 with the OS error text (#1422).
       const code = (error as NodeJS.ErrnoException).code;
       if (code === "ENOENT" || code === "ENOTDIR") return NextResponse.json(cwdMissingBody(cwd), { status: 400 });

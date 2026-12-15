@@ -6,7 +6,7 @@ import test from "node:test";
 import { SettingsManager } from "@earendil-works/pi-coding-agent";
 import { createJiti } from "jiti";
 
-const agentDir = await mkdtemp(path.join(os.tmpdir(), "pi-web-queue-modes-route-"));
+const agentDir = await mkdtemp(path.join(os.tmpdir(), "pistudio-queue-modes-route-"));
 const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
 process.env.PI_CODING_AGENT_DIR = agentDir;
 test.after(async () => {
@@ -89,8 +89,8 @@ test("reads an older file's queueMode as pi does, and drops it on a steering cho
 
 test("applies the choice to open sessions at once, a project's own setting still winning", async (t) => {
   await writeFile(settingsPath, JSON.stringify({}));
-  const plain = await mkdtemp(path.join(os.tmpdir(), "pi-web-steering-plain-"));
-  const pinned = await mkdtemp(path.join(os.tmpdir(), "pi-web-steering-pinned-"));
+  const plain = await mkdtemp(path.join(os.tmpdir(), "pistudio-steering-plain-"));
+  const pinned = await mkdtemp(path.join(os.tmpdir(), "pistudio-steering-pinned-"));
   t.after(() => Promise.all([plain, pinned].map((dir) => rm(dir, { recursive: true, force: true }))));
   await mkdir(path.join(pinned, ".pi"));
   await writeFile(path.join(pinned, ".pi", "settings.json"), JSON.stringify({ steeringMode: "one-at-a-time", followUpMode: "one-at-a-time" }));

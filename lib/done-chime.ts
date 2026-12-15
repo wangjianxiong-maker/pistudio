@@ -13,7 +13,7 @@ import { getBrowserStorage } from "./browser-storage";
  * missing (privacy mode) chimes every time, as before.
  */
 
-export const DONE_CHIME_STORAGE_KEY = "pi-web:done-chimes";
+export const DONE_CHIME_STORAGE_KEY = "pistudio:done-chimes";
 /**
  * Two pages showing the same session get its `agent_end` together: the
  * second one skips a chime for that session this recent.

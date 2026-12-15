@@ -2,20 +2,51 @@ import { getBrowserStorage } from "./browser-storage";
 
 export const SETTINGS_SECTION_VALUES = [
   "general",
+  "appearance",
   "models",
-  "skills",
+  "channels",
+  "agentBehavior",
   "agents",
   "plugins",
   "mcp",
+  "skills",
+  "usage",
+  "archives",
 ] as const;
 
 export type SettingsSection = (typeof SETTINGS_SECTION_VALUES)[number];
-export type SettingsDetailSection = Exclude<SettingsSection, "general">;
+export type SettingsDetailSection = Exclude<
+  SettingsSection,
+  "general" | "appearance" | "agentBehavior" | "usage" | "archives"
+>;
 
-const STORAGE_KEY = "pi-web:settings-navigation";
-// Sections that need a project to show anything. Settings › MCP is not one: it
-// lists the global mcp.json without a project and adds a Project group with one.
-const PROJECT_SECTIONS = new Set<SettingsSection>(["skills", "agents", "plugins"]);
+export type SettingsSectionGroupId = "basics" | "agentCapabilities" | "dataAndStats";
+
+export interface SettingsSectionGroupDef {
+  id: SettingsSectionGroupId;
+  sections: readonly SettingsSection[];
+}
+
+/** ZCode-aligned three-group settings sidebar layout. */
+export const SETTINGS_SECTION_GROUPS: readonly SettingsSectionGroupDef[] = [
+  {
+    id: "basics",
+    sections: ["general", "appearance", "models", "channels"],
+  },
+  {
+    id: "agentCapabilities",
+    sections: ["agentBehavior", "agents", "plugins", "mcp", "skills"],
+  },
+  {
+    id: "dataAndStats",
+    sections: ["usage", "archives"],
+  },
+];
+
+const STORAGE_KEY = "pistudio:settings-navigation";
+// Sections that still need a project to show anything. MCP and Skills both support
+// user (global) scope without an open project and add project switching when available.
+const PROJECT_SECTIONS = new Set<SettingsSection>(["agents", "plugins"]);
 
 /** Whether a section is unavailable until a project is open. */
 export function settingsSectionRequiresProject(section: SettingsSection): boolean {
@@ -58,11 +89,11 @@ function readState(storage: StorageLike): SettingsNavigationState {
 }
 
 function selectionKey(section: SettingsDetailSection, cwd?: string | null): string | null {
-  if (section === "models") return section;
+  if (section === "models" || section === "channels") return section;
   if (cwd) return JSON.stringify([section, cwd]);
-  // MCP works without a project; its selection then lives under the bare name,
-  // which no project key (always an array) can collide with.
-  return section === "mcp" ? section : null;
+  // MCP and Skills both work without a project (user scope); their user-scope selection
+  // lives under the bare section name, which no project key (always an array) can collide with.
+  return section === "mcp" || section === "skills" ? section : null;
 }
 
 export function getLastSettingsSection(

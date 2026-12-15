@@ -26,6 +26,7 @@ import {
   locateSessionRow,
   nextProjectKeysToRecord,
   PINNED_MORE_KEY,
+  SIDEBAR_ROW_HEIGHTS,
   showLessFamilies,
   showMoreFamilies,
   startOfLocalDay,
@@ -116,14 +117,17 @@ import {
 import { isPageAttended, subscribePageAttention } from "@/lib/user-attention";
 import { useFilesPlacement } from "@/hooks/useFilesPlacement";
 import { useI18n } from "@/hooks/useI18n";
+import { formatRelativeTime, formatShortRelativeTime } from "@/lib/i18n/format";
 import { useIsMobile, useTouchRows } from "@/hooks/useIsMobile";
 import { useResizablePanel } from "@/hooks/useResizablePanel";
 import { useScrollbarVisibility } from "@/hooks/useScrollbarVisibility";
 import { useSessionUiState } from "@/hooks/useSessionUiState";
 import { archiveViewState, filesFoldState, useSidebarMotion } from "@/hooks/useSidebarMotion";
 import { DirectoryPicker } from "./DirectoryPicker";
+import { UWorkProjectCreateDialog } from "./UWorkProjectCreateDialog";
+import { UWorkSearchDialog } from "./UWorkSearchDialog";
 import { FileExplorer, type FileExplorerHandle, type FileExplorerToast } from "./FileExplorer";
-import { PiWebTitle } from "./PiWebTitle";
+import { PiStudioTitle } from "./PiStudioTitle";
 import { ProjectWorktreePicker, type ProjectWorktreePickerHandle, type WorktreeRemoval } from "./ProjectWorktreePicker";
 import { SessionSearch } from "./SessionSearch";
 import { SessionTree, sessionRowTitle, type SessionTreeReveal } from "./SessionTree";
@@ -131,17 +135,23 @@ import { menuFocusReturnTarget, SidebarMenu, SidebarMenuQuestion, type SidebarMe
 import { SidebarToast, type SidebarToastAction, type SidebarToastData } from "./SidebarToast";
 import {
   ArchiveIcon,
+  BlocksIcon,
+  CalendarClockIcon,
   ChangesIcon,
   CheckIcon,
   ChevronIcon,
   ClockIcon,
+  CollapseAllIcon,
   DotIcon,
   DotOutlineIcon,
+  ExpandAllIcon,
   EyeIcon,
   FolderIcon,
   FolderOpenIcon,
   FolderPlusIcon,
   FileIcon,
+  ListFilterIcon,
+  MessageCirclePlusIcon,
   MessageIcon,
   MoreIcon,
   ForkIcon,
@@ -285,6 +295,13 @@ interface Props {
   hiddenFinishedSessionIds?: Set<string>;
   onRunningSessionIdsChange?: (ids: Set<string>) => void;
   onSessionsChange?: (sessions: SessionInfo[]) => void;
+  onOpenPlugins?: () => void;
+  pluginsActive?: boolean;
+  onOpenAutomations?: () => void;
+  automationsActive?: boolean;
+  onOpenProjectFiles?: (cwd: string) => void;
+  floating?: boolean;
+  onToggleSidebar?: () => void;
 }
 
 /**
@@ -312,6 +329,8 @@ export interface SessionSidebarControl {
   /** Opens a listed session as picking it from the list does (a side chat as
    *  its parent's tab, as a search hit opens it); false when it is not listed. */
   openSession(sessionId: string): boolean;
+  /** Returns the sidebar session menu entries for a session (shown in the conversation header's ... menu). */
+  getSessionMenuEntries(sessionId: string): SidebarMenuEntry[] | null;
 }
 
 interface ProjectSelection {
@@ -527,8 +546,8 @@ function buttonAnchor(element: HTMLElement, align: "start" | "end"): SidebarMenu
 
 export { sameIdsOr };
 
-export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSideChat, onNewSession, controlRef, onNewSessionContextChange, initialSessionId, initialSessionLinked, skipInitialProjectSelection, onInitialRestoreDone, refreshKey, onSessionDeleted, selectedCwd: selectedCwdProp, onCwdChange, onOpenFile, onFileEntryMoved, onFileEntryDeleted, onOpenTerminal, explorerRefreshKey, onExplorerRefresh, onAtMention, onAtMentions, onInsertSessionReference, onBackgroundTaskDone, hiddenFinishedSessionIds, onRunningSessionIdsChange, onSessionsChange }: Props) {
-  const { t } = useI18n();
+export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSideChat, onNewSession, controlRef, onNewSessionContextChange, initialSessionId, initialSessionLinked, skipInitialProjectSelection, onInitialRestoreDone, refreshKey, onSessionDeleted, selectedCwd: selectedCwdProp, onCwdChange, onOpenFile, onFileEntryMoved, onFileEntryDeleted, onOpenTerminal, explorerRefreshKey, onExplorerRefresh, onAtMention, onAtMentions, onInsertSessionReference, onBackgroundTaskDone, hiddenFinishedSessionIds, onRunningSessionIdsChange, onSessionsChange, onOpenPlugins, pluginsActive = false, onOpenAutomations, automationsActive = false, onOpenProjectFiles, floating, onToggleSidebar }: Props) {
+  const { locale, t } = useI18n();
   const isMobile = useIsMobile();
   // The session list's touch layout (tall rows, ⋯ always shown) follows a
   // finger, not only a phone's width: the CSS row sizes' switch.
@@ -586,6 +605,8 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
   const sessionsTabRef = useRef<HTMLButtonElement>(null);
   const filesTabRef = useRef<HTMLButtonElement>(null);
   const sessionsPanelRef = useRef<HTMLDivElement>(null);
+  const sectionsRef = useRef<HTMLDivElement>(null);
+  useScrollbarVisibility(sectionsRef, !sessionSearchOpen || !sessionSearchQuery.trim());
   const filesPanelRef = useRef<HTMLDivElement>(null);
   const panelScrollTopsRef = useRef(new WeakMap<Element, number>());
   // Project groups: explicit expand/collapse choices (saved), the groups kept
@@ -596,6 +617,40 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
   const [keptOpenGroups, setKeptOpenGroups] = useState<ReadonlySet<string>>(() => new Set());
   const [moreShown, setMoreShown] = useState<Readonly<Record<string, number>>>({});
   const [pinnedCollapsed, setPinnedCollapsed] = useState(false);
+  const [projectsSectionOpen, setProjectsSectionOpen] = useState(true);
+  const [tasksSectionOpen, setTasksSectionOpen] = useState(true);
+  const [tasksShowAll, setTasksShowAll] = useState(false);
+  const [commandSearchOpen, setCommandSearchOpen] = useState(false);
+  const [viewMenuOpen, setViewMenuOpen] = useState(false);
+  const viewMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setCommandSearchOpen((open) => !open);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  useEffect(() => {
+    if (!viewMenuOpen) return;
+    const onMouseDown = (event: MouseEvent) => {
+      if (viewMenuRef.current?.contains(event.target as Node)) return;
+      setViewMenuOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setViewMenuOpen(false);
+    };
+    document.addEventListener("mousedown", onMouseDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onMouseDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [viewMenuOpen]);
   // The list by project (groups) or by date across projects, and the date
   // sections folded there; both per browser.
   const [listMode, setListMode] = useState<SidebarListMode>("projects");
@@ -720,7 +775,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     rememberProject,
   } = useCustomProjectPath({ onSelectCwd: setSelectedCwd, focusAfterCommit: focusOpenerAfterCommit });
 
-  // Pins, archive and project order: pi-web's own state, kept on the server for every window.
+  // Pins, archive and project order: pistudio's own state, kept on the server for every window.
   const {
     state: uiState,
     loaded: uiStateLoaded,
@@ -818,6 +873,18 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
   // The explorer's scroll container is always mounted (empty without a cwd),
   // so the scrollbar hook stays bound to the element that is on the page.
   const headerRef = useRef<HTMLDivElement>(null);
+  // The brand's width, for the chat header to place the sidebar's toggle where
+  // this row has it once the sidebar is closed (AppShell).
+  const brandRowRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const brand = brandRowRef.current?.firstElementChild;
+    if (!brand) return;
+    const publish = () => document.documentElement.style.setProperty("--brand-width", `${(brand as HTMLElement).offsetWidth}px`);
+    publish();
+    const observer = new ResizeObserver(publish);
+    observer.observe(brand);
+    return () => observer.disconnect();
+  }, []);
   const explorerScrollRef = useRef<HTMLDivElement>(null);
   useScrollbarVisibility(explorerScrollRef);
   // The toolbar row's search button: always there and enabled, so focus has
@@ -852,7 +919,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     maxWidth: FILES_SECTION_MAX_HEIGHT,
     minWidth: FILES_SECTION_MIN_HEIGHT,
     persistClamp: false,
-    storageKey: "pi-web:sidebar-files-height",
+    storageKey: "pistudio:sidebar-files-height",
     widthRef: filesHeightRef,
   });
   const filesSizerPanelRef = filesSizer.panelRef;
@@ -1251,11 +1318,13 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
   };
 
   const startNewSessionRef = useRef<() => boolean>(() => false);
+  const getSessionMenuEntriesRef = useRef<(sessionId: string) => SidebarMenuEntry[] | null>(() => null);
 
   useImperativeHandle(controlRef, () => ({
     startNewSessionIn: (target) => startNewSessionInRef.current(target),
     startNewSession: () => startNewSessionRef.current(),
     openSession: (sessionId) => openSessionRef.current(sessionId),
+    getSessionMenuEntries: (sessionId) => getSessionMenuEntriesRef.current(sessionId),
     openFolderForNewSession,
     openDefaultDirectoryForNewSession,
     refreshWorktrees: reloadWorktrees,
@@ -1277,11 +1346,17 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
   // Header "+": a new session in the sidebar's current cwd (worktree).
   // Ctrl+Alt+N calls it with no opener: focus goes back where it was.
   const handleNewSession = useCallback((opener?: HTMLElement) => {
-    if (!newSessionCwd) return false;
+    const normalized = (newSessionCwd ?? "").replace(/\\/g, "/");
+    const isStandaloneTemp = !newSessionCwd
+      || /(?:^|\/)\.pi\/workspace(?:\/|$)/.test(normalized);
+    if (isStandaloneTemp) {
+      openDefaultDirectoryForNewSession((target) => startNewSessionInRef.current(target));
+      return true;
+    }
     if (newSessionCwdGone) askFolderForNewSession(opener ?? focusedElement());
     else startNewSessionIn({ cwd: newSessionCwd });
     return true;
-  }, [askFolderForNewSession, newSessionCwd, newSessionCwdGone, startNewSessionIn]);
+  }, [askFolderForNewSession, newSessionCwd, newSessionCwdGone, openDefaultDirectoryForNewSession, startNewSessionIn]);
   startNewSessionRef.current = () => handleNewSession();
 
   const recentProjects = useMemo(() => getRecentProjects(allSessions), [allSessions]);
@@ -1575,7 +1650,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
   useLayoutEffect(() => {
     for (const panel of [sessionsPanelRef.current, filesPanelRef.current]) {
       if (!panel || panel.hidden) continue;
-      for (const element of panel.querySelectorAll<HTMLElement>(".session-tree-scroll, .sidebar-files-scroll")) {
+      for (const element of panel.querySelectorAll<HTMLElement>(".uwork-sections-body, .sidebar-files-scroll")) {
         const saved = panelScrollTopsRef.current.get(element);
         if (saved !== undefined && element.scrollTop !== saved) element.scrollTop = saved;
       }
@@ -1805,7 +1880,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     }
   }, [loadSessions]);
 
-  // A project's display name is pi-web's own (the UI state file): renaming
+  // A project's display name is pistudio's own (the UI state file): renaming
   // it never selects the project, nor moves, pins or folds its group. The
   // header's field goes as the name is saved; its toggle takes the focus.
   const startProjectRename = useCallback((project: SidebarProject) => {
@@ -1935,7 +2010,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     archiveCloseFocusRef.current = null;
     if (archiveView) {
       // The main tree's saved position would be put back over the reveal.
-      const main = sessionsPanelRef.current?.querySelector(".sidebar-sessions-view .session-tree-scroll");
+      const main = sessionsPanelRef.current?.querySelector(".uwork-sections-body");
       if (main) panelScrollTopsRef.current.delete(main);
       setArchiveView(false);
     }
@@ -2012,21 +2087,73 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     window.open(sessionDeepLink(family.root.id), "_blank", "noopener,noreferrer");
   }, []);
 
-  const runSessionAction = (id: SessionMenuActionId, row: SessionRow, shiftKey: boolean) => {
+  const runSessionAction = (id: SessionMenuActionId, row: SessionRow, shiftKey: boolean, fromHeader = false) => {
     const { family } = row;
     switch (id) {
       case "open-new-tab": openFamilyInNewTab(family); break;
       case "insert-into-chat": onInsertSessionReference?.(family.root); break;
       case "pin": setFamilyPinned(family, true); break;
       case "unpin": setFamilyPinned(family, false); break;
-      case "rename": startRename(family); break;
+      case "rename":
+        if (fromHeader) {
+          const next = window.prompt(t("sidebar.rename"), sessionRowTitle(family.root));
+          if (next !== null) void commitRename(family, next);
+        } else {
+          startRename(family);
+        }
+        break;
       case "fork": void forkFamily(row); break;
       case "mark-read": markFamilyRead(family, true); break;
       case "mark-unread": markFamilyRead(family, false); break;
       case "archive": archiveFamily(family); break;
       case "unarchive": restoreFamily(family); break;
-      case "delete": requestDelete(family, shiftKey); break;
+      case "delete":
+        if (fromHeader) {
+          if (window.confirm(`确定删除会话「${sessionRowTitle(family.root)}」吗？`)) {
+            requestDelete(family, true);
+          }
+        } else {
+          requestDelete(family, shiftKey);
+        }
+        break;
     }
+  };
+
+  getSessionMenuEntriesRef.current = (sessionId: string): SidebarMenuEntry[] | null => {
+    const foundRow = model.rows.find(
+      (r): r is SessionRow => r.kind === "session" && r.family.root.id === sessionId,
+    );
+    if (foundRow) {
+      return sessionMenuItems(foundRow, t, (id, shiftKey) => runSessionAction(id, foundRow, shiftKey, true));
+    }
+    const family = familyByRootId.get(sessionId);
+    if (!family) return null;
+    const projectKey = workspaceKeyOf(family.root);
+    const project = model.projects.find((p) => p.key === projectKey) ?? {
+      key: projectKey,
+      name: family.root.cwd.replace(/\\/g, "/").split("/").filter(Boolean).pop() || family.root.cwd,
+      customName: null,
+      root: family.root.cwd,
+      current: true,
+      pinned: false,
+    };
+    const isPinned = typeof uiState.sessions?.[family.root.id]?.pinnedAt === "number";
+    const isArchived = isFamilyArchived(family, uiState, runningSessionIds);
+    const syntheticRow: SessionRow = {
+      kind: "session",
+      key: `header:${sessionId}`,
+      context: isArchived ? "archive" : isPinned ? "pinned" : "group",
+      family,
+      project,
+      status: {
+        selected: true,
+        running: familyIds(family).some((id) => runningSessionIds.has(id)),
+        awaiting: familyIds(family).some((id) => awaitingInputSessionIds.has(id)),
+        unread: false,
+        transient: Boolean(family.root.transient),
+      },
+    };
+    return sessionMenuItems(syntheticRow, t, (id, shiftKey) => runSessionAction(id, syntheticRow, shiftKey, true));
   };
 
   const openRowMenu = useCallback((row: SessionRow, anchor: SidebarMenuAnchor, opener: HTMLElement | null) => {
@@ -2034,7 +2161,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     setMenu({ kind: "row", row, anchor, opener });
   }, []);
 
-  // Right-click: an extension listening for the downstream event (a pi-web
+  // Right-click: an extension listening for the downstream event (a pistudio
   // integration) claims the row first; only an unclaimed event opens the
   // built-in menu. A transient row has nothing to offer, so the browser's own
   // menu stays.
@@ -2504,6 +2631,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
   // Until pins and archive have loaded, archived rows would flash in.
   const treeLoading = loading || !uiStateLoaded;
   const treeProps = {
+    sharedScroll: true,
     layout: treeLayout,
     loading: treeLoading,
     error,
@@ -2521,6 +2649,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     onToggleRecentSection: handleToggleRecentSection,
     onArchiveFamily: archiveFamily,
     onRestoreFamily: restoreFamily,
+    onTogglePinFamily: setFamilyPinned,
     onOpenRowMenu: openRowMenu,
     onRowContextMenu: handleContextMenu,
     onRenameCommit: (family: SessionFamily, value: string) => { void commitRename(family, value); },
@@ -2535,6 +2664,11 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
       if (rootId) focusAfterCommit(() => familyRowButton(rootId));
     },
     onGroupNew: handleGroupNew,
+    onGroupViewFiles: (project: SidebarProject) => {
+      setSelectedCwd(project.root);
+      onCwdChange?.(project.root);
+      onOpenProjectFiles?.(project.root);
+    },
     onGroupMenu: handleGroupMenu,
     onPinEmptyGroup: (project: SidebarProject) => {
       void applyUiState({ action: "pin-project", projectKey: project.key, root: project.root, pinned: true });
@@ -2681,119 +2815,151 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     </ToolbarIconButton>
   );
 
+  const isTempWorkspacePath = useCallback((cwd: string): boolean => {
+    const normalized = cwd.replace(/\\/g, "/");
+    return /(?:^|\/)\.pi\/workspace(?:\/|$)/.test(normalized);
+  }, []);
+
+  const hasExpandedProjects = useMemo(
+    () => model.projects.some((project) => !isTempWorkspacePath(project.root) && isGroupExpanded(project, shownGroupExpansion)),
+    [model.projects, shownGroupExpansion, isTempWorkspacePath],
+  );
+  const canToggleProjects = useMemo(
+    () => model.projects.some((project) => !isTempWorkspacePath(project.root)),
+    [model.projects, isTempWorkspacePath],
+  );
+  const visibleProjectRows = useMemo(() => {
+    const tempProjectKeys = new Set(
+      model.projects.filter((project) => isTempWorkspacePath(project.root)).map((project) => project.key),
+    );
+    return model.rows.filter((row) => {
+      if (row.kind === "footer-open" || row.kind === "footer-archived") return false;
+      if (row.kind === "spacer" && row.key === "footer-spacer") return false;
+      if (listMode === "projects") {
+        if (row.kind === "group" && tempProjectKeys.has(row.project.key)) return false;
+        if (row.kind === "group-empty" && tempProjectKeys.has(row.project.key)) return false;
+        if (row.kind === "group-more" && tempProjectKeys.has(row.projectKey)) return false;
+        if (row.kind === "session" && row.context === "group" && tempProjectKeys.has(row.project.key)) return false;
+        if (row.kind === "spacer" && row.key.startsWith("group-spacer:") && tempProjectKeys.has(row.key.slice("group-spacer:".length))) return false;
+      }
+      return true;
+    });
+  }, [model.rows, model.projects, listMode, isTempWorkspacePath]);
+  const projectsTreeHeight = useMemo(() => {
+    const heights = SIDEBAR_ROW_HEIGHTS[treeLayout];
+    let total = 8 + (archiveView ? 34 : 0);
+    for (const row of archiveView ? archiveRows : visibleProjectRows) total += heights[row.kind];
+    return Math.max(total, 64);
+  }, [visibleProjectRows, treeLayout, archiveView, archiveRows]);
+  const recentTaskFamilies = useMemo(() => {
+    const families = listSessionFamilies(allSessions);
+    return families
+      .filter((family) => !isFamilyArchived(family, uiState, runningSessionIds) && isTempWorkspacePath(family.root.cwd))
+      .sort((a, b) => {
+        const aPin = uiState.sessions?.[a.root.id]?.pinnedAt;
+        const bPin = uiState.sessions?.[b.root.id]?.pinnedAt;
+        const aPinned = typeof aPin === "number";
+        const bPinned = typeof bPin === "number";
+        if (aPinned && bPinned) return bPin - aPin;
+        if (aPinned) return -1;
+        if (bPinned) return 1;
+        return new Date(b.latestModified).getTime() - new Date(a.latestModified).getTime();
+      });
+  }, [allSessions, uiState, runningSessionIds, isTempWorkspacePath]);
+  const visibleTaskFamilies = tasksShowAll ? recentTaskFamilies : recentTaskFamilies.slice(0, 5);
+
   return (
     <div
       ref={setSidebarRoot}
-      className={`session-sidebar${stacked ? " is-files-below" : ""}${stacked && filesCollapsed ? " is-files-collapsed" : ""}${stacked && filesFold.moving ? " is-files-folding" : ""}${toast ? " has-toast" : ""}`}
+      className={`session-sidebar uwork-sidebar${stacked ? " is-files-below" : ""}${stacked && filesCollapsed ? " is-files-collapsed" : ""}${stacked && filesFold.moving ? " is-files-folding" : ""}${toast ? " has-toast" : ""}`}
       style={{ "--sidebar-files-height": `${filesSizer.width}px` } as CSSProperties}
       onFocus={(event) => { sidebarFocusRef.current = event.target; }}
       onBlur={(event) => { if (event.relatedTarget === null && !document.hasFocus()) return; if (!event.currentTarget.contains(event.relatedTarget)) sidebarFocusRef.current = null; }}
     >
       {customPathOpen && (
-        <DirectoryPicker
+        <UWorkProjectCreateDialog
           initialPath={customPathValue}
           busy={customPathValidating}
           error={customPathError}
           onCancel={cancelCustomPath}
-          onSelect={(path) => void commitCustomPath(path)}
+          onCreate={(path, projectName) => {
+            void commitCustomPath(path).then(() => {
+              const leaf = path.replace(/[\\/]+$/, "").split(/[\\/]/).filter(Boolean).pop() ?? "";
+              if (projectName && projectName !== leaf) {
+                void applyUiState({
+                  action: "rename-project",
+                  projectKey: workspaceKeyOf({ cwd: path }),
+                  name: projectName,
+                });
+              }
+            });
+          }}
         />
       )}
-      {/* One toolbar row, in the cells of the chat's top bar beside it (its
-          line continues that bar's): Sessions | Files, then New and the
-          search of the tab in view, then Sort by date, always there. Only the two tabs are the tablist. With the files
-          below the sessions there is nothing to choose: the brand stands
-          there (the panel's anchor, the versions on a click), and the
-          search is the sessions'. */}
-      <div ref={headerRef} className="sidebar-header">
-        {stacked && <PiWebTitle onWidthChange={fitHeader} />}
-        {!stacked && (
-          <div className="sidebar-tabs-list" role="tablist" aria-label={t("sidebar.tabsLabel")}>
+      <UWorkSearchDialog
+        open={commandSearchOpen}
+        sessions={allSessions}
+        archivedSessionIds={archiveIndex.ids}
+        projectNames={projectNames}
+        onClose={() => setCommandSearchOpen(false)}
+        onSelectSession={handleSelectSessionFromList}
+        onNewTask={() => handleNewSession()}
+        onAddProject={() => handleOpenOtherProject()}
+        onOpenPlugins={onOpenPlugins}
+      />
+
+      {/* UWork-style top brand & primary navigation */}
+      <div ref={headerRef} className="uwork-sidebar-top">
+        <div ref={brandRowRef} className="uwork-sidebar-brand-row">
+          <PiStudioTitle onWidthChange={fitHeader} />
+          {onToggleSidebar && (
             <button
-              ref={sessionsTabRef}
               type="button"
-              role="tab"
-              id="session-sidebar-tab-sessions"
-              aria-selected={sidebarTab === "sessions"}
-              aria-controls="session-sidebar-panel-sessions"
-              tabIndex={sidebarTab === "sessions" ? 0 : -1}
-              className={`sidebar-tab${sidebarTab === "sessions" ? " is-selected" : ""}`}
-              onClick={() => switchTab("sessions")}
-              onKeyDown={handleTabKeyDown}
+              className="uwork-icon-btn uwork-sidebar-collapse-btn"
+              onClick={onToggleSidebar}
+              title={floating ? "固定展开侧边栏" : t("sidebar.hide")}
+              aria-label={floating ? "固定展开侧边栏" : t("sidebar.hide")}
             >
-              <MessageIcon size={13} className="sidebar-tab-icon" />
-              <span className="sidebar-tab-label">{t("sidebar.tabSessions")}</span>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <rect x="3" y="3" width="18" height="18" rx="2" />
+                <line x1="9" y1="3" x2="9" y2="21" />
+              </svg>
             </button>
-            <button
-              ref={filesTabRef}
-              type="button"
-              role="tab"
-              id="session-sidebar-tab-files"
-              aria-selected={sidebarTab === "files"}
-              aria-controls="session-sidebar-panel-files"
-              tabIndex={sidebarTab === "files" ? 0 : -1}
-              title={changedFilesTitle}
-              className={`sidebar-tab${sidebarTab === "files" ? " is-selected" : ""}`}
-              onClick={() => switchTab("files")}
-              onKeyDown={handleTabKeyDown}
-            >
-              <FolderIcon size={13} className="sidebar-tab-icon" />
-              <span className="sidebar-tab-label">{t("sidebar.tabFiles")}</span>
-              {explorerCwd && changesCount > 0 && <span className="sidebar-tab-count" aria-hidden="true">{changesCount}</span>}
-            </button>
-          </div>
-        )}
-        <span className="sidebar-header-spacer" />
-        <button
-          type="button"
-          className="sidebar-new-button"
-          onClick={(event) => handleNewSession(event.currentTarget)}
-          disabled={!newSessionCwd}
-          title={newSessionCwd
-            ? t(newSessionCwdGone ? "sidebar.newSessionFolderGone" : "sidebar.newSessionTitle", { path: newSessionCwd })
-            : t("sidebar.selectProject")}
-        >
-          <PlusIcon size={12} />
-          <span className="sidebar-new-label">{t("sidebar.new")}</span>
-        </button>
-        <button
-          ref={searchButtonRef}
-          type="button"
-          onClick={() => {
-            // The search of the tab in view: the files tab's searches its
-            // files; without a folder there, it opens the sessions tab's.
-            if (searchesFiles) {
-              setFileSearchOpen((open) => !open);
-              return;
-            }
-            if (!sessionsShown) {
-              switchTab("sessions");
-              setSessionSearchOpen(true);
-              return;
-            }
-            setSessionSearchOpen((open) => !open);
-          }}
-          title={searchesFiles ? t("sidebar.searchFiles") : t("sidebar.toggleSessionSearch")}
-          aria-label={searchesFiles ? t("sidebar.searchFiles") : t("sidebar.toggleSessionSearch")}
-          aria-expanded={searchesFiles ? fileSearchOpen : sessionSearchOpen}
-          aria-controls={searchesFiles ? "file-search-input" : "session-search-input"}
-          className={`sidebar-search-toggle${(searchesFiles ? fileSearchOpen : sessionSearchOpen) ? " is-active" : ""}`}
-        >
-          <SearchIcon size={16} />
-        </button>
-        <button
-          type="button"
-          className={`sidebar-search-toggle sidebar-list-mode-toggle${listModePressed ? " is-active" : ""}`}
-          aria-pressed={listModePressed}
-          aria-label={t("sidebar.listRecent")}
-          title={t("sidebar.listRecent")}
-          onClick={handleToggleListMode}
-        >
-          <ClockIcon size={15} />
-        </button>
+          )}
+        </div>
+        <nav className="uwork-sidebar-nav" aria-label="主导航">
+          <button
+            type="button"
+            className="uwork-nav-item"
+            onClick={(event) => handleNewSession(event.currentTarget)}
+          >
+            <MessageCirclePlusIcon size={16} className="uwork-nav-icon" />
+            <span className="uwork-nav-label">新建任务</span>
+            <span className="uwork-nav-shortcut" aria-hidden="true">⌘N</span>
+          </button>
+          <button
+            type="button"
+            className={`uwork-nav-item${automationsActive ? " is-active" : ""}`}
+            onClick={() => {
+              if (onOpenAutomations) onOpenAutomations();
+              else showToast("自动化功能敬请期待");
+            }}
+          >
+            <CalendarClockIcon size={16} className="uwork-nav-icon" />
+            <span className="uwork-nav-label">自动化</span>
+          </button>
+          <button
+            type="button"
+            className={`uwork-nav-item${pluginsActive ? " is-active" : ""}`}
+            onClick={() => onOpenPlugins?.()}
+          >
+            <BlocksIcon size={16} className="uwork-nav-icon" />
+            <span className="uwork-nav-label">插件市场</span>
+          </button>
+        </nav>
       </div>
 
-      {/* Sessions: every project's sessions, or the archive. A tab's panel,
-          or the top section, always shown, filling what the files leave. */}
+      {/* UWork-style Task List region: divider + list header + Projects & Tasks sections */}
       <div
         ref={sessionsPanelRef}
         id="session-sidebar-panel-sessions"
@@ -2801,9 +2967,77 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
         aria-label={stacked ? t("sidebar.tabSessions") : undefined}
         aria-labelledby={stacked ? undefined : "session-sidebar-tab-sessions"}
         hidden={!stacked && sidebarTab !== "sessions"}
-        className="sidebar-panel sidebar-sessions-panel"
+        className="sidebar-panel sidebar-sessions-panel uwork-task-list-region"
         onScrollCapture={rememberScroll}
       >
+        <div className="uwork-task-list-header">
+          <span className="uwork-task-list-title">任务列表</span>
+          <button
+            ref={searchButtonRef}
+            type="button"
+            className={`uwork-icon-btn${commandSearchOpen ? " is-active" : ""}`}
+            onClick={() => setCommandSearchOpen(true)}
+            title="搜索任务与命令 (⌘K)"
+            aria-label="搜索任务与命令"
+            aria-expanded={commandSearchOpen}
+          >
+            <SearchIcon size={14} />
+          </button>
+          <div ref={viewMenuRef} className="uwork-view-menu-wrap">
+            <button
+              type="button"
+              className={`uwork-icon-btn${viewMenuOpen || listModePressed ? " is-active" : ""}`}
+              aria-haspopup="menu"
+              aria-expanded={viewMenuOpen}
+              aria-label="切换视图"
+              title="切换视图"
+              onClick={() => setViewMenuOpen((open) => !open)}
+            >
+              <ListFilterIcon size={14} />
+            </button>
+            {viewMenuOpen && (
+              <div className="uwork-view-menu-popover motion-open-down" role="menu" aria-label="视图方式">
+                <button
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={listMode === "projects"}
+                  className={`uwork-view-menu-item${listMode === "projects" ? " is-selected" : ""}`}
+                  onClick={() => {
+                    if (archiveView) setArchiveView(false);
+                    setListMode("projects");
+                    saveListMode("projects");
+                    setViewMenuOpen(false);
+                  }}
+                >
+                  <span className="uwork-view-menu-check" aria-hidden="true">
+                    {listMode === "projects" ? <CheckIcon size={13} /> : null}
+                  </span>
+                  <FolderIcon size={15} className="uwork-view-menu-icon" />
+                  <span>按项目</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={listMode === "recent"}
+                  className={`uwork-view-menu-item${listMode === "recent" ? " is-selected" : ""}`}
+                  onClick={() => {
+                    if (archiveView) setArchiveView(false);
+                    setListMode("recent");
+                    saveListMode("recent");
+                    setViewMenuOpen(false);
+                  }}
+                >
+                  <span className="uwork-view-menu-check" aria-hidden="true">
+                    {listMode === "recent" ? <CheckIcon size={13} /> : null}
+                  </span>
+                  <ClockIcon size={15} className="uwork-view-menu-icon" />
+                  <span>按最近更新</span>
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+
         {sessionSearchOpen && (
           <div className="sidebar-search">
             <input
@@ -2825,6 +3059,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
             />
           </div>
         )}
+
         <SessionSearch
           open={sessionSearchOpen}
           query={sessionSearchQuery}
@@ -2835,91 +3070,239 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
           archivedSessionIds={archiveIndex.ids}
           projectNames={projectNames}
         >
-          {/* The tree and the archive view share one cell: the archive
-              slides in over the tree and away from it again. */}
-          <div className="sidebar-sessions-views">
-            {/* Kept mounted under the archive view, so going back finds it as
-                it was: inert while the archive slides in, then hidden. */}
-            <div className="sidebar-sessions-view" hidden={archiveMotion.mainHidden} inert={archiveMotion.mainInert}>
-              <SessionTree
-                {...treeProps}
-                rows={model.rows}
-                emptyLabel={t("sidebar.noSessions")}
-                reveal={treeReveal}
-                onRevealHandled={handleRevealHandled}
-              />
-            </div>
-            {/* Mounted while open and on its way out, inert then, so nothing
-                in it is clicked twice; the tree is back under it at once. */}
-            {archiveMotion.archiveMounted && (
-              <div
-                className={`sidebar-sessions-view sidebar-archive-view${archiveMotion.archiveClass ? ` ${archiveMotion.archiveClass}` : ""}`}
-                inert={archiveMotion.archiveInert}
-                onAnimationEnd={(event) => { if (event.target === event.currentTarget) endArchiveMotion(); }}
-              >
-                <div className="sidebar-archive-bar">
+          <div ref={sectionsRef} className="uwork-sections-body scrollbar-subtle">
+            {/* Projects purpose section */}
+            <section className="uwork-purpose-section is-projects" aria-label="项目">
+              <div className="uwork-purpose-header">
+                <button
+                  type="button"
+                  className="uwork-purpose-toggle"
+                  aria-expanded={projectsSectionOpen}
+                  onClick={() => setProjectsSectionOpen((open) => !open)}
+                >
+                  <span className="uwork-purpose-title">项目</span>
+                  <ChevronIcon
+                    size={14}
+                    strokeWidth={2}
+                    className={`uwork-purpose-chevron${projectsSectionOpen ? " is-open" : ""}`}
+                  />
+                </button>
+                <div className="uwork-purpose-actions">
                   <button
-                    ref={archiveBackRef}
                     type="button"
-                    className="sidebar-archive-back"
-                    title={t("sidebar.backToSessions")}
-                    aria-label={`${t("sidebar.backToSessions")}: ${t("sidebar.archivedCount", { count: archivedCount })}`}
-                    onClick={() => setArchiveView(false)}
+                    className="uwork-icon-btn"
+                    disabled={!canToggleProjects}
+                    title={hasExpandedProjects ? "全部折叠" : "全部展开"}
+                    aria-label={hasExpandedProjects ? "全部折叠" : "全部展开"}
+                    onClick={() => setAllGroupsExpanded(() => !hasExpandedProjects)}
                   >
-                    <ChevronIcon size={13} className="sidebar-icon-back" />
-                    <span>{t("sidebar.archived")}</span>
-                    <span className="sidebar-archive-count">· {archivedCount}</span>
+                    {hasExpandedProjects ? <CollapseAllIcon size={14} /> : <ExpandAllIcon size={14} />}
                   </button>
                   <button
                     type="button"
-                    className={`sidebar-archive-menu-button${menu?.kind === "archive" ? " is-active" : ""}`}
-                    title={t("sidebar.archiveActions")}
-                    aria-label={t("sidebar.archiveActions")}
-                    aria-haspopup="menu"
-                    aria-expanded={menu?.kind === "archive"}
-                    disabled={archiveGroups.length === 0}
-                    onClick={(event) => openArchiveMenu(event.currentTarget)}
+                    className="uwork-icon-btn"
+                    title={t("sidebar.openOtherProject")}
+                    aria-label={t("sidebar.openOtherProject")}
+                    onClick={() => handleOpenOtherProject()}
                   >
-                    <MoreIcon size={13} />
+                    <PlusIcon size={14} />
                   </button>
                 </div>
-                <SessionTree
-                  {...treeProps}
-                  rows={archiveRows}
-                  emptyLabel={t("sidebar.noArchived")}
-                  reveal={archiveReveal}
-                  onRevealHandled={handleArchiveRevealHandled}
-                />
               </div>
-            )}
+
+              {projectsSectionOpen && (
+                <div
+                  className="sidebar-sessions-views uwork-projects-tree-host"
+                  style={{ height: projectsTreeHeight }}
+                >
+                  <div className="sidebar-sessions-view" hidden={archiveMotion.mainHidden} inert={archiveMotion.mainInert}>
+                    <SessionTree
+                      {...treeProps}
+                      rows={visibleProjectRows}
+                      emptyLabel={t("sidebar.noSessions")}
+                      reveal={treeReveal}
+                      onRevealHandled={handleRevealHandled}
+                    />
+                  </div>
+                  {archiveMotion.archiveMounted && (
+                    <div
+                      className={`sidebar-sessions-view sidebar-archive-view${archiveMotion.archiveClass ? ` ${archiveMotion.archiveClass}` : ""}`}
+                      inert={archiveMotion.archiveInert}
+                      onAnimationEnd={(event) => { if (event.target === event.currentTarget) endArchiveMotion(); }}
+                    >
+                      <div className="sidebar-archive-bar">
+                        <button
+                          ref={archiveBackRef}
+                          type="button"
+                          className="sidebar-archive-back"
+                          title={t("sidebar.backToSessions")}
+                          aria-label={`${t("sidebar.backToSessions")}: ${t("sidebar.archivedCount", { count: archivedCount })}`}
+                          onClick={() => setArchiveView(false)}
+                        >
+                          <ChevronIcon size={13} className="sidebar-icon-back" />
+                          <span>{t("sidebar.archived")}</span>
+                          <span className="sidebar-archive-count">· {archivedCount}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className={`sidebar-archive-menu-button${menu?.kind === "archive" ? " is-active" : ""}`}
+                          title={t("sidebar.archiveActions")}
+                          aria-label={t("sidebar.archiveActions")}
+                          aria-haspopup="menu"
+                          aria-expanded={menu?.kind === "archive"}
+                          disabled={archiveGroups.length === 0}
+                          onClick={(event) => openArchiveMenu(event.currentTarget)}
+                        >
+                          <MoreIcon size={13} />
+                        </button>
+                      </div>
+                      <SessionTree
+                        {...treeProps}
+                        rows={archiveRows}
+                        emptyLabel={t("sidebar.noArchived")}
+                        reveal={archiveReveal}
+                        onRevealHandled={handleArchiveRevealHandled}
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
+            </section>
+
+            {/* Tasks purpose section */}
+            <section className="uwork-purpose-section is-tasks" aria-label="任务">
+              <div className="uwork-purpose-header">
+                <button
+                  type="button"
+                  className="uwork-purpose-toggle"
+                  aria-expanded={tasksSectionOpen}
+                  onClick={() => setTasksSectionOpen((open) => !open)}
+                >
+                  <span className="uwork-purpose-title">任务</span>
+                  <ChevronIcon
+                    size={14}
+                    strokeWidth={2}
+                    className={`uwork-purpose-chevron${tasksSectionOpen ? " is-open" : ""}`}
+                  />
+                </button>
+                <div className="uwork-purpose-actions">
+                  <button
+                    type="button"
+                    className="uwork-icon-btn"
+                    title="新建临时任务"
+                    aria-label="新建临时任务"
+                    onClick={() => openDefaultDirectoryForNewSession((target) => startNewSessionInRef.current(target))}
+                  >
+                    <MessageCirclePlusIcon size={14} />
+                  </button>
+                </div>
+              </div>
+
+              {tasksSectionOpen && (
+                <div className="uwork-tasks-list">
+                  {visibleTaskFamilies.length === 0 ? (
+                    <div className="uwork-tasks-empty">暂无任务</div>
+                  ) : (
+                    <>
+                      {visibleTaskFamilies.map((family) => {
+                        const root = family.root;
+                        const ids = familyIds(family);
+                        const isSelected = selectedSessionId !== null && ids.includes(selectedSessionId);
+                        const isRunning = ids.some((id) => runningSessionIds.has(id));
+                        const isFailed = ids.some((id) => awaitingInputSessionIds.has(id));
+                        const isUnread = !isSelected && ids.some((id) => unreadSessionIds.has(id));
+                        const isPinned = typeof uiState.sessions?.[root.id]?.pinnedAt === "number";
+                        const dotState = isFailed ? "is-failed" : isRunning ? "is-running" : isUnread ? "is-unread" : "";
+                        const title = sessionRowTitle(root);
+                        const nowDate = new Date();
+                        const details = root.detailsPending ? "…" : t("sidebar.messagesCount", { count: root.messageCount });
+                        const workspaceName = root.cwd.replace(/\\/g, "/").split("/").filter(Boolean).pop() || root.cwd;
+                        const taskHoverCard = JSON.stringify({
+                          kind: "task",
+                          title,
+                          workspaceName,
+                          path: root.cwd,
+                          lastActivity: formatRelativeTime(family.latestModified, locale, nowDate),
+                          branch: root.branch ?? null,
+                          isWorktree: Boolean(root.isWorktree),
+                          details,
+                        });
+                        return (
+                          <div
+                            key={root.id}
+                            className={`uwork-task-row${isSelected ? " is-selected" : ""}${isPinned ? " is-pinned" : ""}`}
+                          >
+                            {!root.transient && (
+                              <button
+                                type="button"
+                                className={`uwork-task-pin-action${isPinned ? " is-pinned" : ""}`}
+                                aria-label={t(isPinned ? "sidebar.unpin" : "sidebar.pin")}
+                                title={t(isPinned ? "sidebar.unpin" : "sidebar.pin")}
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  setFamilyPinned(family, !isPinned);
+                                }}
+                              >
+                                <PinIcon size={12} />
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className="uwork-task-main"
+                              data-hover-card={taskHoverCard}
+                              onClick={() => handleSelectSessionFromList(root)}
+                            >
+                              {dotState && (
+                                <span className="uwork-task-indicator" aria-hidden="true">
+                                  <span className={`uwork-task-dot ${dotState}`} />
+                                </span>
+                              )}
+                              <span className="uwork-task-title">{title}</span>
+                              <span className="uwork-task-time">{formatShortRelativeTime(family.latestModified, locale, nowDate)}</span>
+                            </button>
+                            {!isRunning && !root.transient && (
+                              <button
+                                type="button"
+                                className="uwork-task-archive-action"
+                                aria-label={t("sidebar.archive")}
+                                title={t("sidebar.archive")}
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  archiveFamily(family);
+                                }}
+                              >
+                                <ArchiveIcon size={12} />
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                      {recentTaskFamilies.length > 5 && (
+                        <button
+                          type="button"
+                          className="uwork-tasks-more"
+                          onClick={() => setTasksShowAll((all) => !all)}
+                        >
+                          {tasksShowAll ? "收起" : "显示更多"}
+                        </button>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
+            </section>
           </div>
         </SessionSearch>
       </div>
 
-      {/* Below the sessions, the separator: drag, arrows, Home/End, Enter
-          or a double-click to reset (useResizablePanel). Only while the
-          files section is open and still: a drag never meets the fold's
-          height transition. */}
-      {stacked && filesFold.open && (
-        <div
-          {...filesSizer.separatorProps}
-          aria-controls="session-sidebar-panel-files"
-          className={`panel-resize-handle sidebar-files-resize-handle${filesSizer.isResizing ? " is-resizing" : ""}`}
-          data-resize-handle="sidebar-files"
-          title={`${t("sidebar.resizeFiles")}: ${t("sidebar.resizeFilesHint")}`}
-        />
-      )}
-
-      {/* Files: the project and worktree in use, and its files. A tab's
-          panel, or the section below the sessions, under a header row of its
-          own that folds it (only that row then shows, at the bottom). */}
+      {/* Legacy files drawer hidden in UWork desktop layout */}
       <div
         ref={filesPanelRef}
         id="session-sidebar-panel-files"
         role={stacked ? "region" : "tabpanel"}
         aria-label={stacked ? t("sidebar.tabFiles") : undefined}
         aria-labelledby={stacked ? undefined : "session-sidebar-tab-files"}
-        hidden={!stacked && sidebarTab !== "files"}
+        hidden={stacked || sidebarTab !== "files"}
         className="sidebar-panel sidebar-files-panel"
         onScrollCapture={rememberScroll}
         onTransitionEnd={(event) => { if (event.target === event.currentTarget && event.propertyName === "height") endFilesFold(); }}

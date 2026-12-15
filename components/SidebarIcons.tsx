@@ -167,7 +167,20 @@ export function CloseIcon(props: SidebarIconProps) {
 }
 
 export function FolderIcon(props: SidebarIconProps) {
-  return <SidebarIcon {...props}><path d="M3 8a2 2 0 0 1 2-2h3.4l1.9 1.9H19a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" /></SidebarIcon>;
+  return (
+    <SidebarIcon {...props} strokeWidth={1.75}>
+      <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" />
+    </SidebarIcon>
+  );
+}
+
+/** Lucide FolderOpen icon for expanded project rows (matching iWork). */
+export function ProjectFolderOpenIcon(props: SidebarIconProps) {
+  return (
+    <SidebarIcon {...props} strokeWidth={1.75}>
+      <path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2" />
+    </SidebarIcon>
+  );
 }
 
 export function FileIcon(props: SidebarIconProps) {
@@ -188,7 +201,7 @@ export function FolderPlusIcon(props: SidebarIconProps) {
   );
 }
 
-/** The folder with an arrow out of it: in the OS file manager, outside Pi Web. */
+/** The folder with an arrow out of it: in the OS file manager, outside PiStudio. */
 export function FolderOpenIcon(props: SidebarIconProps) {
   return (
     <SidebarIcon {...props}>
@@ -311,6 +324,97 @@ export function SpinnerIcon({ className, ...props }: SidebarIconProps) {
   return (
     <SidebarIcon {...props} strokeWidth={2.8} className={className ? `sidebar-spin ${className}` : "sidebar-spin"}>
       <path d="M21 12a9 9 0 1 1-3.8-7.4" />
+    </SidebarIcon>
+  );
+}
+
+/** UWork-style primary nav icons (Lucide geometry). */
+export function MessageCirclePlusIcon(props: SidebarIconProps) {
+  return (
+    <SidebarIcon {...props} strokeWidth={1.8}>
+      <path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z" />
+      <path d="M8 12h8" />
+      <path d="M12 8v8" />
+    </SidebarIcon>
+  );
+}
+
+export function CalendarClockIcon(props: SidebarIconProps) {
+  return (
+    <SidebarIcon {...props} strokeWidth={1.8}>
+      <path d="M21 7.5V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h3.5" />
+      <path d="M16 2v4" />
+      <path d="M8 2v4" />
+      <path d="M3 10h5" />
+      <path d="M17.5 17.5 16 16.3V14" />
+      <circle cx="16" cy="16" r="6" />
+    </SidebarIcon>
+  );
+}
+
+export function BlocksIcon(props: SidebarIconProps) {
+  return (
+    <SidebarIcon {...props} strokeWidth={1.8}>
+      <rect width="7" height="7" x="14" y="3" rx="1" />
+      <path d="M10 21V8a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v12a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-5a1 1 0 0 0-1-1H3" />
+    </SidebarIcon>
+  );
+}
+
+export function ListFilterIcon(props: SidebarIconProps) {
+  return (
+    <SidebarIcon {...props} strokeWidth={1.8}>
+      <path d="M3 6h18" />
+      <path d="M7 12h10" />
+      <path d="M10 18h4" />
+    </SidebarIcon>
+  );
+}
+
+/** Lucide ListChevronsDownUp icon (matching iWork's "全部折叠" button). */
+export function CollapseAllIcon(props: SidebarIconProps) {
+  return (
+    <SidebarIcon {...props} strokeWidth={1.8}>
+      <path d="M3 5h8" />
+      <path d="M3 12h8" />
+      <path d="M3 19h8" />
+      <path d="m15 5 3 3 3-3" />
+      <path d="m15 19 3-3 3 3" />
+    </SidebarIcon>
+  );
+}
+
+/** Lucide ListChevronsUpDown icon (matching iWork's "全部展开" button). */
+export function ExpandAllIcon(props: SidebarIconProps) {
+  return (
+    <SidebarIcon {...props} strokeWidth={1.8}>
+      <path d="M3 5h8" />
+      <path d="M3 12h8" />
+      <path d="M3 19h8" />
+      <path d="m15 8 3-3 3 3" />
+      <path d="m15 16 3 3 3-3" />
+    </SidebarIcon>
+  );
+}
+
+export function UserRoundIcon(props: SidebarIconProps) {
+  return (
+    <SidebarIcon {...props} strokeWidth={1.8}>
+      <circle cx="12" cy="8" r="5" />
+      <path d="M20 21a8 8 0 0 0-16 0" />
+    </SidebarIcon>
+  );
+}
+
+/** Lucide ListTree icon (used by iWork for "查看文件" on project headers). */
+export function ListTreeIcon(props: SidebarIconProps) {
+  return (
+    <SidebarIcon {...props} strokeWidth={1.8}>
+      <path d="M21 12h-8" />
+      <path d="M21 6H8" />
+      <path d="M21 18h-8" />
+      <path d="M3 6v4c0 1.1.9 2 2 2h3" />
+      <path d="M3 10v6c0 1.1.9 2 2 2h3" />
     </SidebarIcon>
   );
 }

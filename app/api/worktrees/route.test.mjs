@@ -6,7 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { createJiti } from "jiti";
 
-const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-worktrees-route-")));
+const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pistudio-worktrees-route-")));
 const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
 const previousRootsCache = globalThis.__piAllowedRootsCache;
 const previousAdditionalRoots = globalThis.__piAdditionalAllowedRoots;
@@ -71,7 +71,7 @@ test("a removed worktree's folder is answered as missing, not as outside the roo
   });
   assert.equal((await listing(repo)).status, 200);
   // A missing folder outside the roots is still refused without saying it is missing.
-  assert.deepEqual(await listing(path.join(os.tmpdir(), "pi-web-not-allowed", "gone")), {
+  assert.deepEqual(await listing(path.join(os.tmpdir(), "pistudio-not-allowed", "gone")), {
     status: 403,
     body: { error: "Access denied" },
   });

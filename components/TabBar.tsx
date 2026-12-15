@@ -1,6 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
+import { GoalIcon } from "./GoalMarker";
 import { getFileIcon } from "./FileIcons";
 import { useHorizontalStrip } from "@/hooks/useHorizontalStrip";
 import { useI18n } from "@/hooks/useI18n";
@@ -12,8 +13,11 @@ export interface Tab {
   label: string;
   filePath: string;
   /** No kind: a file. `extension`: a long-lived extension UI (LongLivedUiTab). */
-  kind?: "terminal" | "agent" | "side" | "extension";
+  kind?: "terminal" | "agent" | "side" | "extension" | "files" | "new-tab";
+  /** Optional custom icon URL (e.g., ZCode application plugin icon). */
+  iconUrl?: string;
   closing?: boolean;
+  unread?: boolean;
   sourceSessionId?: string | null;
   initialDisplayMode?: FileViewerDisplayMode;
   /** PDF page requested by the link that opened this tab (`#page=N`). */
@@ -50,12 +54,14 @@ export function TabBar({ tabs, activeTabId, onSelectTab, onCloseTab, onReorderTa
         // The scrollbar is hidden (globals.css): it would take its height out
         // of the bar (--top-bar-height), squeezing the tabs or clipping their tops (#1225).
         display: "flex",
-        alignItems: "stretch",
-        background: "var(--bg-panel)",
+        alignItems: "center",
+        gap: 2,
+        padding: "0 2px",
+        background: "transparent",
         overflowX: "auto",
         overflowY: "hidden",
         flexShrink: 0,
-        height: "var(--top-bar-height)",
+        height: "100%",
       }}
     >
       {tabs.map((tab) => {
@@ -120,43 +126,42 @@ export function TabBar({ tabs, activeTabId, onSelectTab, onCloseTab, onReorderTa
               e.stopPropagation();
               if (!tab.closing) onCloseTab(tab.id);
             }}
+            className={`uwork-side-tab${isActive ? " is-active" : ""}`}
             style={{
-              display: "flex",
-              alignItems: "center",
-              gap: 6,
-              paddingLeft: 12,
-              paddingRight: 6,
-              borderRight: "1px solid var(--border)",
-              background: isActive ? "var(--bg)" : "var(--bg-panel)",
-              cursor: "pointer",
-              fontSize: 12,
-              color: isActive ? "var(--text)" : "var(--text-muted)",
-              whiteSpace: "nowrap",
-              maxWidth: 180,
-              minWidth: 80,
-              flexShrink: 0,
-              userSelect: "none",
               boxShadow: dropTarget?.id === tab.id ? `inset ${dropTarget.after ? "-2px" : "2px"} 0 var(--accent)` : undefined,
             }}
           >
-            <span style={{ flexShrink: 0, opacity: isActive ? 1 : 0.7, display: "flex", alignItems: "center" }}>
+            <span style={{ flexShrink: 0, opacity: isActive ? 1 : 0.72, display: "flex", alignItems: "center" }}>
               {tab.kind === "terminal" ? (
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <polyline points="4 17 10 11 4 5" /><line x1="12" y1="19" x2="20" y2="19" />
                 </svg>
+              ) : tab.kind === "files" ? (
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" />
+                </svg>
+              ) : tab.kind === "new-tab" ? (
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <rect x="3" y="3" width="18" height="18" rx="3" />
+                  <path d="M12 8v8M8 12h8" />
+                </svg>
               ) : tab.kind === "agent" ? (
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <rect x="5" y="7" width="14" height="11" rx="2" /><path d="M9 11h.01M15 11h.01M9 15h6M12 7V4M10 4h4" />
                 </svg>
               ) : tab.kind === "side" ? (
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <path d="M21 12a8 8 0 0 1-8 8H5.5a2 2 0 0 1-1.4-3.4A8 8 0 1 1 21 12z" />
                 </svg>
               ) : tab.kind === "extension" ? (
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <path d="M10 3h4v3a2 2 0 1 0 4 0V3h3v7h-3a2 2 0 1 0 0 4h3v7h-7v-3a2 2 0 1 0-4 0v3H3v-7h3a2 2 0 1 0 0-4H3V3h7z" />
+                /* Fixed Lucide Plug icon for plugin tabs, matching ZCode SidePaneTabTrigger */
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M12 22v-5" />
+                  <path d="M9 8V2" />
+                  <path d="M15 8V2" />
+                  <path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z" />
                 </svg>
-              ) : getFileIcon(tab.label, 13)}
+              ) : tab.id.startsWith("plan-detail:") ? <GoalIcon mode="plan"/> : getFileIcon(tab.label, 13)}
             </span>
             <span
               style={{
@@ -165,10 +170,11 @@ export function TabBar({ tabs, activeTabId, onSelectTab, onCloseTab, onReorderTa
                 flex: 1,
                 fontWeight: isActive ? 500 : 400,
               }}
-              title={tab.filePath}
+              title={tab.filePath || tab.label}
             >
               {tab.label}
             </span>
+            {tab.unread && <span role="status" aria-label="有新内容" title="有新内容" style={{ width: 6, height: 6, flexShrink: 0, borderRadius: "50%", background: "var(--accent)" }} />}
             <button
               draggable={false}
               onDragStart={(event) => event.stopPropagation()}
@@ -176,16 +182,10 @@ export function TabBar({ tabs, activeTabId, onSelectTab, onCloseTab, onReorderTa
               onClick={(e) => { e.stopPropagation(); onCloseTab(tab.id); }}
               onMouseEnter={() => setHoveredClose(tab.id)}
               onMouseLeave={() => setHoveredClose(null)}
+              className="uwork-side-tab-close"
               style={{
-                display: "flex", alignItems: "center", justifyContent: "center",
-                width: 24, height: 24,
                 background: hoveredClose === tab.id ? "var(--bg-hover)" : "transparent",
-                border: "none",
-                borderRadius: 4,
                 color: hoveredClose === tab.id ? "var(--text)" : "var(--text-dim)",
-                cursor: "pointer",
-                padding: 0,
-                flexShrink: 0,
               }}
                title={t(tab.kind === "terminal" ? "terminal.close" : "i18n.close")}
                aria-label={`${t(tab.kind === "terminal" ? "terminal.close" : "i18n.close")} ${tab.label}`}

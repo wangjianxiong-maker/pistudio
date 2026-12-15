@@ -25,7 +25,7 @@ const offline = () => () => Promise.reject(new TypeError("fetch failed"));
 
 // This browser's storage: the picker starts at the folder validated last.
 const storage = new Map();
-const LAST_CUSTOM_CWD = "pi-web:last-custom-cwd";
+const LAST_CUSTOM_CWD = "pistudio:last-custom-cwd";
 globalThis.window = {
   localStorage: {
     getItem: (key) => storage.get(key) ?? null,

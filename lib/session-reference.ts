@@ -230,7 +230,7 @@ export interface SessionReferenceSendDeps {
   modifiedAt?: (filePath: string) => Promise<string | undefined>;
 }
 
-/** The send-time resolver for pi-web: read the referenced session file from
+/** The send-time resolver for pistudio: read the referenced session file from
  *  disk and render its active branch as bounded Markdown. Never starts a
  *  wrapper; a file that vanished answers null. `maxChars` is what the message's
  *  shared budget has left, capped at one transcript's own limit. */

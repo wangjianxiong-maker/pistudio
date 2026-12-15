@@ -1,7 +1,19 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { registerHooks } from "node:module";
 import { createJiti } from "jiti";
+
+registerHooks({
+  load(url, context, nextLoad) {
+    if (!url.endsWith(".module.css")) return nextLoad(url, context);
+    return {
+      format: "module",
+      shortCircuit: true,
+      source: "export default new Proxy({}, { get: (_, key) => String(key) });",
+    };
+  },
+});
 
 const jiti = createJiti(import.meta.url, {
   jsx: { runtime: "automatic" },
@@ -9,7 +21,7 @@ const jiti = createJiti(import.meta.url, {
 });
 const React = await jiti.import("react");
 const { renderToStaticMarkup } = await jiti.import("react-dom/server");
-const { ChatInput, ModelErrorBanner, ModelScopeWarningBanner, RUN_END_CLICK_GUARD_MS, filterModelOptions, isRunEndStrayClick, modelSupportsImageInput, stacksComposerLayout } = await jiti.import("./ChatInput.tsx");
+const { ChatInput, thinkingLabel, ModelErrorBanner, ModelScopeWarningBanner, RUN_END_CLICK_GUARD_MS, filterModelOptions, isRunEndStrayClick, modelSupportsImageInput, stacksComposerLayout } = await jiti.import("./ChatInput.tsx");
 const { autoGrowTextarea, scrollTextareaCaretIntoView, replaceLinksWithMarkdown, replaceTextareaRange } = await jiti.import("../lib/composer-textarea.ts");
 const { attachPickedFiles, canRestoreUserMessage, getUserMessageText, getUserMessageDraftImages, readImageFile } = await jiti.import("../lib/composer-images.ts");
 const { canRunBuiltinSlashCommandWhileStreaming, isExactSlashCommand, offersBuiltinSlashCommandWhileStreaming, submitsSlashCommandOnEnter } = await jiti.import("../lib/composer-slash-commands.ts");
@@ -119,7 +131,7 @@ function keyActionLabel(action) {
 
 test("follow-up shortcuts preserve newline, IME, mobile and completion behavior", () => {
   const cases = [
-    ["Enter steers", {}, {}, "steer"],
+    ["Enter queues", {}, {}, "followup"],
     ["Alt+Enter follows up", { altKey: true }, {}, "followup"],
     ["idle Alt+Enter sends", { altKey: true }, { isStreaming: false }, "send"],
     ["Shift+Enter inserts a newline", { shiftKey: true }, {}, "native"],
@@ -143,7 +155,7 @@ test("follow-up shortcuts preserve newline, IME, mobile and completion behavior"
     ["history selection takes priority", { altKey: true }, { historyMenuOpen: true }, "history"],
     ["Ctrl+Enter mode: Enter inserts a newline", {}, { enterSendMode: "ctrlEnter", isStreaming: false }, "native"],
     ["Ctrl+Enter mode: Ctrl+Enter sends", { ctrlKey: true }, { enterSendMode: "ctrlEnter", isStreaming: false }, "send"],
-    ["Ctrl+Enter mode: Cmd+Enter steers", { metaKey: true }, { enterSendMode: "ctrlEnter" }, "steer"],
+    ["Ctrl+Enter mode: Cmd+Enter queues", { metaKey: true }, { enterSendMode: "ctrlEnter" }, "followup"],
     ["Ctrl+Enter mode: composition grace blocks the newline", {}, { enterSendMode: "ctrlEnter", lastCompositionEndAtRef: { current: 950 } }, "prevented"],
     ["Ctrl+Enter mode: Enter picks a file", {}, { enterSendMode: "ctrlEnter", atMenuOpen: true, atQuery: {} }, "file"],
     ["Ctrl+Enter mode: Enter picks from history", {}, { enterSendMode: "ctrlEnter", historyMenuOpen: true }, "history"],
@@ -155,7 +167,7 @@ test("follow-up shortcuts preserve newline, IME, mobile and completion behavior"
     ["mobile Ctrl+Enter mode: Enter inserts a newline", {}, { enterSendMode: "ctrlEnter", isMobile: true }, "native"],
     // Enter sends on a phone once Send key is set to Enter there (#1993).
     ["mobile Enter mode: Enter sends", {}, { enterSendMode: "enter", isMobile: true, isStreaming: false }, "send"],
-    ["mobile Enter mode: Enter steers", {}, { enterSendMode: "enter", isMobile: true }, "steer"],
+    ["mobile Enter mode: Enter queues", {}, { enterSendMode: "enter", isMobile: true }, "followup"],
     ["mobile Enter mode: Alt+Enter follows up", { altKey: true }, { enterSendMode: "enter", isMobile: true }, "followup"],
     ["mobile Enter mode: Shift+Enter inserts a newline", { shiftKey: true }, { enterSendMode: "enter", isMobile: true }, "native"],
     ["mobile Enter mode: composition keeps its Enter", {}, { enterSendMode: "enter", isMobile: true, isComposingRef: { current: true } }, "native"],
@@ -351,15 +363,15 @@ test("cycleListIndex wraps in both directions", () => {
   assert.equal(cycleListIndex(-1, 4, 1), 0);
 });
 
-test("shows the follow-up shortcut in the button tooltip", () => {
-  const html = renderToStaticMarkup(
+test("running composer only offers steering on individual pending follow-ups", () => {
+  const render = queuedMessages => renderToStaticMarkup(
     React.createElement(I18nProvider, null, React.createElement(ChatInput, {
-      onSend() {}, onAbort() {}, onFollowUp() {}, isStreaming: true,
+      onSend() {}, onAbort() {}, onFollowUp() {}, onSteer() {}, onPromoteFollowUp() {}, isStreaming: true, queuedMessages,
     })),
   );
-
-  assert.match(html, /title="Queue this message after the agent finishes \(Alt\/Option\+Enter\)"/);
-  assert.match(html, /aria-keyshortcuts="Alt\+Enter"/);
+  assert.doesNotMatch(render(), />Steer<|>Follow-up<|Alt\+Enter/);
+  const html = render({ steering: ["first"], followUp: ["second", "third"], queueRevision: "v1" });
+  assert.equal(html.match(/>Steer<\/button>/g)?.length, 2);
 });
 
 test("scrolls a long queue inside its own box, under the count and Recall (#1428)", () => {
@@ -475,42 +487,13 @@ test("keeps the model selector visible when a model error leaves no options", ()
   assert.match(html, /title="No available models"/);
 });
 
-test("renders the read-only tool preset as the active selection", () => {
-  const html = renderToStaticMarkup(
-    React.createElement(
-      I18nProvider,
-      null,
-      React.createElement(ChatInput, {
-        onSend() {},
-        onAbort() {},
-        onToolPresetChange() {},
-        isStreaming: false,
-        toolPreset: "read-only",
-      }),
-    ),
-  );
-
-  assert.match(html, /title="Change tool preset: read-only"/);
-  assert.match(html, />read-only<\/span>/);
-});
-
-test("renders the empty tool preset as Chat only", () => {
-  const html = renderToStaticMarkup(
-    React.createElement(
-      I18nProvider,
-      null,
-      React.createElement(ChatInput, {
-        onSend() {},
-        onAbort() {},
-        onToolPresetChange() {},
-        isStreaming: false,
-        toolPreset: "none",
-      }),
-    ),
-  );
-
-  assert.match(html, /title="Change tool preset: Chat only"/);
-  assert.match(html, />Chat only<\/span>/);
+test("the composer never offers a tool preset override", () => {
+  for (const toolPreset of ["configured", "read-only", "none", "full"]) {
+    const html = renderToStaticMarkup(React.createElement(I18nProvider, null,
+      React.createElement(ChatInput, { onSend() {}, onAbort() {}, isStreaming: false,
+        toolPreset, onToolPresetChange() {} })));
+    assert.doesNotMatch(html, /Change tool preset|>configured<|>read-only<|>Chat only</);
+  }
 });
 
 test("renders the compact composer with the standard Send button and no session controls", () => {
@@ -1224,4 +1207,13 @@ test("a programmatic caret at the end scrolls an overflowing box to its bottom, 
   const mid = fake("many\nlines", 3, 320);
   scrollTextareaCaretIntoView(mid);
   assert.equal(mid.scrollTop, 0, "a mid-text caret leaves the scroll alone");
+});
+
+
+test("the chat toolbar and slider use Chinese labels for provider reasoning levels", () => {
+  const levels = ["auto", "off", "minimal", "low", "medium", "high", "xhigh", "max"];
+  assert.deepEqual(levels.map((level) => thinkingLabel(level)), ["自动", "关闭", "极低", "低", "中", "高", "超高", "最高"]);
+  assert.equal(thinkingLabel("off", { off: "none" }), "关闭");
+  assert.equal(thinkingLabel("high", { high: "provider-specific" }), "高");
+  assert.equal(thinkingLabel("xhigh", { xhigh: "max" }), "最高");
 });

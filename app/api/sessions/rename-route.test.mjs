@@ -13,7 +13,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { createJiti } from "jiti";
 
-const agentDir = await mkdtemp(join(tmpdir(), "pi-web-rename-agent-"));
+const agentDir = await mkdtemp(join(tmpdir(), "pistudio-rename-agent-"));
 const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
 process.env.PI_CODING_AGENT_DIR = agentDir;
 
@@ -61,7 +61,7 @@ function idleSessionOnDisk(t) {
 }
 
 async function liveSession(t, extensionFactories) {
-  const cwd = await mkdtemp(join(tmpdir(), "pi-web-rename-cwd-"));
+  const cwd = await mkdtemp(join(tmpdir(), "pistudio-rename-cwd-"));
   t.after(() => rm(cwd, { recursive: true, force: true }));
   const faux = fauxProvider({ models: [{ id: "faux-rename" }] });
   const modelRuntime = await ModelRuntime.create({ authPath: join(agentDir, "auth.json"), modelsPath: null, refreshOnCreate: false });

@@ -98,15 +98,12 @@ function model(projects) {
   });
 }
 
-const GHOST_HEIGHT = 28;
+const GHOST_HEIGHT = 36;
 const TREE_TOP = 60;
 
-/**
- * A tree of collapsed groups (the list's 8px spacer, then 28px headers with
- * an 8px spacer between two, then the footer's spacer and its row: /a 8..36,
- * /b 44..72, /c 80..108) in a list box 100px from the top of the page.
- */
-function setup({ projects = ["/a", "/b", "/c"], clientHeight = 400, enabled = true } = {}) {
+// Desktop groups have 36px headers and 6px gaps. A shared viewport may also
+// contain the project section heading before the first row.
+function setup({ projects = ["/a", "/b", "/c"], clientHeight = 400, heading = 0, enabled = true } = {}) {
   const { rows } = model(projects);
   const offsets = getRowOffsets(rows, "desktop");
   const scroll = emitter({
@@ -120,7 +117,7 @@ function setup({ projects = ["/a", "/b", "/c"], clientHeight = 400, enabled = tr
       return this.hidden ? [] : [{}];
     },
   });
-  const inner = { getBoundingClientRect: () => ({ top: SCROLL_TOP_EDGE - scroll.scrollTop }) };
+  const inner = { getBoundingClientRect: () => ({ top: SCROLL_TOP_EDGE + heading - scroll.scrollTop }) };
   const tree = { getBoundingClientRect: () => ({ top: TREE_TOP, left: 0 }) };
   const ghost = { style: {}, offsetHeight: GHOST_HEIGHT };
   const moves = [];
@@ -143,14 +140,14 @@ function setup({ projects = ["/a", "/b", "/c"], clientHeight = 400, enabled = tr
     return {
       isConnected: true,
       captured,
-      getBoundingClientRect: () => ({ top: SCROLL_TOP_EDGE + rowTop(key) - scroll.scrollTop, left: 6, width: 228, height: 28 }),
+      getBoundingClientRect: () => ({ top: SCROLL_TOP_EDGE + heading + rowTop(key) - scroll.scrollTop, left: 6, width: 228, height: GHOST_HEIGHT }),
       setPointerCapture: (id) => captured.add(id),
       hasPointerCapture: (id) => captured.has(id),
       releasePointerCapture: (id) => captured.delete(id),
     };
   };
   /** Content y to page y. */
-  const at = (y) => SCROLL_TOP_EDGE + y - scroll.scrollTop;
+  const at = (y) => SCROLL_TOP_EDGE + heading + y - scroll.scrollTop;
   let time = 1000;
   const press = (key, { y = at(rowTop(key) + 10), x = 50, pointerType = "mouse", pointerId = 1, button = 0, ctrlKey = false, isPrimary = true, target = new FakeElement() } = {}) => {
     const element = header(key);
@@ -216,29 +213,29 @@ test("a mouse drag starts after a few pixels, follows the pointer and drops next
   const view = tree.hook.result.view;
   assert.equal(view.phase, "dragging");
   assert.equal(view.projectKey, "/a");
-  assert.deepEqual(view.source, { key: "/a", pinned: false, top: 8, bottom: 36, gapAbove: 8, gapBelow: 8 });
+  assert.deepEqual(view.source, { key: "/a", pinned: false, top: 6, bottom: 42, gapAbove: 6, gapBelow: 6 });
   assert.equal(view.drop, null, "still over itself");
   assert.ok(element.captured.has(1), "the header holds the pointer");
-  // The ghost is a copy of the header (left 6, 228 wide, 28 high), held
+  // The ghost is a copy of the header (left 6, 228 wide, 36 high), held
   // where the mouse picked it up (44px in, 10px down): under the pointer,
   // as the browser carries a dragged file row.
   assert.equal(tree.ghost.style.top, `${start + DRAG_START_PX - 10 - TREE_TOP}px`);
   assert.equal(tree.ghost.style.left, "6px");
   assert.equal(tree.ghost.style.width, "228px");
-  assert.equal(tree.ghost.style.height, "28px");
+  assert.equal(tree.ghost.style.height, "36px");
 
-  // Past the middle of /c (80..108): after it, the line in the middle of the
+  // Past the middle of /c (90..126): after it, the line in the middle of the
   // footer's spacer. The ghost follows the pointer both ways, over the line.
-  tree.move(tree.at(100), { x: 70 });
-  assert.deepEqual(tree.hook.result.view.drop, { anchorKey: "/c", position: "after", lineY: 112 });
-  assert.equal(tree.ghost.style.top, `${tree.at(100) - 10 - TREE_TOP}px`);
+  tree.move(tree.at(116), { x: 70 });
+  assert.deepEqual(tree.hook.result.view.drop, { anchorKey: "/c", position: "after", lineY: 129 });
+  assert.equal(tree.ghost.style.top, `${tree.at(116) - 10 - TREE_TOP}px`);
   assert.equal(tree.ghost.style.left, "26px");
-  // The line in the spacer between /b and /c (76).
+  // The line in the spacer between /b and /c (87).
   tree.move(tree.at(78));
-  assert.deepEqual(tree.hook.result.view.drop, { anchorKey: "/b", position: "after", lineY: 76 });
-  tree.move(tree.at(64));
-  assert.deepEqual(tree.hook.result.view.drop, { anchorKey: "/b", position: "after", lineY: 76 });
-  tree.release(tree.at(100));
+  assert.deepEqual(tree.hook.result.view.drop, { anchorKey: "/b", position: "after", lineY: 87 });
+  tree.move(tree.at(70));
+  assert.deepEqual(tree.hook.result.view.drop, { anchorKey: "/b", position: "after", lineY: 87 });
+  tree.release(tree.at(116));
   assert.deepEqual(tree.moves, [["/a", "/c", "after"]], "the drop is taken where the pointer is let go");
   assert.equal(tree.hook.result.view, null);
   assert.equal(element.captured.size, 0, "capture released");
@@ -352,11 +349,11 @@ test("touch: a swipe scrolls, a long-press picks the group up and holds the list
   tree.move(start + DRAG_START_PX, { pointerType: "touch" });
   assert.equal(tree.hook.result.view.phase, "dragging");
   assert.equal(element.captured.size, 0, "touch keeps its implicit capture");
-  tree.move(tree.at(95), { pointerType: "touch" });
+  tree.move(tree.at(116), { pointerType: "touch" });
   // A finger would hide it: the ghost keeps the header's column, above the finger.
-  assert.equal(tree.ghost.style.top, `${tree.at(95) - GHOST_GAP_PX - GHOST_HEIGHT - TREE_TOP}px`);
+  assert.equal(tree.ghost.style.top, `${tree.at(116) - GHOST_GAP_PX - GHOST_HEIGHT - TREE_TOP}px`);
   assert.equal(tree.ghost.style.left, "6px");
-  tree.release(tree.at(95));
+  tree.release(tree.at(116));
   assert.deepEqual(tree.moves, [["/a", "/c", "after"]]);
   assert.equal(tree.click(), true);
 
@@ -420,19 +417,19 @@ test("new rows without the dragged group cancel it; with it, the drop is taken a
   const tree = setup();
   const start = tree.at(15);
   tree.press("/a", { y: start });
-  tree.move(tree.at(120));
-  assert.deepEqual(tree.hook.result.view.drop, { anchorKey: "/c", position: "after", lineY: 112 });
-  // /d joins at the bottom (116..144): the pointer is now over /d's upper
+  tree.move(tree.at(140));
+  assert.deepEqual(tree.hook.result.view.drop, { anchorKey: "/c", position: "after", lineY: 129 });
+  // /d joins at the bottom (132..168): the pointer is now over /d's upper
   // half, the line in the spacer between /c and /d.
   const grown = model(["/a", "/b", "/c", "/d"]);
   tree.hook.rerender({ ...tree.props, rows: grown.rows, offsets: getRowOffsets(grown.rows, "desktop") });
-  assert.deepEqual(tree.hook.result.view.drop, { anchorKey: "/c", position: "after", lineY: 112 });
-  tree.move(tree.at(135));
-  assert.deepEqual(tree.hook.result.view.drop, { anchorKey: "/d", position: "after", lineY: 148 });
+  assert.deepEqual(tree.hook.result.view.drop, { anchorKey: "/c", position: "after", lineY: 129 });
+  tree.move(tree.at(157));
+  assert.deepEqual(tree.hook.result.view.drop, { anchorKey: "/d", position: "after", lineY: 171 });
   const gone = model(["/b", "/c", "/d"]);
   tree.hook.rerender({ ...tree.props, rows: gone.rows, offsets: getRowOffsets(gone.rows, "desktop") });
   assert.equal(tree.hook.result.view, null, "archived in another window");
-  tree.release(tree.at(135));
+  tree.release(tree.at(157));
   assert.deepEqual(tree.moves, []);
   assert.equal(tree.click(), true);
   tree.hook.unmount();
@@ -458,11 +455,11 @@ test("a drag stops when the tree is disabled or hidden", () => {
   tree.hook.unmount();
 });
 
-test("near an edge the list scrolls, never past the rows' own height", () => {
+for (const heading of [0, 30]) test(`drag scroll stops at the last project row with ${heading}px above the tree`, () => {
   const projects = Array.from({ length: 12 }, (_, index) => `/p${index}`);
-  const tree = setup({ projects, clientHeight: 100 });
-  const content = tree.offsets[tree.offsets.length - 1];
-  const start = tree.at(15);
+  const tree = setup({ projects, clientHeight: 100, heading });
+  const content = heading + tree.offsets[tree.offsets.length - 1];
+  const start = tree.at(tree.rowTop("/p0") + 7);
   tree.press("/p0", { y: start });
   tree.move(start + 10);
   // Hold the pointer at the list's bottom edge.

@@ -14,7 +14,7 @@ const { POST } = await jiti.import("./route.ts");
 const { projectIdentityKey } = await jiti.import("../../../../lib/project-identity.ts");
 
 test("validated cwd responses include server-resolved project identity", async (t) => {
-  const cwd = await mkdtemp(path.join(os.tmpdir(), "pi-web-cwd-validate-"));
+  const cwd = await mkdtemp(path.join(os.tmpdir(), "pistudio-cwd-validate-"));
   t.after(() => rm(cwd, { recursive: true, force: true }));
 
   const response = await POST(new Request("http://localhost/api/cwd/validate", {
@@ -42,7 +42,7 @@ async function validate(cwd) {
 }
 
 test("only a folder that is not there gets the typed missing answer (#1879)", async (t) => {
-  const base = await mkdtemp(path.join(os.tmpdir(), "pi-web-cwd-validate-"));
+  const base = await mkdtemp(path.join(os.tmpdir(), "pistudio-cwd-validate-"));
   t.after(async () => {
     await chmod(path.join(base, "locked"), 0o755).catch(() => {});
     await rm(base, { recursive: true, force: true });
@@ -65,7 +65,7 @@ test("only a folder that is not there gets the typed missing answer (#1879)", as
 });
 
 test("on Windows, a ~\\ path is the folder under home, not under the server's cwd", { skip: process.platform !== "win32" }, async (t) => {
-  const inside = await mkdtemp(path.join(os.homedir(), ".pi-web-cwd-validate-"));
+  const inside = await mkdtemp(path.join(os.homedir(), ".pistudio-cwd-validate-"));
   t.after(() => rm(inside, { recursive: true, force: true }));
 
   const { status, body } = await validate(`~\\${path.basename(inside)}`);

@@ -26,7 +26,7 @@ async function fetchCatalog(): Promise<ModelCatalogEntry[]> {
   return entries;
 }
 
-const loadCatalog = createRefreshingCache("pi-web:models-dev-catalog", CATALOG_TTL_MS, fetchCatalog);
+const loadCatalog = createRefreshingCache("pistudio:models-dev-catalog", CATALOG_TTL_MS, fetchCatalog);
 
 export async function GET(req: Request) {
   const { searchParams } = new URL(req.url);

@@ -37,7 +37,7 @@ export const extensionSource = `export default function (pi) {
         // A command's web card placed in the panel (ADR 0008), as pi-tic-tac-toe opens its board.
         let count = 0;
         result = await ctx.ui.custom((tui, theme, keybindings, done) => {
-          pi.events.emit("pi-web/v1/claim-ui", {
+          pi.events.emit("pistudio/v1/claim-ui", {
             entry: "./e2e-web/card.js",
             placement: "panel",
             props: () => ({ count }),

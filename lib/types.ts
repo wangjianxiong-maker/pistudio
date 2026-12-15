@@ -1,7 +1,7 @@
 // Session file entries are pi's own (the SDK's session-manager types): what `SessionManager`
-// reads and writes, raw. The message and content types below are pi-web's display shape, the
+// reads and writes, raw. The message and content types below are pistudio's display shape, the
 // one the page renders after normalizeToolCalls() converts a raw message: tool calls by
-// `toolCallId` / `toolName` / `input`; an image in pi's inline shape or a `source` pi-web built.
+// `toolCallId` / `toolName` / `input`; an image in pi's inline shape or a `source` pistudio built.
 export type {
   BranchSummaryEntry,
   CompactionEntry,
@@ -36,7 +36,7 @@ export interface InlineImageContent {
 }
 
 /**
- * An image in the shape pi-web builds itself: a tool result's image the history defers to a
+ * An image in the shape pistudio builds itself: a tool result's image the history defers to a
  * URL (`deferToolResultBase64Images()`), or the page's own copy of a prompt it just sent.
  */
 export interface SourceImageContent {
@@ -219,7 +219,7 @@ export type ExtensionUiRequest =
       lines: string[];
       closed?: boolean;
       /**
-       * pi-web's own: a web card answers this request (ADR 0008), and `lines` are its fallback.
+       * pistudio's own: a web card answers this request (ADR 0008), and `lines` are its fallback.
        * A tool call's card, or the card a command's `custom()` named: its placement and the
        * JSON its `props()` returned at this render.
        */

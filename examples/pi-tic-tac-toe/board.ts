@@ -1,4 +1,4 @@
-// The board as a pi TUI component: what the pi CLI shows, and what Pi Web shows in its tab
+// The board as a pi TUI component: what the pi CLI shows, and what PiStudio shows in its tab
 // when the web card cannot load.
 
 import type { Theme } from "@earendil-works/pi-coding-agent";
@@ -62,7 +62,7 @@ export class Board implements Component {
     const { score } = game;
     const status = game.stalled ? "The agent did not play. r asks it again." : outcome(game);
     return [
-      // The first line names Pi Web's tab: the title alone.
+      // The first line names PiStudio's tab: the title alone.
       theme.bold("Tic-Tac-Toe"),
       theme.fg("muted", `you ${score.X} · agent ${score.O} · draws ${score.draw}`),
       "",

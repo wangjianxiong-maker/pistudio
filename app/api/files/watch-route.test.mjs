@@ -6,7 +6,7 @@ import test from "node:test";
 import { NextRequest } from "next/server.js";
 import { createJiti } from "jiti";
 
-const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-watch-route-")));
+const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pistudio-watch-route-")));
 process.env.PI_CODING_AGENT_DIR = path.join(root, "agent");
 test.after(() => fs.rmSync(root, { recursive: true, force: true }));
 

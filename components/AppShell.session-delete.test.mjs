@@ -8,7 +8,7 @@ const source = await readFile(new URL("./AppShell.tsx", import.meta.url), "utf8"
 
 function handleSessionDeletedBody() {
   const start = source.indexOf("  const handleSessionDeleted = useCallback");
-  const end = source.indexOf("  const handleOpenFile = useCallback", start);
+  const end = source.indexOf("  const requestPluginOpen = useCallback", start);
   assert.notEqual(start, -1, "handleSessionDeleted callback not found");
   assert.notEqual(end, -1, "handleOpenFile callback not found after handleSessionDeleted");
   return source.slice(start, end);
@@ -35,6 +35,8 @@ function runHandleSessionDeleted(capturedSelectedSession, active) {
     selectedSessionRef: { current: active },
     activeNewSessionDraftKeyRef: { current: null },
     invalidateWorkspaceRestore() {},
+    deletedPanel: {}, parkedPanels: { current: new Map() }, fileWorkspaceStatesRef: { current: new Map() },
+    activeDiagrams: { current: new Map() }, lastPanelOpen: { current: new Map() }, setMcpAppTabs() {},
     clearTabOpenSession() {},
     setRefreshKey: () => { state.refreshBumped = true; },
     setNewSessionDraftId: (id) => { state.newSessionDraftId = id; },

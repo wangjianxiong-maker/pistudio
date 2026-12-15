@@ -13,7 +13,7 @@ const jiti = createJiti(import.meta.url, {
 // The debug panel polls this every two seconds while it is open: reading must leave the
 // session exactly as it was, and an id the server holds nothing for must stay that way.
 test("the debug route only reads: no wrapper started, no liveness registered, the idle timer untouched", async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), "pi-web-agent-debug-"));
+  const dir = await mkdtemp(join(tmpdir(), "pistudio-agent-debug-"));
   const previousDir = process.env.PI_CODING_AGENT_DIR;
   process.env.PI_CODING_AGENT_DIR = dir;
   let session;

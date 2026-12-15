@@ -4,9 +4,9 @@ An `ask_user` tool for [pi](https://pi.dev): the model asks up to four
 multiple-choice questions at once, and waits for the answers. The person can
 always answer in their own words instead.
 
-It is also the example web plugin for [Pi Web](https://github.com/agegr/pi-web/blob/main/README.md) ([ADR
-0008](https://github.com/agegr/pi-web/blob/main/docs/adr/0008-web-plugins.md)). The pi CLI shows the questions as a
-TUI questionnaire. Pi Web draws them as a card in the chat, with the same
+It is also the example web plugin for [PiStudio](https://github.com/wangjianxiong-maker/pistudio/blob/main/README.md) ([ADR
+0008](https://github.com/wangjianxiong-maker/pistudio/blob/main/docs/adr/0008-web-plugins.md)). The pi CLI shows the questions as a
+TUI questionnaire. PiStudio draws them as a card in the chat, with the same
 extension, and falls back to that questionnaire if the card cannot load.
 
 ## Install
@@ -15,7 +15,7 @@ extension, and falls back to that questionnaire if the card cannot load.
 pi install npm:@agegr/pi-ask-user
 ```
 
-Or in Pi Web: Settings › Plugins, add `npm:@agegr/pi-ask-user`. Then start a
+Or in PiStudio: Settings › Plugins, add `npm:@agegr/pi-ask-user`. Then start a
 new session. The first one after install says what to try, once:
 
 ```text
@@ -34,11 +34,11 @@ the folder where it is, so an edit shows after `/reload`.
 
 | File | Runs in | What it does |
 |---|---|---|
-| `extension.ts` | pi | Registers `ask_user`, opens the questionnaire with `ctx.ui.custom`, and sends Pi Web's two messages |
-| `questionnaire.ts` | pi | The TUI questionnaire: the CLI's UI, and Pi Web's fallback |
+| `extension.ts` | pi | Registers `ask_user`, opens the questionnaire with `ctx.ui.custom`, and sends PiStudio's two messages |
+| `questionnaire.ts` | pi | The TUI questionnaire: the CLI's UI, and PiStudio's fallback |
 | `first-run.ts` | pi | The one-time hint, remembered by `pi-ask-user.json` in pi's agent dir |
 | `answers.ts` | pi | The question and answer shapes, the answer check, and the text the model reads |
-| `web/ask-user.ts` | Pi Web's card frame | The card. One self-contained module with no imports, so it copies the shapes it needs |
+| `web/ask-user.ts` | PiStudio's card frame | The card. One self-contained module with no imports, so it copies the shapes it needs |
 
 ## The tool
 
@@ -87,14 +87,14 @@ question, it submits.
 ```ts
 // extension.ts
 const value = await ctx.ui.custom((tui, theme, _keybindings, done) => {
-  pi.events.emit("pi-web/v1/claim-ui", { toolCallId }); // Pi Web: the card answers this
+  pi.events.emit("pistudio/v1/claim-ui", { toolCallId }); // PiStudio: the card answers this
   return new Questionnaire(questions, theme, () => tui.requestRender(), done);
 });
 
-pi.events.emit("pi-web/v1/tool-card", { tool: "ask_user", entry: "./web/ask-user.ts" });
+pi.events.emit("pistudio/v1/tool-card", { tool: "ask_user", entry: "./web/ask-user.ts" });
 ```
 
-The pi CLI ignores both messages. In Pi Web, the card's `card.done(answers)` is
+The pi CLI ignores both messages. In PiStudio, the card's `card.done(answers)` is
 the factory's `done`, so the extension gets its answer the same way in both.
-The [author's guide](https://github.com/agegr/pi-web/blob/main/docs/integrations.md#web-cards-for-extension-tools-and-commands)
+The [author's guide](https://github.com/wangjianxiong-maker/pistudio/blob/main/docs/integrations.md#web-cards-for-extension-tools-and-commands)
 has the card's whole API.

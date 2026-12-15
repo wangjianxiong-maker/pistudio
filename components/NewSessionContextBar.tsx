@@ -1,13 +1,26 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "@/hooks/useI18n";
 import type { NewSessionContext, NewSessionTarget, ProjectChoice } from "@/lib/new-session-context";
 import { focusIfLost } from "@/lib/stacked-dialog";
 import { ProjectWorktreePicker, type ProjectWorktreeControl, type ProjectWorktreePickerHandle } from "./ProjectWorktreePicker";
+import { subscribePluginVisualsRefresh } from "./MentionChip";
+import { ZCodeMcpAppIcon } from "./ZCodeFileIcon";
+import quickPluginStyles from "./NewSessionQuickPlugins.module.css";
 
 /** The bar's two controls. A move names the one it came from, which takes focus in the bar that replaces this one. */
 export type NewSessionContextControl = ProjectWorktreeControl;
+
+export interface QuickPluginItem {
+  id: string;
+  name: string;
+  displayName: string;
+  description: string;
+  icon?: string;
+  skills: string[];
+  commands: string[];
+}
 
 interface Props {
   context: NewSessionContext;
@@ -24,6 +37,10 @@ interface Props {
   onOpenFolder: (opener: HTMLElement | null) => void;
   onRefreshWorktrees: () => void;
   onCreateWorktree: (project: ProjectChoice, branch: string) => Promise<{ path: string } | { error: string }>;
+  /** Inserts the selected plugin into the fresh composer as an inline mention chip. */
+  onPickPlugin?: (plugin: QuickPluginItem) => void;
+  /** Opens the Plugin Marketplace panel. */
+  onBrowsePluginMarket?: () => void;
 }
 
 // The home folder the paths (the menus', a detached checkout's in the
@@ -45,15 +62,91 @@ function loadHomeDir(): Promise<string> {
   return homeDirCheck;
 }
 
+const quickPluginsCache = new Map<string, QuickPluginItem[]>();
+const quickPluginsInFlight = new Map<string, Promise<QuickPluginItem[]>>();
+let quickPluginsEpoch = 0;
+
+function invalidateQuickPluginsCache() {
+  quickPluginsEpoch += 1;
+  quickPluginsCache.clear();
+  quickPluginsInFlight.clear();
+}
+
+function loadQuickPlugins(cwd: string | null | undefined, force = false): Promise<QuickPluginItem[]> {
+  const key = typeof cwd === "string" ? cwd.trim() : "";
+  if (!force && quickPluginsCache.has(key)) return Promise.resolve(quickPluginsCache.get(key)!);
+  if (force) quickPluginsInFlight.delete(key);
+  let pending = quickPluginsInFlight.get(key);
+  if (!pending) {
+    const epoch = quickPluginsEpoch;
+    const url = key ? `/api/claude-plugins?cwd=${encodeURIComponent(key)}` : "/api/claude-plugins";
+    pending = fetch(url, { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: {
+        installed?: Array<{
+          id: string;
+          name: string;
+          displayName: string;
+          description: string;
+          icon?: string;
+          enabled: boolean;
+          resources?: { skills?: string[]; commands?: string[] };
+        }>;
+        marketplace?: Array<{
+          id: string;
+          displayName?: string;
+          description?: string;
+          icon?: string;
+        }>;
+      } | null) => {
+        if (!data) return [];
+        const marketById = new Map((data.marketplace ?? []).map((m) => [m.id, m]));
+        const enabled = (data.installed ?? [])
+          .filter((p) => p.enabled)
+          .map((p) => {
+            const m = marketById.get(p.id);
+            return {
+              id: p.id,
+              name: p.name,
+              displayName: m?.displayName || p.displayName || p.name,
+              description: m?.description || p.description || "",
+              icon: m?.icon || p.icon,
+              skills: p.resources?.skills ?? [],
+              commands: p.resources?.commands ?? [],
+            };
+          });
+        if (epoch === quickPluginsEpoch) quickPluginsCache.set(key, enabled);
+        return enabled;
+      })
+      .catch(() => {
+        if (epoch === quickPluginsEpoch) quickPluginsInFlight.delete(key);
+        return quickPluginsCache.get(key) ?? [];
+      });
+    quickPluginsInFlight.set(key, pending);
+  }
+  return pending;
+}
+
+function QuickPluginIcon({ plugin, size = 18 }: { plugin: QuickPluginItem; size?: number }) {
+  if (plugin.icon) {
+    return (
+      // eslint-disable-next-line @next/next/no-img-element
+      <img
+        src={plugin.icon}
+        alt=""
+        width={size}
+        height={size}
+        referrerPolicy="no-referrer"
+        style={{ width: size, height: size, borderRadius: 4, objectFit: "cover", display: "block", flexShrink: 0 }}
+      />
+    );
+  }
+  return <ZCodeMcpAppIcon serverName={plugin.name || plugin.id} size={size} />;
+}
+
 /**
- * The project and worktree a fresh composer starts its session in: a row of
- * its own in the empty new-session page's header, under the brand and right
- * above the composer. The files tab's picker
- * (components/ProjectWorktreePicker.tsx) laid out inline: the project's name
- * and the worktree's branch as text, its group named by the label alone (no
- * visible one: the folder icon says it). Every pick starts the composer over
- * in the new folder (the shell remounts it, carrying the draft and its model
- * picks), so this bar only reports what was chosen; the sidebar keeps the cwd.
+ * The project and worktree a fresh composer starts its session in, paired with
+ * ZCode's quick plugin picker pill right beside it.
  */
 export function NewSessionContextBar({
   context,
@@ -65,6 +158,8 @@ export function NewSessionContextBar({
   onOpenFolder,
   onRefreshWorktrees,
   onCreateWorktree,
+  onPickPlugin,
+  onBrowsePluginMarket,
 }: Props) {
   const { t } = useI18n();
   const [homeDir, setHomeDir] = useState(() => homeDirFound);
@@ -72,6 +167,14 @@ export function NewSessionContextBar({
   const initialFocusRef = useRef(initialFocus);
   const onInitialFocusDoneRef = useRef(onInitialFocusDone);
   onInitialFocusDoneRef.current = onInitialFocusDone;
+
+  const currentCwd = context.cwd ?? null;
+  const [plugins, setPlugins] = useState<QuickPluginItem[]>(() => quickPluginsCache.get(currentCwd?.trim() ?? "") ?? []);
+  const [pluginMenuOpen, setPluginMenuOpen] = useState(false);
+  const [pluginQuery, setPluginQuery] = useState("");
+  const [activeIndex, setActiveIndex] = useState(0);
+  const pluginWrapRef = useRef<HTMLDivElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (homeDirFound) return;
@@ -84,6 +187,53 @@ export function NewSessionContextBar({
     };
   }, []);
 
+  useEffect(() => {
+    let cancelled = false;
+    const cached = quickPluginsCache.get(currentCwd?.trim() ?? "");
+    setPlugins(cached ?? []);
+    const fetchNow = (force = false) => {
+      void loadQuickPlugins(currentCwd, force).then((list) => {
+        if (!cancelled) setPlugins(list);
+      });
+    };
+    fetchNow(false);
+    const unsub = subscribePluginVisualsRefresh(() => {
+      invalidateQuickPluginsCache();
+      fetchNow(true);
+    });
+    return () => {
+      cancelled = true;
+      unsub();
+    };
+  }, [currentCwd]);
+
+  useEffect(() => {
+    if (!pluginMenuOpen) return;
+    let cancelled = false;
+    void loadQuickPlugins(currentCwd, true).then((list) => {
+      if (!cancelled) setPlugins(list);
+    });
+    requestAnimationFrame(() => searchInputRef.current?.focus());
+
+    const onPointerDown = (event: MouseEvent) => {
+      if (!pluginWrapRef.current?.contains(event.target as Node)) {
+        setPluginMenuOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setPluginMenuOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      cancelled = true;
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [pluginMenuOpen, currentCwd]);
+
   // The control that moved the composer went away with it: its counterpart
   // here takes focus, so a keyboard user goes on from where they were.
   useEffect(() => {
@@ -94,6 +244,22 @@ export function NewSessionContextBar({
     const picker = pickerRef.current;
     focusIfLost(document, (from === "worktree" ? picker?.button("worktree") : null) ?? picker?.button("project") ?? null);
   }, []);
+
+  const filteredPlugins = useMemo(() => {
+    const q = pluginQuery.trim().toLowerCase();
+    if (!q) return plugins;
+    return plugins.filter((p) =>
+      `${p.displayName} ${p.name} ${p.description}`.toLowerCase().includes(q),
+    );
+  }, [plugins, pluginQuery]);
+
+  const previewPlugins = useMemo(() => plugins.slice(0, 3), [plugins]);
+
+  const handleSelectPlugin = (plugin: QuickPluginItem) => {
+    setPluginMenuOpen(false);
+    setPluginQuery("");
+    onPickPlugin?.(plugin);
+  };
 
   return (
     <div className="new-session-context">
@@ -111,6 +277,115 @@ export function NewSessionContextBar({
         onRefreshWorktrees={onRefreshWorktrees}
         onCreateWorktree={onCreateWorktree}
       />
+
+      {(onPickPlugin || onBrowsePluginMarket) && (
+        <div ref={pluginWrapRef} className={quickPluginStyles.wrap}>
+          <button
+            type="button"
+            className={`${quickPluginStyles.trigger}${pluginMenuOpen ? ` ${quickPluginStyles.triggerOpen}` : ""}`}
+            aria-haspopup="menu"
+            aria-expanded={pluginMenuOpen}
+            onClick={() => {
+              setPluginMenuOpen((open) => {
+                if (!open) {
+                  setPluginQuery("");
+                  setActiveIndex(0);
+                }
+                return !open;
+              });
+            }}
+          >
+            <span className={quickPluginStyles.icons} aria-hidden="true">
+              {previewPlugins.length > 0 ? (
+                previewPlugins.map((plugin) => (
+                  <QuickPluginIcon key={plugin.id} plugin={plugin} size={16} />
+                ))
+              ) : (
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                  <rect width="7" height="7" x="14" y="3" rx="1" />
+                  <path d="M10 21V8a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v12a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-5a1 1 0 0 0-1-1H3" />
+                </svg>
+              )}
+            </span>
+            <span className={quickPluginStyles.label}>插件</span>
+          </button>
+
+          {pluginMenuOpen && (
+            <div className={`${quickPluginStyles.popover} motion-open-down`} role="dialog" aria-label="选择插件">
+              <div className={quickPluginStyles.search}>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <circle cx="11" cy="11" r="7" />
+                  <path d="m20 20-3.5-3.5" />
+                </svg>
+                <input
+                  ref={searchInputRef}
+                  type="text"
+                  className={quickPluginStyles.searchInput}
+                  placeholder="搜索插件..."
+                  value={pluginQuery}
+                  onChange={(e) => {
+                    setPluginQuery(e.target.value);
+                    setActiveIndex(0);
+                  }}
+                  onKeyDown={(e) => {
+                    if (filteredPlugins.length === 0) return;
+                    if (e.key === "ArrowDown") {
+                      e.preventDefault();
+                      setActiveIndex((idx) => (idx + 1) % filteredPlugins.length);
+                    } else if (e.key === "ArrowUp") {
+                      e.preventDefault();
+                      setActiveIndex((idx) => (idx - 1 + filteredPlugins.length) % filteredPlugins.length);
+                    } else if (e.key === "Enter") {
+                      e.preventDefault();
+                      const chosen = filteredPlugins[activeIndex] ?? filteredPlugins[0];
+                      if (chosen) handleSelectPlugin(chosen);
+                    }
+                  }}
+                />
+              </div>
+
+              <div className={`${quickPluginStyles.list} scrollbar-subtle`} role="menu">
+                {filteredPlugins.length === 0 ? (
+                  <div className={quickPluginStyles.empty}>
+                    {plugins.length === 0 ? "暂无已启用插件" : "未找到匹配的插件"}
+                  </div>
+                ) : (
+                  filteredPlugins.map((plugin, idx) => (
+                    <button
+                      key={plugin.id}
+                      type="button"
+                      role="menuitem"
+                      className={`${quickPluginStyles.item}${idx === activeIndex ? ` ${quickPluginStyles.itemActive}` : ""}`}
+                      onMouseEnter={() => setActiveIndex(idx)}
+                      onClick={() => handleSelectPlugin(plugin)}
+                    >
+                      <QuickPluginIcon plugin={plugin} size={20} />
+                      <span className={quickPluginStyles.itemName}>{plugin.displayName}</span>
+                    </button>
+                  ))
+                )}
+              </div>
+
+              {onBrowsePluginMarket && (
+                <button
+                  type="button"
+                  className={quickPluginStyles.footer}
+                  onClick={() => {
+                    setPluginMenuOpen(false);
+                    onBrowsePluginMarket();
+                  }}
+                >
+                  <span>浏览插件市场</span>
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M7 17 17 7" />
+                    <path d="M7 7h10v10" />
+                  </svg>
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }

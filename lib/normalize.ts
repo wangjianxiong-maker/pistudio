@@ -38,7 +38,7 @@ function normalizeToolCallBlock(
 
 /**
  * A message as pi holds it (a session file's `message` entry, an event's message), or one
- * already in pi-web's display shape. Leaves out the roles pi keeps elsewhere: transcript
+ * already in pistudio's display shape. Leaves out the roles pi keeps elsewhere: transcript
  * system messages never render, and branch and compaction summaries are entries of their own.
  */
 export type DisplayableMessage =

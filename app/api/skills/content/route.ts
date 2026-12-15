@@ -4,7 +4,7 @@ import path from "node:path";
 import { getAllowedFileRoots, isExistingFilePathAllowed } from "@/lib/file-access";
 import { isExistingPathWithinRoots } from "@/lib/path-security";
 import { readRegularFileText } from "@/lib/regular-file";
-import { loadSkillsWithInstallInfo } from "@/lib/skills-service";
+import { loadGlobalSkillsWithInstallInfo, loadSkillsWithInstallInfo } from "@/lib/skills-service";
 import { errorMessage } from "@/lib/errors";
 
 export const dynamic = "force-dynamic";
@@ -21,18 +21,24 @@ const MARKDOWN_FILE = /\.(md|markdown)$/i;
 export async function GET(req: Request) {
   const { searchParams } = new URL(req.url);
   const cwd = searchParams.get("cwd");
+  const scope = searchParams.get("scope");
   const filePath = searchParams.get("filePath");
   const document = searchParams.get("document");
-  if (!cwd) return NextResponse.json({ error: "cwd required" }, { status: 400 });
+  const isUserOnly = scope === "user" && !cwd;
+  if (!isUserOnly && !cwd) return NextResponse.json({ error: "cwd required" }, { status: 400 });
   if (!filePath) return NextResponse.json({ error: "filePath required" }, { status: 400 });
 
   try {
-    const allowedRoots = await getAllowedFileRoots();
-    if (!isExistingFilePathAllowed(cwd, allowedRoots)) {
-      return NextResponse.json({ error: "Access denied" }, { status: 403 });
+    let skills;
+    if (isUserOnly) {
+      ({ skills } = await loadGlobalSkillsWithInstallInfo());
+    } else {
+      const allowedRoots = await getAllowedFileRoots();
+      if (!isExistingFilePathAllowed(cwd!, allowedRoots)) {
+        return NextResponse.json({ error: "Access denied" }, { status: 403 });
+      }
+      ({ skills } = await loadSkillsWithInstallInfo(cwd!));
     }
-
-    const { skills } = await loadSkillsWithInstallInfo(cwd);
     const skill = skills.find((item) => item.filePath === filePath);
     if (!skill) {
       return NextResponse.json({ error: "Skill not found" }, { status: 404 });

@@ -1,8 +1,21 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { registerHooks } from "node:module";
 import { createJiti } from "jiti";
 import ts from "typescript";
+
+// A `.module.css` import has no loader under node --test; stand it in with a proxy of class names.
+registerHooks({
+  load(url, context, nextLoad) {
+    if (!url.endsWith(".module.css")) return nextLoad(url, context);
+    return {
+      format: "module",
+      shortCircuit: true,
+      source: "export default new Proxy({}, { get: (_, key) => String(key) });",
+    };
+  },
+});
 
 const jiti = createJiti(import.meta.url, {
   jsx: { runtime: "automatic" },
@@ -497,7 +510,7 @@ test("renders subagents as standard tool calls with only an extra side-panel but
     toolCallId: block.toolCallId,
     content: [{ type: "text", text: "Parser is in lib/parser.ts" }],
     details: {
-      kind: "pi-web-subagent",
+      kind: "pistudio-subagent",
       sessionId: "child-session",
       profile: "Explore",
       description: "Find parser",
@@ -1366,4 +1379,33 @@ test("readImageUnsupportedModel reads only a read result's model name", () => {
   assert.equal(readImageUnsupportedModel("read", { imageUnsupportedByModel: "" }), null);
   assert.equal(readImageUnsupportedModel("read", { imageUnsupportedByModel: 3 }), null);
   assert.equal(readImageUnsupportedModel("read", undefined), null);
+});
+
+test("a live explanation followed by a tool has no invisible reply controls between steps", () => {
+  const message = { role: "assistant", content: [
+    { type: "text", text: "Drawing the diagram" },
+    { type: "toolCall", toolName: "read", toolCallId: "diagram-step", input: { path: "SKILL.md" } },
+  ] };
+  const live = renderMessage(message, { processMode: "live" });
+  assert.match(live, /Drawing the diagram/);
+  assert.match(live, /margin-bottom:6px/);
+  assert.doesNotMatch(live, /min-height:26px|uwork-process-step-msg/);
+  const final = renderMessage({ ...message, content: message.content.slice(0, 1) }, { isLastAssistant: true });
+  assert.match(final, /min-height:26px/);
+});
+
+test("plan process rows use readable actions without temporary paths or redundant execution prefixes", () => {
+  for (const [toolName, input, label] of [
+    ["read", { path: ".tmp/plans/untitled/plan.md" }, "查看计划内容"],
+    ["bash", { command: "echo ok", displaySummary: "核实问候步骤" }, "核实问候步骤"],
+    ["plan", { action: "submit-review" }, "核对计划"],
+  ]) {
+    const block = { type: "toolCall", toolName, toolCallId: "step", input };
+    const result = { role: "toolResult", toolName, toolCallId: "step", content: [] };
+    const html = renderMessage({ role: "assistant", content: [block] }, {
+      processMode: "folded", toolResults: new Map([["step", result]]),
+    });
+    assert.ok(html.includes(label));
+    assert.doesNotMatch(html, /untitled\/plan.md|>执行<|>更新计划</);
+  }
 });

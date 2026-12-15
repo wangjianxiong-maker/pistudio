@@ -4,7 +4,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { createJiti } from "jiti";
 
 // useTranscriptScroll against a stand-in scroll container: the first jump to the newest
-// message, the sent prompt anchored at the top, and the live follow that stops once the
+// message, the sent prompt followed at the tail, and the live follow that stops once the
 // reader scrolls up. The browser check of the real transcript compared these with main.
 const shimPath = fileURLToPath(new URL("./__fixtures__/react-hook-shim.mjs", import.meta.url));
 const jiti = createJiti(import.meta.url, { tsconfigPaths: true, alias: { react: shimPath } });
@@ -58,23 +58,28 @@ test("the first messages open at the newest one, unless a saved position is rest
   assert.deepEqual(restored.container.calls.filter((call) => call.behavior === "instant"), []);
 });
 
-test("a sent prompt is scrolled to the top and held there while its run lasts", (t) => {
-  const { hook, container, render, agentRunningRef } = setup(t);
+test("a sent prompt returns to the tail and follows the review bar resize", (t) => {
+  const { hook, container, render, runFrames, agentRunningRef } = setup(t);
   render({ loading: false, messageCount: 20 });
+  container.userScrollTo(1000);
   container.calls.length = 0;
-  // At the tail (scrollTop 4200), the new prompt's row is 1000 px above the view's top.
-  hook.result.lastUserMsgRef.current = { getBoundingClientRect: () => ({ top: -1000 }) };
-
   agentRunningRef.current = true;
   hook.result.anchorPrompt();
   render({ messageCount: 21, agentRunning: true });
-  assert.equal(hook.result.promptAnchorActive, true);
-  // Its top (4200 - 1000) less 16 px.
-  assert.deepEqual(container.calls, [{ top: 3184, behavior: "auto" }]);
-
+  assert.equal(hook.result.promptAnchorActive, false);
+  assert.deepEqual(container.calls, [{ top: 5000, behavior: "smooth" }]);
+  container.userScrollTo(4200);
   agentRunningRef.current = false;
   render({ agentRunning: false });
-  assert.equal(hook.result.promptAnchorActive, false);
+  container.clientHeight -= 50;
+  hook.result.followLiveOutput();
+  runFrames();
+  assert.equal(container.scrollTop, 4250);
+  container.userScrollTo(500);
+  container.clientHeight -= 50;
+  hook.result.followLiveOutput();
+  runFrames();
+  assert.equal(container.scrollTop, 500);
 });
 
 test("streamed output is followed at the tail, and no longer once the reader scrolls up", (t) => {

@@ -19,7 +19,7 @@ export interface PageStreamLabel extends StreamClient {
   holder: string | null;
 }
 
-const PAGE_STREAM_REGISTRY: symbol = Symbol.for("pi-web:page-streams");
+const PAGE_STREAM_REGISTRY: symbol = Symbol.for("pistudio:page-streams");
 
 function pageStreams(): Set<PageStreamLabel> {
   const store = globalThis as Record<symbol, unknown>;

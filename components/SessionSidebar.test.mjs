@@ -148,7 +148,7 @@ test("on a desktop the files sit below the sessions by default, both in view", (
   assert.match(html, /^<div class="session-sidebar is-files-below" style="--sidebar-files-height:320px">/);
   // No tabs: the brand (its name says the versions a click shows), then New
   // and the sessions' search. No view options.
-  assert.match(html, /<div class="sidebar-header"><button type="button" class="sidebar-brand" aria-label="Pi Web, versions: web [^",]+, pi [^",]+">Pi Web<\/button><span class="sidebar-header-spacer"><\/span><button type="button" class="sidebar-new-button"/);
+  assert.match(html, /<div class="sidebar-header"><button type="button" class="sidebar-brand" aria-label="PiStudio, versions: web [^",]+, pi [^",]+">PiStudio<\/button><span class="sidebar-header-spacer"><\/span><button type="button" class="sidebar-new-button"/);
   assert.doesNotMatch(html, /role="tablist"|role="tab"|role="tabpanel"|View options|sidebar-title/);
   assert.match(html, /<span class="sidebar-new-label">New<\/span><\/button><button type="button" title="Search conversations" aria-label="Search conversations" aria-expanded="false" aria-controls="session-search-input" class="sidebar-search-toggle">/);
   // Two regions, both shown: the sessions, the separator, the files.
@@ -411,12 +411,12 @@ test("below the sessions the picker is one row under the header row, lined up wi
 test("the layout, the tab and the fold chosen last never change the first render, which matches the server's", () => {
   const serverHtml = render();
   const saved = {
-    "pi-web:sidebar-files-placement": "tab",
-    "pi-web:sidebar-tab": "files",
-    "pi-web:sidebar-files-collapsed": "true",
-    "pi-web:sidebar-groups-v2": JSON.stringify({ "/work/alpha": false }),
-    "pi-web:sidebar-pins-collapsed": "true",
-    "pi-web:sidebar-files-show-ignored": "true",
+    "pistudio:sidebar-files-placement": "tab",
+    "pistudio:sidebar-tab": "files",
+    "pistudio:sidebar-files-collapsed": "true",
+    "pistudio:sidebar-groups-v2": JSON.stringify({ "/work/alpha": false }),
+    "pistudio:sidebar-pins-collapsed": "true",
+    "pistudio:sidebar-files-show-ignored": "true",
   };
   const previous = globalThis.window;
   globalThis.window = {
@@ -463,27 +463,27 @@ test("a read or a mark in another tab reaches this one: the storage handler adop
   const marks = (entries) => new Map(entries);
 
   // Another key's write never touches the unread markers.
-  onStorage({ key: "pi-web:terminal-theme", newValue: '{"a":1}' });
+  onStorage({ key: "pistudio:terminal-theme", newValue: '{"a":1}' });
   assert.equal(updaters.length, 0);
 
   // The other tab read the session: the key (or all of storage) went away.
-  onStorage({ key: "pi-web:unread-session-ids", newValue: null });
+  onStorage({ key: "pistudio:unread-session-ids", newValue: null });
   assert.deepEqual([...updaters.pop()(marks([["a", 1], ["b", 2]]))], []);
 
   // The other tab wrote a newer set; it replaces this tab's, stale markers and all.
-  onStorage({ key: "pi-web:unread-session-ids", newValue: '{"a":1,"b":2,"c":3}' });
+  onStorage({ key: "pistudio:unread-session-ids", newValue: '{"a":1,"b":2,"c":3}' });
   assert.deepEqual([...updaters.pop()(marks([["a", 1], ["d", 4]]))], [["a", 1], ["b", 2], ["c", 3]]);
 
   // The same markers keep the same Map: no re-render, so no echo of the write back.
-  onStorage({ key: "pi-web:unread-session-ids", newValue: '{"a":1}' });
+  onStorage({ key: "pistudio:unread-session-ids", newValue: '{"a":1}' });
   const unchanged = marks([["a", 1]]);
   assert.equal(updaters.pop()(unchanged), unchanged);
   // A marker's time is part of it: a later mark of the same session is adopted.
-  onStorage({ key: "pi-web:unread-session-ids", newValue: '{"a":5}' });
+  onStorage({ key: "pistudio:unread-session-ids", newValue: '{"a":5}' });
   assert.deepEqual([...updaters.pop()(unchanged)], [["a", 5]]);
 
   // A malformed write means no markers, not a crash.
-  onStorage({ key: "pi-web:unread-session-ids", newValue: "{not json" });
+  onStorage({ key: "pistudio:unread-session-ids", newValue: "{not json" });
   assert.deepEqual([...updaters.pop()(marks([["a", 1]]))], []);
 
   // The listener is registered for the storage event and taken off again.

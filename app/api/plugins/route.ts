@@ -14,6 +14,8 @@ import { hasJsonContentType, isApiRequestAllowed } from "@/lib/request-security"
 import { getProjectTrustStatus } from "@/lib/project-trust";
 import { isPluginSourceCheckable, toPluginScope } from "@/lib/plugin-updates";
 import { invalidateModelRuntimeWithExtensions } from "@/lib/model-runtime";
+import { syncClaudePluginFromNativePackageAction } from "@/lib/claude-plugins";
+import { disposePluginUiClients } from "@/lib/plugin-ui-runtime";
 import type {
   PluginDiagnostic,
   PluginPackageInfo,
@@ -67,7 +69,7 @@ function getDisabledPackages(settingsManager: SettingsManager): Map<string, bool
 
 /**
  * An enabled entry that is an object: it filters the package's resources, or
- * sets `autoload`. Disabling replaces its resource lists, and Pi Web keeps no
+ * sets `autoload`. Disabling replaces its resource lists, and PiStudio keeps no
  * copy, so enabling it again cannot bring the filters back.
  */
 function hasEntrySettings(entry: PackageSource): boolean {
@@ -455,6 +457,19 @@ export async function POST(req: Request) {
         body.action === "disable",
         projectTrust.trusted,
       );
+      for (const item of results) {
+        if (!item.error) {
+          await syncClaudePluginFromNativePackageAction({
+            scope: item.scope,
+            source: item.source,
+            action: body.action === "disable" ? "disable" : "enable",
+            cwd: body.cwd,
+            agentDir,
+            allowedRoots,
+          }).catch(() => {});
+        }
+      }
+      disposePluginUiClients();
       return NextResponse.json({ ...(await readPlugins(body.cwd)), results } satisfies PluginsBulkResponse);
     }
 
@@ -478,7 +493,16 @@ export async function POST(req: Request) {
       await packageManager.installAndPersist(source, { local });
     } else if (body.action === "remove") {
       if (!source) return NextResponse.json({ error: "source required" }, { status: 400 });
-      await packageManager.removeAndPersist(source, { local });
+      const synced = await syncClaudePluginFromNativePackageAction({
+        scope,
+        source,
+        action: "remove",
+        cwd: body.cwd,
+        agentDir,
+        allowedRoots,
+      });
+      if (!synced) await packageManager.removeAndPersist(source, { local });
+      else disposePluginUiClients({ scope, cwd: scope === "project" ? body.cwd : undefined });
     } else if (body.action === "update") {
       if (!source && !projectTrust.trusted && packageManager.listConfiguredPackages().some((pkg) => pkg.scope === "project")) {
         return NextResponse.json(
@@ -489,12 +513,36 @@ export async function POST(req: Request) {
       await packageManager.update(source);
     } else if (body.action === "disable") {
       if (!source) return NextResponse.json({ error: "source required" }, { status: 400 });
-      setPackagesDisabled(settingsManager, [source], scope, true);
-      await settingsManager.flush();
+      const synced = await syncClaudePluginFromNativePackageAction({
+        scope,
+        source,
+        action: "disable",
+        cwd: body.cwd,
+        agentDir,
+        allowedRoots,
+      });
+      if (!synced) {
+        setPackagesDisabled(settingsManager, [source], scope, true);
+        await settingsManager.flush();
+      } else {
+        disposePluginUiClients({ scope, cwd: scope === "project" ? body.cwd : undefined });
+      }
     } else if (body.action === "enable") {
       if (!source) return NextResponse.json({ error: "source required" }, { status: 400 });
-      setPackagesDisabled(settingsManager, [source], scope, false);
-      await settingsManager.flush();
+      const synced = await syncClaudePluginFromNativePackageAction({
+        scope,
+        source,
+        action: "enable",
+        cwd: body.cwd,
+        agentDir,
+        allowedRoots,
+      });
+      if (!synced) {
+        setPackagesDisabled(settingsManager, [source], scope, false);
+        await settingsManager.flush();
+      } else {
+        disposePluginUiClients({ scope, cwd: scope === "project" ? body.cwd : undefined });
+      }
     } else {
       return NextResponse.json({ error: `Unsupported action: ${body.action}` }, { status: 400 });
     }

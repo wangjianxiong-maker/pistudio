@@ -5,10 +5,12 @@ import ReactMarkdown, { type Components, type ExtraProps } from "react-markdown"
 import type { Element, Root } from "hast";
 import { useI18n } from "@/hooks/useI18n";
 import { copyText } from "@/lib/clipboard";
-import { resolveLocalFileHref, resolveLocalFileLink, shouldOpenLocalFileInApp, type FileLinkTarget } from "@/lib/file-links";
-import { encodeFilePathForApi } from "@/lib/file-paths";
+import { resolveLocalFileHref, resolveLocalFileLink, resolveLocalFilePath, shouldOpenLocalFileInApp, type FileLinkTarget } from "@/lib/file-links";
+import { encodeFilePathForApi, getFileName } from "@/lib/file-paths";
 import { isAudioPath, isVideoPath } from "@/lib/file-types";
+import { ZCodeFileBadgeIcon } from "./ZCodeFileIcon";
 import { isExternalMarkdownHref, jumpToMarkdownFragment, markdownAppUrlTransform, markdownDocumentRehypePlugins, markdownRehypePlugins, markdownRemarkPlugins, markdownTextLayoutRemarkPlugins, markdownUrlTransform, markdownUserRemarkPlugins, normalizeDisplayMath } from "@/lib/markdown";
+import { normalizeZCodeFileCitations } from "@/lib/zcode-file-citations";
 import { parseFenceBlock, splitMarkdownBlocks } from "@/lib/markdown-blocks";
 import { isPlantUmlLang } from "@/lib/plantuml";
 import { ImagePreview } from "./ImagePreview";
@@ -19,6 +21,7 @@ import { SvgBlock } from "./SvgBlock";
 const MarkdownLinkContext = createContext(false);
 
 interface MarkdownBodyProps {
+  leadingContent?: ReactNode;
   children: string;
   className?: string;
   isStreaming?: boolean;
@@ -149,6 +152,74 @@ const MarkdownBlock = memo(function MarkdownBlock({ markdown, remarkPlugins, url
   );
 });
 
+const INLINE_ARTIFACT_EXT_RE = /\.(?:docx|doc|pdf|pptx|ppt|xlsx|xls|csv|png|jpg|jpeg|webp|svg|gif|html|htm|ipynb|excalidraw|pcraft|vectorcraft|drawcraft|deckcraft|designcraft|scraft|typ|dxf|odt|ods|xlsm|xlsb|rtf)$/i;
+const INLINE_ANY_FILE_EXT_RE = /\.[A-Za-z0-9]{1,10}$/;
+const INLINE_COMMAND_NOISE_RE = /(?:&&|\|\||[|;$<>]|\s--?[a-zA-Z])/;
+const INLINE_GLOB_CHAR_RE = /[*?[\]]/;
+
+function resolveInlineCodeFilePath(raw: string, cwd?: string): string | null {
+  const text = raw.trim();
+  if (!text || text.length > 320 || text.includes("\n")) return null;
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(text)) return null;
+  if (INLINE_COMMAND_NOISE_RE.test(text)) return null;
+  if (INLINE_GLOB_CHAR_RE.test(text)) return null;
+
+  const isAbsoluteLike = text.startsWith("/") || text.startsWith("~/") || /^[A-Za-z]:[\\/]/.test(text);
+  if (isAbsoluteLike) {
+    if (!INLINE_ANY_FILE_EXT_RE.test(text)) return null;
+    // Reject obvious CLI flags or API routes like `/api/sessions/foo.json`
+    if (text.startsWith("/api/")) return null;
+    return resolveLocalFilePath(text, cwd);
+  }
+
+  // Relative or bare filename: only promote output document/media artifacts so ordinary
+  // code identifiers like `package.json` or `index.ts` stay inline code.
+  if (!INLINE_ARTIFACT_EXT_RE.test(text)) return null;
+  if (!cwd) return null;
+  return resolveLocalFilePath(text, cwd);
+}
+
+function InlineCodeView({
+  raw,
+  cwd,
+  onOpenFile,
+  children,
+  ...props
+}: ComponentProps<"code"> & ExtraProps & {
+  raw: string;
+  cwd?: string;
+  onOpenFile?: (filePath: string, target?: FileLinkTarget) => void;
+}) {
+  const insideLink = useContext(MarkdownLinkContext);
+  delete props.node;
+  const resolvedPath = !insideLink && onOpenFile ? resolveInlineCodeFilePath(raw, cwd) : null;
+  if (resolvedPath && onOpenFile) {
+    const fileName = getFileName(resolvedPath);
+    return (
+      <button
+        type="button"
+        className="uwork-inline-file-link"
+        title={resolvedPath}
+        onClick={() => onOpenFile(resolvedPath)}
+      >
+        <span className="uwork-inline-file-link-icon" aria-hidden="true">
+          <ZCodeFileBadgeIcon fileName={fileName} size={15} />
+        </span>
+        <span>{fileName}</span>
+      </button>
+    );
+  }
+  return (
+    <code
+      className="markdown-inline-code"
+      dir="ltr"
+      {...props}
+    >
+      {children}
+    </code>
+  );
+}
+
 /** A fenced block: a diagram's block for mermaid, svg and plantuml, else a code block. */
 function renderFence(lang: string, code: string, isStreaming: boolean | undefined) {
   if (lang === "mermaid") return <MermaidBlock code={code} isStreaming={isStreaming} defaultPreview />;
@@ -157,8 +228,13 @@ function renderFence(lang: string, code: string, isStreaming: boolean | undefine
   return <CodeBlock code={code} lang={lang} isStreaming={isStreaming} />;
 }
 
-export const MarkdownBody = memo(function MarkdownBody({ children, className, isStreaming, cwd, onOpenFile, onNavigateLink, keepLineBreaks, keepTextLayout }: MarkdownBodyProps) {
-  const normalizedMarkdown = useMemo(() => normalizeDisplayMath(children), [children]);
+export const MarkdownBody = memo(function MarkdownBody({ children, leadingContent, className, isStreaming, cwd, onOpenFile, onNavigateLink, keepLineBreaks, keepTextLayout }: MarkdownBodyProps) {
+  const normalizedMarkdown = useMemo(() => {
+    const withCitations = !keepLineBreaks && !keepTextLayout
+      ? normalizeZCodeFileCitations(children)
+      : children;
+    return normalizeDisplayMath(withCitations);
+  }, [children, keepLineBreaks, keepTextLayout]);
   // A streaming reply grows by a few characters per chunk; parsing all of it
   // each time made a long reply quadratic. Its finished blocks keep their
   // parse and only the last is parsed again. A finished message is one block.
@@ -174,13 +250,9 @@ export const MarkdownBody = memo(function MarkdownBody({ children, className, is
       const isBlock = className?.includes("language-") || raw.includes("\n");
       if (isBlock) return renderFence(lang, raw.replace(/\n$/, ""), isStreaming);
       return (
-        <code
-          className="markdown-inline-code"
-          dir="ltr"
-          {...props}
-        >
+        <InlineCodeView raw={raw} cwd={cwd} onOpenFile={onOpenFile} {...props}>
           {children}
-        </code>
+        </InlineCodeView>
       );
     },
     pre({ children }) {
@@ -201,7 +273,7 @@ export const MarkdownBody = memo(function MarkdownBody({ children, className, is
         );
       }
       if (href?.startsWith("#")) {
-        // An in-page link: never a second tab of Pi Web.
+        // An in-page link: never a second tab of PiStudio.
         return (
           <MarkdownLinkContext.Provider value={true}>
             <a href={href} {...props} onClick={jumpToMarkdownFragment}>
@@ -230,10 +302,23 @@ export const MarkdownBody = memo(function MarkdownBody({ children, className, is
         openFile(fileLink.path, fileLink.target);
       };
 
+      const linkedFileName = getFileName(fileLink.path);
+      const hasExt = linkedFileName.includes(".") && !linkedFileName.endsWith(".");
+
       return (
         <MarkdownLinkContext.Provider value={true}>
-          <a href={href} {...props} onClick={handleClick}>
-            {children}
+          <a
+            href={href}
+            {...props}
+            className={[props.className, hasExt ? "uwork-inline-file-link" : ""].filter(Boolean).join(" ") || undefined}
+            onClick={handleClick}
+          >
+            {hasExt && (
+              <span className="uwork-inline-file-link-icon" aria-hidden="true">
+                <ZCodeFileBadgeIcon fileName={linkedFileName} size={15} />
+              </span>
+            )}
+            <span>{children}</span>
           </a>
         </MarkdownLinkContext.Provider>
       );
@@ -267,6 +352,7 @@ export const MarkdownBody = memo(function MarkdownBody({ children, className, is
 
   return (
     <div className={["markdown-body", "markdown-bidi", className].filter(Boolean).join(" ")}>
+      {leadingContent}
       {blocks.map((block, index) => {
         // While streaming, a block that is only a code fence skips the markdown
         // parser: a long fence grows every chunk, and parsing all of it again

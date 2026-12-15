@@ -3,6 +3,8 @@
 // The rows line up by hue: each light theme sits above its dark counterpart; Rose and Slate have none.
 export const THEME_OPTIONS = [
   { id: "auto", label: "settings.themeSystem", scheme: null },
+  { id: "iwork", label: "settings.themeIwork", scheme: "light" },
+  { id: "iwork-dark", label: "settings.themeIworkDark", scheme: "dark" },
   { id: "light", label: "settings.themeLight", scheme: "light" },
   { id: "mist", label: "settings.themeMist", scheme: "light" },
   { id: "lilac", label: "settings.themeLilac", scheme: "light" },
@@ -33,4 +35,4 @@ export function isDarkTheme(theme: ResolvedTheme): boolean {
 }
 
 // Apply the saved palette before first paint, including when storage is blocked.
-export const THEME_INIT_SCRIPT = `(function(){var t="auto";try{var s=localStorage.getItem("pi-theme");if(${JSON.stringify(THEME_OPTIONS.map((option) => option.id))}.includes(s))t=s}catch(e){}if(t==="auto")t=window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";var r=document.documentElement;r.dataset.theme=t;r.classList.toggle("dark",${JSON.stringify(DARK_THEMES)}.includes(t))})();`;
+export const THEME_INIT_SCRIPT = `(function(){var t="auto",w=null;try{var s=localStorage.getItem("pi-theme");if(${JSON.stringify(THEME_OPTIONS.map((option) => option.id))}.includes(s))t=s;var sw=parseInt(localStorage.getItem("pi-sidebar-width")||"",10);if(isFinite(sw)&&sw>=180&&sw<=480)w=sw}catch(e){}if(t==="auto")t=window.matchMedia("(prefers-color-scheme: dark)").matches?"iwork-dark":"iwork";var r=document.documentElement;r.dataset.theme=t;r.classList.toggle("dark",${JSON.stringify(DARK_THEMES)}.includes(t));if(w!==null)r.style.setProperty("--sidebar-width",w+"px")})();`;

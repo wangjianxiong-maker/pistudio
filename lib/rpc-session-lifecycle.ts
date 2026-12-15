@@ -8,7 +8,7 @@ import type { DebugSessionLifecycle } from "./debug-types";
  * rebuilt reads apart from one that stayed up. On globalThis, as the registry, so a hot reload
  * keeps it; bounded, oldest first, never dropping an id that still has a wrapper.
  */
-const SESSION_LIFECYCLE_KEY = Symbol.for("pi-web:session-lifecycle");
+const SESSION_LIFECYCLE_KEY = Symbol.for("pistudio:session-lifecycle");
 const SESSION_LIFECYCLE_LIMIT = 1000;
 
 export function readSessionLifecycles(): Map<string, DebugSessionLifecycle> | null {

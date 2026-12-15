@@ -5,8 +5,8 @@ import type { FileViewerDisplayMode } from "./file-viewer-state";
  * The file viewer's unsaved edits (ADR 0009), one per file path, for the life
  * of the page. They live here rather than in the viewer so a viewer that
  * remounts keeps its draft: a tab the kept-tabs limit unmounted, a workspace
- * switched away and back, a link that reopened the tab. Nothing is persisted:
- * a reload asks first while a draft holds changes, then drops it.
+ * switched away and back, a link that reopened the tab. A reload still asks first. On pagehide a
+ * dirty draft is backed up for this browser tab, subject to storage limits.
  */
 export interface FileDraft {
   /**
@@ -167,7 +167,36 @@ export function useFileDraft(filePath: string): FileDraft | undefined {
   return useSyncExternalStore(subscribe, read, () => undefined);
 }
 
+const recoveryKey = (path: string) => `pi:file-draft:v1:${path}`;
+
+/** Only recover after the file API has allowed a fresh editable read. Never write to disk. */
+export function recoverFileDraft(path: string, currentBase: string, diskText: string): void {
+  if (drafts.has(path)) return;
+  try {
+    const raw = sessionStorage.getItem(recoveryKey(path));
+    if (!raw) return;
+    const saved = JSON.parse(raw);
+    if (typeof saved?.text !== "string" || typeof saved.base !== "string" || !/^[0-9a-f]{64}$/.test(saved.base)) return;
+    sessionStorage.removeItem(recoveryKey(path));
+    if (saved.text === diskText) return;
+    drafts.set(path, { text: saved.text, original: diskText, base: saved.base,
+      returnMode: saved.returnMode === "preview" || saved.returnMode === "diff" ? saved.returnMode : "source",
+      revision: ++revision, conflict: saved.base !== currentBase });
+    notify();
+  } catch { /* Storage can be unavailable. */ }
+}
+
+export function backupFileDrafts() {
+  for (const [path, draft] of drafts) {
+    if (!isFileDraftDirty(draft)) continue;
+    const { text, base, returnMode } = draft;
+    try { sessionStorage.setItem(recoveryKey(path), JSON.stringify({ text, base, returnMode })); }
+    catch { /* The beforeunload warning remains in force even if storage is full. */ }
+  }
+}
+
 if (typeof window !== "undefined") {
+  window.addEventListener("pagehide", event => { if (!event.persisted) backupFileDrafts(); });
   window.addEventListener("beforeunload", (event) => {
     for (const draft of drafts.values()) {
       if (!isFileDraftDirty(draft)) continue;

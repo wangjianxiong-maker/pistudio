@@ -17,25 +17,14 @@ import {
 } from "@/lib/settings-navigation";
 import {
   ConfigButton,
-  ConfigDetail,
   ConfigDetailActions,
   ConfigDetailHeader,
   ConfigDetailHeaderInfo,
   ConfigDetailStack,
-  ConfigEmptyState,
   ConfigField,
-  ConfigFooter,
-  ConfigListAction,
   ConfigPanelShell,
   ConfigSaveTarget,
   ConfigScopeTag,
-  ConfigSidebar,
-  ConfigSidebarGroupLabel,
-  ConfigSidebarItem,
-  ConfigSidebarList,
-  ConfigSidebarText,
-  ConfigSplitView,
-  ConfigStatusDot,
   ConfigSwitch,
 } from "./SettingsUi";
 import { ModelSelector } from "./ModelSelector";
@@ -43,6 +32,12 @@ import { projectTrustReloadKey } from "./settings-ui-helpers";
 import { sameSettingsDraft } from "@/lib/settings-draft";
 import { readJsonOrThrow } from "@/lib/fetch-json";
 import { errorMessage } from "@/lib/errors";
+import {
+  PluginScopeMenu,
+  buildScopeProjectOptions,
+  type PluginScopeProjectOption,
+} from "./PluginScopeMenu";
+import { listStyles } from "./settings-resource-classes";
 
 const TOOL_OPTIONS = ["read", "bash", "edit", "write", "grep", "find", "ls"];
 const THINKING_OPTIONS = ["", ...THINKING_LEVELS] as const;
@@ -124,6 +119,7 @@ function Toggle({ checked, disabled, label, onChange }: { checked: boolean; disa
 
 export function AgentsConfig({
   cwd,
+  projects = [],
   sessionId = null,
   onClose,
   onReloaded,
@@ -132,6 +128,7 @@ export function AgentsConfig({
   onDirtyChange,
 }: {
   cwd: string;
+  projects?: readonly PluginScopeProjectOption[];
   sessionId?: string | null;
   onClose: () => void;
   onReloaded?: () => void;
@@ -143,6 +140,22 @@ export function AgentsConfig({
 }) {
   const isMobile = useIsMobile();
   const { t } = useI18n();
+  const projectOptions = useMemo(
+    () => buildScopeProjectOptions(cwd, projects),
+    [cwd, projects],
+  );
+  const [selectedScopeKey, setSelectedScopeKey] = useState<string>("user");
+  useEffect(() => {
+    if (selectedScopeKey !== "user" && !projectOptions.some((p) => p.cwd === selectedScopeKey)) {
+      setSelectedScopeKey("user");
+    }
+  }, [selectedScopeKey, projectOptions]);
+  const isUserView = selectedScopeKey === "user";
+  const effectiveCwd = isUserView ? cwd : selectedScopeKey;
+
+  const [viewMode, setViewMode] = useState<"list" | "detail">("list");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [togglingKey, setTogglingKey] = useState<string | null>(null);
   const [profiles, setProfiles] = useState<SubagentProfile[]>([]);
   const [modelOptions, setModelOptions] = useState<ModelsData["modelList"]>([]);
   const [modelsLoading, setModelsLoading] = useState(true);
@@ -175,6 +188,7 @@ export function AgentsConfig({
     providerName: model.providerName,
     modelId: model.id,
     name: model.name,
+    supportsVision: model.input?.includes("image") ?? false,
   })), [modelOptions]);
 
   /**
@@ -184,7 +198,7 @@ export function AgentsConfig({
    * allow-list, so a tool switched off and on again (now last) is no change.
    */
   const savedDraft = mode === "create" ? createdDraft : selected ? editableProfile(selected) : null;
-  const dirty = !loading && mode !== "view" && savedDraft !== null
+  const dirty = viewMode === "detail" && !loading && mode !== "view" && savedDraft !== null
     && !sameSettingsDraft(withSortedTools(draft), withSortedTools(savedDraft));
   const confirmDiscardDraft = () => !dirty || window.confirm(t("settings.discardChanges"));
 
@@ -192,11 +206,11 @@ export function AgentsConfig({
     setLoading(true);
     setError(null);
     try {
-      const response = await fetch(`/api/subagents/profiles?cwd=${encodeURIComponent(cwd)}`, { cache: "no-store" });
+      const response = await fetch(`/api/subagents/profiles?cwd=${encodeURIComponent(effectiveCwd)}`, { cache: "no-store" });
       const data = await readJsonOrThrow<Partial<SubagentProfilesResponse>>(response);
       const next = data.profiles ?? [];
       setProfiles(next);
-      const rememberedKey = preferredKey ?? getLastSettingsSelection("agents", cwd);
+      const rememberedKey = preferredKey ?? getLastSettingsSelection("agents", effectiveCwd);
       const chosen = next.find((profile) => profileKey(profile) === rememberedKey)
         ?? next.find((profile) => profile.scope === "project")
         ?? next.find((profile) => profile.scope === "global")
@@ -213,7 +227,7 @@ export function AgentsConfig({
     } finally {
       setLoading(false);
     }
-  }, [cwd]);
+  }, [effectiveCwd]);
 
   useEffect(() => {
     void loadProfiles();
@@ -244,19 +258,14 @@ export function AgentsConfig({
   }, []);
 
   useEffect(() => {
-    if (selectedKey) setLastSettingsSelection("agents", selectedKey, cwd);
-  }, [cwd, selectedKey]);
+    if (selectedKey) setLastSettingsSelection("agents", selectedKey, effectiveCwd);
+  }, [effectiveCwd, selectedKey]);
 
   useEffect(() => {
     onDirtyChange?.(dirty);
     return () => onDirtyChange?.(false);
   }, [dirty, onDirtyChange]);
 
-  // The model list follows the folder's trust: GET /api/models leaves out an
-  // untrusted project's extensions, which can register providers. Trust can
-  // change while this section stays mounted (hidden) in Settings, by trusting
-  // from Settings › MCP; a new decision loads the list again in place, keeping
-  // any profile draft.
   const trustKey = projectTrustReloadKey(trust);
   useEffect(() => {
     const controller = new AbortController();
@@ -264,7 +273,7 @@ export function AgentsConfig({
     setModelsError(null);
     void (async () => {
       try {
-        const response = await fetch(`/api/models?cwd=${encodeURIComponent(cwd)}`, { signal: controller.signal });
+        const response = await fetch(`/api/models?cwd=${encodeURIComponent(effectiveCwd)}`, { signal: controller.signal });
         const data = await readJsonOrThrow<Partial<ModelsData>>(response);
         setModelOptions(data.modelList ?? []);
         setModelsError(data.modelError ?? null);
@@ -276,7 +285,7 @@ export function AgentsConfig({
       }
     })();
     return () => controller.abort();
-  }, [cwd, trustKey]);
+  }, [effectiveCwd, trustKey]);
 
   const selectProfile = (profile: SubagentProfile) => {
     if (!confirmDiscardDraft()) return;
@@ -285,6 +294,7 @@ export function AgentsConfig({
     setMode(isWritableScope(profile.scope) ? "edit" : "view");
     if (isWritableScope(profile.scope)) setTargetScope(profile.scope);
     setError(null);
+    setViewMode("detail");
   };
 
   const beginCreate = () => {
@@ -297,8 +307,9 @@ export function AgentsConfig({
     setDraft(created);
     setCreatedDraft(created);
     setMode("create");
-    setTargetScope("global");
+    setTargetScope(isUserView ? "global" : "project");
     setError(null);
+    setViewMode("detail");
   };
 
   const beginDuplicate = () => {
@@ -325,7 +336,7 @@ export function AgentsConfig({
       const response = await fetch("/api/subagents/profiles", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ cwd, scope: targetScope, profile: draft }),
+        body: JSON.stringify({ cwd: effectiveCwd, scope: targetScope, profile: draft }),
       });
       const data = await readJsonOrThrow<{ profile?: SubagentProfile }>(response);
       if (!data.profile) throw new Error(`HTTP ${response.status}`);
@@ -348,10 +359,11 @@ export function AgentsConfig({
       const response = await fetch("/api/subagents/profiles", {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ cwd, scope: selected.scope, name: selected.name }),
+        body: JSON.stringify({ cwd: effectiveCwd, scope: selected.scope, name: selected.name }),
       });
       await readJsonOrThrow(response);
       await loadProfiles();
+      setViewMode("list");
     } catch (cause) {
       setError(errorMessage(cause));
     } finally {
@@ -368,7 +380,7 @@ export function AgentsConfig({
       ? `~/.pi/agent/agents/${draft.name || "..."}.md`
       : `./.pi/agents/${draft.name || "..."}.md`
     : selected
-      ? displayProfilePath(selected, cwd) ?? t("agents.builtinPath")
+      ? displayProfilePath(selected, effectiveCwd) ?? t("agents.builtinPath")
       : "";
   const fullPath = creating ? displayedPath : selected?.filePath ?? displayedPath;
   const isListedModel = (reference: string) => modelOptions.some((model) => `${model.provider}/${model.id}` === reference);
@@ -391,30 +403,40 @@ export function AgentsConfig({
   // As `buildSubagentPromptPlan()` decides: no tools, skills or extensions.
   const chatOnlyDraft = draft.tools.length === 0 && !draft.loadSkills && !draft.loadExtensions;
 
-  const toggleEnabled = async (enabled: boolean) => {
-    if (creating) {
-      update("enabled", enabled);
-      return;
-    }
-    if (!selected || !isTogglableScope(selected.scope)) return;
+  const toggleProfileEnabled = async (profile: SubagentProfile, enabled: boolean) => {
+    if (!isTogglableScope(profile.scope)) return;
+    const key = profileKey(profile);
     setToggling(true);
+    setTogglingKey(key);
     setError(null);
     try {
       const response = await fetch("/api/subagents/profiles", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ cwd, scope: selected.scope, name: selected.name, enabled }),
+        body: JSON.stringify({ cwd: effectiveCwd, scope: profile.scope, name: profile.name, enabled }),
       });
       const data = await readJsonOrThrow<{ profile?: SubagentProfile }>(response);
       if (!data.profile) throw new Error(`HTTP ${response.status}`);
       const saved = data.profile;
-      setProfiles((current) => current.map((profile) => profileKey(profile) === profileKey(saved) ? saved : profile));
-      setDraft((current) => ({ ...current, enabled: saved.enabled }));
+      setProfiles((current) => current.map((item) => profileKey(item) === profileKey(saved) ? saved : item));
+      if (selectedKey === profileKey(saved)) {
+        setDraft((current) => ({ ...current, enabled: saved.enabled }));
+      }
     } catch (cause) {
       setError(errorMessage(cause));
     } finally {
       setToggling(false);
+      setTogglingKey(null);
     }
+  };
+
+  const toggleEnabled = async (enabled: boolean) => {
+    if (creating) {
+      update("enabled", enabled);
+      return;
+    }
+    if (!selected) return;
+    await toggleProfileEnabled(selected, enabled);
   };
 
   const toggleBuiltInSubagents = async (enabled: boolean) => {
@@ -469,88 +491,53 @@ export function AgentsConfig({
     }
   };
 
-  return (
-    <ConfigPanelShell embedded={embedded} title={t("common.agents")} subtitle={shortenPath(cwd)} closeLabel={t("agents.close")} onClose={onClose}>
-      <div className="agents-feature-setting">
-        <div className="agents-feature-copy">
-          <strong>{t("agents.builtInTitle")}</strong>
-          <span>{t("agents.builtInDescription")}</span>
-          {reloadNeeded && <span role="status" className="agents-feature-reload-notice">{t("agents.reloadRequired")}</span>}
-        </div>
-        <div className="agents-feature-actions">
-          {reloadNeeded && sessionId && (
-            <ConfigButton size="small" onClick={() => void reloadSession()} disabled={reloading || settingsSaving}>
-              {reloading ? t("agents.reloading") : t("agents.reloadSession")}
-            </ConfigButton>
-          )}
-          <label className="agents-concurrency-control" title={t("agents.maxConcurrentDescription")}>
-            <span>{t("agents.maxConcurrent")}</span>
-            <input
-              aria-label={t("agents.maxConcurrent")}
-              type="number"
-              min={1}
-              max={32}
-              value={maxConcurrent}
-              disabled={settingsLoading || settingsSaving}
-              onChange={(event) => setMaxConcurrent(Number(event.target.value))}
-              onBlur={() => void updateMaxConcurrent(maxConcurrent)}
-            />
-          </label>
-          <ConfigSwitch
-            checked={builtInEnabled}
-            disabled={settingsLoading || reloading}
-            loading={settingsSaving}
-            label={t("agents.builtInTitle")}
-            onChange={(enabled) => void toggleBuiltInSubagents(enabled)}
-          />
-        </div>
-      </div>
-      <ConfigSplitView>
-        <ConfigSidebar>
-          <ConfigSidebarList>
-              {loading ? (
-                <div style={{ padding: 10, color: "var(--text-dim)", fontSize: 12 }}>{t("agents.loading")}</div>
-              ) : (["project", "global", "workspace", "builtin"] as const).map((scope) => {
-                const scopedProfiles = profiles.filter((profile) => profile.scope === scope);
-                if (scopedProfiles.length === 0) return null;
-                return (
-                  <div key={scope} className="config-sidebar-group">
-                    <ConfigSidebarGroupLabel>{t(`agents.scope.${scope}`)}</ConfigSidebarGroupLabel>
-                    {scopedProfiles.map((profile) => {
-                      const overridden = isSubagentProfileOverridden(profile, profiles);
-                      return (
-                        <ConfigSidebarItem
-                          key={profileKey(profile)}
-                          active={selectedKey === profileKey(profile) && !creating}
-                          onClick={() => selectProfile(profile)}
-                        >
-                          <ConfigStatusDot active={profile.enabled} />
-                          <ConfigSidebarText className={`is-grow${profile.enabled ? "" : " is-muted"}`}>{profile.displayName}</ConfigSidebarText>
-                          {overridden && <span className="agents-overridden-label">{t("agents.overridden")}</span>}
-                        </ConfigSidebarItem>
-                      );
-                    })}
-                  </div>
-                );
-              })}
-          </ConfigSidebarList>
-          <ConfigListAction
-                active={creating}
-                onClick={beginCreate}
-              >
-                {t("agents.new")}
-          </ConfigListAction>
-        </ConfigSidebar>
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const visibleScopes = isUserView
+    ? (["global", "builtin"] as const)
+    : (["project", "workspace", "global", "builtin"] as const);
+  const groupedProfiles = visibleScopes
+    .map((scope) => ({
+      scope,
+      items: profiles.filter((profile) => {
+        if (profile.scope !== scope) return false;
+        if (!normalizedQuery) return true;
+        return `${profile.displayName} ${profile.name} ${profile.description ?? ""}`.toLowerCase().includes(normalizedQuery);
+      }),
+    }))
+    .filter((group) => group.items.length > 0);
 
-        <ConfigDetail>
-          <ConfigDetailStack className="is-fill">
-              {!selected && !creating ? (
-                <ConfigEmptyState>{t("agents.empty")}</ConfigEmptyState>
-              ) : (
+  return (
+    <ConfigPanelShell embedded={embedded} title={t("common.agents")} subtitle={shortenPath(effectiveCwd)} closeLabel={t("agents.close")} onClose={onClose}>
+      <div className={`${listStyles.root} scrollbar-subtle`}>
+        <div className={listStyles.inner}>
+          {viewMode === "detail" && (selected || creating) ? (
+            <>
+              <div className={listStyles.detailHeader}>
+                <button
+                  type="button"
+                  className={listStyles.detailBackBtn}
+                  onClick={() => {
+                    if (!confirmDiscardDraft()) return;
+                    setViewMode("list");
+                    setError(null);
+                  }}
+                >
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="m15 18-6-6 6-6" />
+                  </svg>
+                  <span>返回子智能体列表</span>
+                </button>
+                <span className={listStyles.detailTitle}>
+                  {creating ? t("agents.new") : selected?.displayName}
+                </span>
+              </div>
+
+              {(settingsError || error) && <div role="alert" className={listStyles.errorBox}>{settingsError || error}</div>}
+
+              <div className={listStyles.detailCard}>
                 <ConfigDetailStack>
                   <ConfigDetailHeader>
                     <ConfigDetailHeaderInfo>
-                      {/* A new profile chooses its scope where a saved one shows it. */}
                       {creating ? (
                         <ConfigSaveTarget
                           value={targetScope}
@@ -698,27 +685,195 @@ export function AgentsConfig({
                     <Toggle label={t("agents.background")} disabled={disabled} checked={draft.runInBackground} onChange={(checked) => update("runInBackground", checked)} />
                   </div>
                 </ConfigDetailStack>
+
+                {editing && (
+                  <div style={{ display: "flex", justifyContent: "flex-end", paddingTop: 10, borderTop: "1px solid var(--border)" }}>
+                    <ConfigButton
+                      variant="primary"
+                      onClick={() => void save()}
+                      disabled={saving || savedOk || toggling || !draft.name.trim()}
+                      className={savedOk ? "is-success" : undefined}
+                    >
+                      {savedOk && (
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" className="config-button-success-icon">
+                          <polyline points="20 6 9 17 4 12" />
+                        </svg>
+                      )}
+                      <span>{savedOk ? t("i18n.saved") : saving ? t("agents.saving") : t("agents.save")}</span>
+                    </ConfigButton>
+                  </div>
+                )}
+              </div>
+            </>
+          ) : (
+            <>
+              <div className={listStyles.toolbar}>
+                <div className={listStyles.toolbarLeft}>
+                  <PluginScopeMenu
+                    selectedScopeKey={selectedScopeKey}
+                    projects={projectOptions}
+                    onChange={(nextKey) => {
+                      setSelectedScopeKey(nextKey);
+                      setViewMode("list");
+                    }}
+                    disabled={saving || toggling}
+                  />
+                </div>
+                <div className={listStyles.toolbarRight}>
+                  <div className={listStyles.searchWrap}>
+                    <span className={listStyles.searchIcon} aria-hidden="true">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                        <circle cx="11" cy="11" r="8" />
+                        <path d="m21 21-4.3-4.3" />
+                      </svg>
+                    </span>
+                    <input
+                      type="text"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder="搜索子智能体"
+                      aria-label="搜索子智能体"
+                      className={listStyles.searchInput}
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    className={listStyles.iconBtn}
+                    title="刷新"
+                    aria-label="刷新"
+                    disabled={loading}
+                    onClick={() => void loadProfiles()}
+                  >
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+                      <path d="M3 3v5h5" />
+                      <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" />
+                      <path d="M16 16h5v5" />
+                    </svg>
+                  </button>
+                  <button
+                    type="button"
+                    className={listStyles.addBtn}
+                    onClick={beginCreate}
+                  >
+                    <span>+ {t("agents.new")}</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className={listStyles.featureCard}>
+                <div className={listStyles.featureMeta}>
+                  <span className={listStyles.featureTitle}>{t("agents.builtInTitle")}</span>
+                  <span className={listStyles.featureDesc}>{t("agents.builtInDescription")}</span>
+                  {reloadNeeded && <span role="status" className="agents-feature-reload-notice">{t("agents.reloadRequired")}</span>}
+                </div>
+                <div className={listStyles.featureActions}>
+                  {reloadNeeded && sessionId && (
+                    <ConfigButton size="small" onClick={() => void reloadSession()} disabled={reloading || settingsSaving}>
+                      {reloading ? t("agents.reloading") : t("agents.reloadSession")}
+                    </ConfigButton>
+                  )}
+                  <label className="agents-concurrency-control" title={t("agents.maxConcurrentDescription")}>
+                    <span>{t("agents.maxConcurrent")}</span>
+                    <input
+                      aria-label={t("agents.maxConcurrent")}
+                      type="number"
+                      min={1}
+                      max={32}
+                      value={maxConcurrent}
+                      disabled={settingsLoading || settingsSaving}
+                      onChange={(event) => setMaxConcurrent(Number(event.target.value))}
+                      onBlur={() => void updateMaxConcurrent(maxConcurrent)}
+                    />
+                  </label>
+                  <ConfigSwitch
+                    checked={builtInEnabled}
+                    disabled={settingsLoading || reloading}
+                    loading={settingsSaving}
+                    label={t("agents.builtInTitle")}
+                    onChange={(enabled) => void toggleBuiltInSubagents(enabled)}
+                  />
+                </div>
+              </div>
+
+              {(settingsError || error) && <div role="alert" className={listStyles.errorBox}>{settingsError || error}</div>}
+
+              {loading ? (
+                <div className={listStyles.empty}>{t("agents.loading")}</div>
+              ) : groupedProfiles.length === 0 ? (
+                <div className={listStyles.empty}>
+                  {normalizedQuery ? "没有匹配的子智能体" : t("agents.empty")}
+                </div>
+              ) : (
+                groupedProfiles.map((group) => (
+                  <section key={group.scope} className={listStyles.group}>
+                    <div className={listStyles.groupHeader}>
+                      <h3 className={listStyles.groupTitle}>
+                        <span>{t(`agents.scope.${group.scope}`)}</span>
+                        <span className={listStyles.groupCount}>{group.items.length}</span>
+                      </h3>
+                    </div>
+                    <div className={listStyles.list}>
+                      {group.items.map((profile) => {
+                        const key = profileKey(profile);
+                        const overridden = isSubagentProfileOverridden(profile, profiles);
+                        const canToggle = isTogglableScope(profile.scope);
+                        const desc = profile.description?.trim()
+                          || (profile.model ? `模型：${profile.model}` : displayProfilePath(profile, effectiveCwd) ?? t("agents.builtinPath"));
+                        return (
+                          <div
+                            key={key}
+                            role="button"
+                            tabIndex={0}
+                            className={`${listStyles.row}${profile.enabled ? "" : ` ${listStyles.rowMuted}`}`}
+                            onClick={() => selectProfile(profile)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter" || e.key === " ") {
+                                e.preventDefault();
+                                selectProfile(profile);
+                              }
+                            }}
+                          >
+                            <div className={listStyles.rowIconBox} aria-hidden="true">
+                              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                                <rect x="5" y="7" width="14" height="11" rx="2" />
+                                <path d="M9 11h.01M15 11h.01M9 15h6M12 7V4M10 4h4" />
+                              </svg>
+                            </div>
+                            <div className={listStyles.rowBody}>
+                              <div className={listStyles.rowTitleLine}>
+                                <span className={listStyles.rowTitle}>{profile.displayName}</span>
+                                {profile.model && <span className={listStyles.rowBadge}>{profile.model}</span>}
+                                {overridden && <span className={listStyles.rowBadge}>{t("agents.overridden")}</span>}
+                              </div>
+                              <div className={listStyles.rowDesc}>{desc}</div>
+                            </div>
+                            <div
+                              className={listStyles.rowActions}
+                              onClick={(e) => e.stopPropagation()}
+                              onKeyDown={(e) => e.stopPropagation()}
+                            >
+                              {canToggle && (
+                                <ConfigSwitch
+                                  checked={profile.enabled}
+                                  loading={togglingKey === key}
+                                  disabled={toggling && togglingKey !== key}
+                                  label={profile.enabled ? t("agents.disable") : t("agents.enable")}
+                                  onChange={(enabled) => void toggleProfileEnabled(profile, enabled)}
+                                />
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </section>
+                ))
               )}
-          </ConfigDetailStack>
-        </ConfigDetail>
-      </ConfigSplitView>
-      <ConfigFooter status={(settingsError || error) && <span role="alert" style={{ color: "var(--danger)" }}>{settingsError || error}</span>}>
-        {editing && (
-          <ConfigButton
-            variant="primary"
-            onClick={() => void save()}
-            disabled={saving || savedOk || toggling || !draft.name.trim()}
-            className={savedOk ? "is-success" : undefined}
-          >
-            {savedOk && (
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" className="config-button-success-icon">
-                <polyline points="20 6 9 17 4 12" />
-              </svg>
-            )}
-            <span>{savedOk ? t("i18n.saved") : saving ? t("agents.saving") : t("agents.save")}</span>
-          </ConfigButton>
-        )}
-      </ConfigFooter>
+            </>
+          )}
+        </div>
+      </div>
     </ConfigPanelShell>
   );
 }

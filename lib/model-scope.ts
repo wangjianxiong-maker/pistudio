@@ -18,7 +18,7 @@ import { isThinkingLevel } from "./thinking-levels";
  * instead of reimplementing the matching rules here. That includes a bare id
  * several providers offer (`claude-sonnet-5` on anthropic and a gateway): since
  * pi 1.3 the resolver scopes every one of them and warns that the entry is
- * ambiguous, so pi-web shows that warning instead of refusing the entry.
+ * ambiguous, so pistudio shows that warning instead of refusing the entry.
  */
 
 export interface ModelScopeResult {

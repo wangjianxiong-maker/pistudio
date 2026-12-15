@@ -1,16 +1,16 @@
 # Integration Hooks
 
-Three hooks for code that runs alongside Pi Web: a browser event for apps that embed it (an Electron wrapper, for example), a server-side registry for pi extensions, and web cards for an extension's tools and commands. None is needed to use Pi Web.
+Three hooks for code that runs alongside PiStudio: a browser event for apps that embed it (an Electron wrapper, for example), a server-side registry for pi extensions, and web cards for an extension's tools and commands. None is needed to use PiStudio.
 
 ## Downstream Session Context Menu
 
 Electron wrappers and other downstream integrations can provide a session-row
 context menu without patching `SessionSidebar`. Listen for the cancelable
-`pi-web:session-row-contextmenu` browser event and call `preventDefault()`
+`pistudio:session-row-contextmenu` browser event and call `preventDefault()`
 synchronously when the integration will handle it:
 
 ```js
-window.addEventListener("pi-web:session-row-contextmenu", (event) => {
+window.addEventListener("pistudio:session-row-contextmenu", (event) => {
   event.preventDefault();
   const { id, path, cwd, name, clientX, clientY, refresh } = event.detail;
 
@@ -22,7 +22,7 @@ window.addEventListener("pi-web:session-row-contextmenu", (event) => {
 
 The detail object contains `id`, `path`, `cwd`, optional `name`, pointer
 coordinates, and a `refresh()` callback for actions that change the session
-list. If no listener cancels the extension event, Pi Web opens its built-in
+list. If no listener cancels the extension event, PiStudio opens its built-in
 session menu (pin, rename, fork, mark read or unread, archive, open in new
 tab, delete) at the pointer instead of the browser's native context menu.
 The row's `⋯` button always opens the built-in menu and does not dispatch the
@@ -36,7 +36,7 @@ Server-side Pi extensions with detached work can prevent automatic idle
 session eviction through the versioned global registry:
 
 ```js
-const liveness = globalThis[Symbol.for("@agegr/pi-web/session-liveness/v1")];
+const liveness = globalThis[Symbol.for("pistudio/session-liveness/v1")];
 const release = liveness?.version === 1
   ? liveness.register({
       name: "my-extension",
@@ -56,10 +56,10 @@ still take precedence.
 
 ## Web Cards for Extension Tools and Commands
 
-A pi extension can draw one of its tools in Pi Web's own controls instead of
+A pi extension can draw one of its tools in PiStudio's own controls instead of
 the terminal panel its `ctx.ui.custom` component shows there ([ADR
 0008](adr/0008-web-plugins.md)). The extension stays an ordinary pi extension:
-the pi CLI loads the same file and ignores both messages below. Pi Web binds
+the pi CLI loads the same file and ignores both messages below. PiStudio binds
 extensions with `ctx.mode` `"tui"`, so the guard pi's docs recommend before
 `custom()` (`if (ctx.mode !== "tui") …`) lets it through.
 
@@ -71,14 +71,14 @@ export default function (pi) {
     async execute(toolCallId, params, signal, onUpdate, ctx) {
       const answers = await ctx.ui.custom((tui, theme, keybindings, done) => {
         // Before the factory's first await: this request is answered by the card.
-        pi.events.emit("pi-web/v1/claim-ui", { toolCallId });
+        pi.events.emit("pistudio/v1/claim-ui", { toolCallId });
         return new QuestionnaireComponent(params, theme, done); // the CLI's TUI
       });
       return { content: [{ type: "text", text: format(answers) }], details: { answers } };
     },
   });
 
-  pi.events.emit("pi-web/v1/tool-card", { tool: "ask_user", entry: "./web/card.ts" });
+  pi.events.emit("pistudio/v1/tool-card", { tool: "ask_user", entry: "./web/card.ts" });
 }
 ```
 
@@ -112,7 +112,7 @@ export default function askUserCard(card) {
   only: no `enum`, no `namespace`). The module is one self-contained file:
   imports are not resolved, so bundle anything bigger first.
 - **Sandbox.** The card runs in a `sandbox="allow-scripts"` frame without
-  `allow-same-origin` and with `connect-src 'none'`: no cookies, no Pi Web API,
+  `allow-same-origin` and with `connect-src 'none'`: no cookies, no PiStudio API,
   no network. Inline styles, `data:` and `blob:` images work.
 - **Fallback.** A card that fails to load, throws, or does not start within 5
   seconds falls back to the default tool card, and a request it was to answer
@@ -128,7 +128,7 @@ so the claim names the module, where it goes, and what feeds it:
 pi.registerCommand("tic-tac-toe", {
   handler: async (args, ctx) => {
     await ctx.ui.custom((tui, theme, keybindings, done) => {
-      pi.events.emit("pi-web/v1/claim-ui", {
+      pi.events.emit("pistudio/v1/claim-ui", {
         entry: "./web/board.ts",           // inside this extension's folder
         placement: "panel",                // or "float", the default
         props: () => game,                 // JSON the card draws, read on each render

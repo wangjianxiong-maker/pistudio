@@ -194,7 +194,7 @@ function copySessionBranch(
   if (name) manager.appendSessionInfo(name);
   if (path && !existsSync(path)) {
     // pi writes the copy only once it has a user or assistant message; a
-    // shell-only branch (pi-web keeps those sessions) is written here.
+    // shell-only branch (pistudio keeps those sessions) is written here.
     writeUnflushedSession(manager, path);
   }
   if (!path || !existsSync(path)) throw new Error("Failed to fork the session");

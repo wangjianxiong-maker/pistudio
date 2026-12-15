@@ -25,10 +25,17 @@ import { isToolCallExpanded, setToolCallExpanded } from "@/lib/tool-call-expansi
 import { isThinkingExpandedByDefault, THINKING_EXPANDED_EVENT } from "@/lib/thinking-expansion-preference";
 import { TurnWrittenFiles } from "./TurnWrittenFiles";
 import type { WrittenFile } from "@/lib/turn-written-files";
-import type { FileLinkTarget } from "@/lib/file-links";
+import { resolveLocalFilePath, type FileLinkTarget } from "@/lib/file-links";
+import { GoalIcon, GoalMarker } from "./GoalMarker";
+import { goalDraftDisplay, goalModes } from "@/lib/goal-mode";
 import { parseSkillExpansion, skillExpansionToCommand } from "@/lib/slash-display";
+import { parseLeadingUserMentions, pluginInvocationDisplay } from "@/lib/user-message-mentions";
+import mentionStyles from "./MessageMentions.module.css";
+import { findPluginVisualByName, MessageMentionChip, usePluginVisuals } from "./MentionChip";
+import { ZCodeMcpAppIcon } from "./ZCodeFileIcon";
 import type { SubagentToolDetails } from "@/lib/subagent-extension";
-import { CODEMODE_TOOL_NAME, codemodeCalls, codemodeScript, codemodeScriptPreview, stripCodemodeHeader } from "@/lib/codemode-view";
+import { toolActivity } from "@/lib/tool-activity";
+import { CODEMODE_TOOL_NAME, codemodeCalls, codemodeScript, stripCodemodeHeader } from "@/lib/codemode-view";
 import { CodemodeCallList } from "./CodemodeToolView";
 import { PluginToolCard } from "./PluginToolCard";
 import { useWebCardForCall } from "./web-card-context";
@@ -218,10 +225,11 @@ interface Props {
   cwd?: string;
   onOpenFile?: (filePath: string, target?: FileLinkTarget) => void;
   onOpenSubagent?: (sessionId: string, label: string) => void;
+  onOpenPluginByServer?: (serverName: string, filePath?: string) => void;
   entryId?: string;
   searchBlock?: AssistantContentBlock;
   /** `message` as the composer takes it back: pi's /fork puts the forked message in the editor. */
-  onFork?: (entryId: string, message: UserMessage) => void;
+  onFork?: (entryId: string, message?: UserMessage) => void;
   /** The entry "New session" forks from while `entryId` is unknown: a user message sent during the run (#1746). */
   forkEntryId?: string;
   forking?: boolean;
@@ -229,6 +237,9 @@ interface Props {
   onCancelEdit?: () => void;
   isEditing?: boolean;
   showTimestamp?: boolean;
+  /** Both live and folded steps omit reply controls. Only folded steps use timeline styling. */
+  processMode?: "live" | "folded";
+  isLastAssistant?: boolean;
   prevTimestamp?: number;
   sessionId?: string;
   /**
@@ -305,29 +316,25 @@ function MessageCopyButton({ text, visible = true }: { text: string; visible?: b
   return (
     <button
       type="button"
+      className={`uwork-msg-icon-btn${copied ? " is-active" : ""}`}
       onClick={copy}
-      title={t("i18n.copyMessage")}
+      title={copied ? t("i18n.copied") : t("i18n.copyMessage")}
+      aria-label={copied ? t("i18n.copied") : t("i18n.copyMessage")}
       style={{
-        ...MESSAGE_ACTION_STYLE,
-        color: copied ? "var(--accent)" : "var(--text-dim)",
         opacity: visible ? 1 : 0,
         pointerEvents: visible ? "auto" : "none",
-        transition: "opacity 0.12s",
       }}
-      onMouseEnter={(e) => { if (!copied) e.currentTarget.style.color = "var(--accent)"; }}
-      onMouseLeave={(e) => { if (!copied) e.currentTarget.style.color = "var(--text-dim)"; }}
     >
       {copied ? (
-        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
           <polyline points="20 6 9 17 4 12" />
         </svg>
       ) : (
-        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
           <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
           <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
         </svg>
       )}
-      <span className="message-action-label">{copied ? t("i18n.copied") : t("i18n.copy")}</span>
     </button>
   );
 }
@@ -365,12 +372,12 @@ function haveSameRelevantToolEntries<T>(
   return true;
 }
 
-export const MessageView = memo(function MessageView({ message, isStreaming, toolResults, toolClocks, modelNames, cwd, onOpenFile, onOpenSubagent, entryId, searchBlock, onFork, forkEntryId, forking, onEditContent, onCancelEdit, isEditing, showTimestamp, prevTimestamp, sessionId, writtenFiles, turnDurationMs, onCompact, isCompacting, compactError }: Props) {
+export const MessageView = memo(function MessageView({ message, isStreaming, toolResults, toolClocks, modelNames, cwd, onOpenFile, onOpenSubagent, onOpenPluginByServer, entryId, searchBlock, onFork, forkEntryId, forking, onEditContent, onCancelEdit, isEditing, showTimestamp, processMode, isLastAssistant, prevTimestamp, sessionId, writtenFiles, turnDurationMs, onCompact, isCompacting, compactError }: Props) {
   if (message.role === "user") {
     return <UserMessageView message={message as UserMessage} cwd={cwd} onOpenFile={onOpenFile} entryId={entryId} onFork={onFork} forkEntryId={entryId ?? forkEntryId} forking={forking} onEditContent={onEditContent} onCancelEdit={onCancelEdit} isEditing={isEditing} />;
   }
   if (message.role === "assistant") {
-    return <AssistantMessageView message={message as AssistantMessage} isStreaming={isStreaming} toolResults={toolResults} toolClocks={toolClocks} modelNames={modelNames} cwd={cwd} onOpenFile={onOpenFile} onOpenSubagent={onOpenSubagent} showTimestamp={showTimestamp} prevTimestamp={prevTimestamp} sessionId={sessionId} entryId={entryId} searchBlock={searchBlock} writtenFiles={writtenFiles} turnDurationMs={turnDurationMs} onCompact={onCompact} isCompacting={isCompacting} compactError={compactError} />;
+    return <AssistantMessageView message={message as AssistantMessage} isStreaming={isStreaming} toolResults={toolResults} toolClocks={toolClocks} modelNames={modelNames} cwd={cwd} onOpenFile={onOpenFile} onOpenSubagent={onOpenSubagent} onOpenPluginByServer={onOpenPluginByServer} showTimestamp={showTimestamp} processMode={processMode} isLastAssistant={isLastAssistant} prevTimestamp={prevTimestamp} sessionId={sessionId} entryId={entryId} searchBlock={searchBlock} writtenFiles={writtenFiles} turnDurationMs={turnDurationMs} onCompact={onCompact} isCompacting={isCompacting} compactError={compactError} onFork={onFork} forkEntryId={entryId ?? forkEntryId} forking={forking} />;
   }
   if (message.role === "toolResult") {
     // Rendered inline under its toolCall — skip standalone rendering if paired
@@ -395,6 +402,7 @@ export const MessageView = memo(function MessageView({ message, isStreaming, too
     && prev.cwd === next.cwd
     && prev.onOpenFile === next.onOpenFile
     && prev.onOpenSubagent === next.onOpenSubagent
+    && prev.onOpenPluginByServer === next.onOpenPluginByServer
     && prev.entryId === next.entryId
     && prev.searchBlock === next.searchBlock
     && prev.onFork === next.onFork
@@ -404,6 +412,8 @@ export const MessageView = memo(function MessageView({ message, isStreaming, too
     && prev.onCancelEdit === next.onCancelEdit
     && prev.isEditing === next.isEditing
     && prev.showTimestamp === next.showTimestamp
+    && prev.processMode === next.processMode
+    && prev.isLastAssistant === next.isLastAssistant
     && prev.prevTimestamp === next.prevTimestamp
     && prev.writtenFiles === next.writtenFiles
     && prev.turnDurationMs === next.turnDurationMs
@@ -418,7 +428,7 @@ function UserMessageView({ message, cwd, onOpenFile, entryId, onFork, forkEntryI
   cwd?: string;
   onOpenFile?: (filePath: string, target?: FileLinkTarget) => void;
   entryId?: string;
-  onFork?: (entryId: string, message: UserMessage) => void;
+  onFork?: (entryId: string, message?: UserMessage) => void;
   forkEntryId?: string;
   forking?: boolean;
   onEditContent?: (message: UserMessage, entryId: string) => void;
@@ -427,6 +437,7 @@ function UserMessageView({ message, cwd, onOpenFile, entryId, onFork, forkEntryI
 }) {
   const { t } = useI18n();
   const [hovered, setHovered] = useState(false);
+  const [skillExpanded, setSkillExpanded] = useState(false);
 
   // Session files can hold `\r\n` or lone `\r` line endings (#680). Chrome renders
   // a lone `\r` as a space even in the pre-wrap raw-text view.
@@ -440,16 +451,25 @@ function UserMessageView({ message, cwd, onOpenFile, entryId, onFork, forkEntryI
           .join("\n")
   ).replace(/\r\n?/g, "\n");
 
-  // An invoked skill shows as its own collapsed block, as pi's TUI shows it;
-  // the arguments after it are the user's own text.
-  const skill = useMemo(() => parseSkillExpansion(content), [content]);
+  // An invoked skill shows as the same ZCode mention chip as in the composer
+  // (click to expand its full instructions); the arguments after it are the
+  // user's own text, which may also start with plugin/skill/command/file tokens.
+
   // Copy and edit take it back as the command the user typed.
-  const commandText = skill ? skillExpansionToCommand(content) : null;
+  const pluginVisuals = usePluginVisuals(true, cwd);
+  const plugin = useMemo(() => pluginInvocationDisplay(content, pluginVisuals), [content, pluginVisuals]);
+  const skill = useMemo(() => plugin ? null : parseSkillExpansion(content), [content, plugin]);
+  const goal = goalDraftDisplay(content);
+  const commandText = goal ? `/${goalModes[goal.mode].command} ${goal.topic}` : plugin ? `/${plugin.command}${plugin.args ? ` ${plugin.args}` : ""}`
+    : skill ? skillExpansionToCommand(content) : null;
+  const rawAfterSkill = goal?.topic ?? skill?.args ?? plugin?.args ?? content;
+  const parsedMentions = useMemo(() => parseLeadingUserMentions(rawAfterSkill), [rawAfterSkill]);
   // A message that quoted other sessions carries their transcripts as
   // `<session-reference>` blocks (lib/session-reference.ts): each shows as one
   // collapsed line, so the conversation around it stays readable (#1716).
-  const text = skill ? skill.args : content;
+  const text = parsedMentions.rest;
   const segments = useMemo(() => splitSessionReferences(text), [text]);
+  const hasLeadingChips = Boolean(goal || skill || plugin || parsedMentions.tokens.length > 0);
 
   const imageBlocks: ImageContent[] =
     typeof message.content === "string"
@@ -478,6 +498,47 @@ function UserMessageView({ message, cwd, onOpenFile, entryId, onFork, forkEntryI
       })}
     </div>
   );
+  const inlineMentions = hasLeadingChips && !skillExpanded && !text.startsWith("\n")
+    && segments[0]?.kind === "text" && segments[0].text.length <= MAX_MARKDOWN_CHARS;
+  const mentionChips = hasLeadingChips && (
+    <div className={`uwork-user-mention-chips${inlineMentions ? ` ${mentionStyles.inlineChips}` : ""}`} role="list" aria-label="已选上下文与能力">
+      {goal && <GoalMarker mode={goal.mode} />}
+      {plugin && (
+        <span role="listitem" style={{ display: "inline-flex" }}>
+          <MessageMentionChip kind="plugin" label={plugin.label} title={`/${plugin.command}`}
+            icon={findPluginVisualByName(pluginVisuals, plugin.label)?.icon} />
+        </span>
+      )}
+      {skill && (
+        <span role="listitem" style={{ display: "inline-flex" }}>
+          <MessageMentionChip
+            kind="skill"
+            label={skill.name}
+            title={`${t("chat.skillBlock")}: ${skill.name}（点击展开/收起说明）`}
+            expanded={skillExpanded}
+            onClick={() => setSkillExpanded((v) => !v)}
+          />
+        </span>
+      )}
+      {parsedMentions.tokens.map((tok, index) => {
+        const pluginVisual = tok.kind === "plugin" ? findPluginVisualByName(pluginVisuals, tok.label) : undefined;
+        const resolvedFile = tok.kind === "file" && tok.filePath && onOpenFile
+          ? resolveLocalFilePath(tok.filePath, cwd)
+          : null;
+        return (
+          <span key={`${tok.kind}-${tok.raw}-${index}`} role="listitem" style={{ display: "inline-flex" }}>
+            <MessageMentionChip
+              kind={tok.kind}
+              label={tok.label}
+              title={tok.filePath ?? tok.raw}
+              icon={pluginVisual?.icon}
+              onClick={resolvedFile && onOpenFile ? () => onOpenFile(resolvedFile) : undefined}
+            />
+          </span>
+        );
+      })}
+    </div>
+  );
   const canEdit = !!entryId && !!onEditContent;
   const canCancelEdit = !!isEditing && !!onCancelEdit;
 
@@ -492,11 +553,11 @@ function UserMessageView({ message, cwd, onOpenFile, entryId, onFork, forkEntryI
           style={{
             flex: 1,
             minWidth: 0,
-            background: isEditing ? "color-mix(in srgb, var(--accent) 14%, var(--user-bg))" : "var(--user-bg)",
-            border: isEditing ? "1px solid color-mix(in srgb, var(--accent) 62%, var(--user-bg))" : "1px solid var(--user-border, rgba(59,130,246,0.2))",
+            background: isEditing ? "color-mix(in srgb, var(--accent) 12%, var(--user-bubble-bg))" : "var(--user-bubble-bg)",
+            border: isEditing ? "1px solid color-mix(in srgb, var(--accent) 62%, transparent)" : "1px solid transparent",
             boxShadow: isEditing ? "0 0 0 2px color-mix(in srgb, var(--accent) 16%, transparent)" : undefined,
-            borderRadius: 12,
-            padding: "8px 12px",
+            borderRadius: 16,
+            padding: "10px 14px",
             fontSize: "calc(14px + var(--chat-font-size-offset, 0px))",
             lineHeight: 1.6,
             color: "var(--text)",
@@ -505,117 +566,67 @@ function UserMessageView({ message, cwd, onOpenFile, entryId, onFork, forkEntryI
         >
           <div style={{ display: "flex", flexDirection: "column", gap: 8, minWidth: 0 }}>
             {imageBlocksNode}
-            {skill && (
-              <ExpandableBlock
-                label={t("chat.skillBlock")}
-                title={<span style={{ ...EXPANDABLE_TITLE_STYLE, color: "var(--text)" }}>{skill.name}</span>}
-              >
+            {!inlineMentions && mentionChips}
+            {skill && skillExpanded && (
+              <div className="uwork-user-skill-drawer">
                 <MarkdownBody className="markdown-user-message" keepLineBreaks cwd={cwd} onOpenFile={onOpenFile}>{skill.content}</MarkdownBody>
-              </ExpandableBlock>
+              </div>
             )}
             {segments.map((segment, index) => (
               segment.kind === "reference"
                 ? <SessionReferenceBlock key={`reference-${index}`} reference={segment} />
-                : <SafeMarkdownBody key={`text-${index}`} className="markdown-user-message" maxHeight={USER_TEXT_MAX_HEIGHT} keepLineBreaks cwd={cwd} onOpenFile={onOpenFile}>{segment.text}</SafeMarkdownBody>
+                : segment.text
+                  ? <SafeMarkdownBody key={`text-${index}`} leadingContent={inlineMentions && index === 0 ? mentionChips : undefined} className="markdown-user-message" maxHeight={USER_TEXT_MAX_HEIGHT} keepLineBreaks cwd={cwd} onOpenFile={onOpenFile}>{segment.text}</SafeMarkdownBody>
+                  : null
             ))}
           </div>
         </div>
 
       </div>
 
-      {/* Bottom row: action buttons + timestamp */}
-      {(time || canFork || canEdit || true) && (
-        <div style={{
-          display: "flex", alignItems: "center", justifyContent: "flex-end",
-          gap: 6, marginTop: 3,
-        }}>
-          <MessageCopyButton text={copyTarget} visible={hovered} />
-          {(canFork || canEdit || canCancelEdit) && (
-            <div style={{
-              display: "flex", gap: 3,
-              opacity: (hovered || forking || canCancelEdit) ? 1 : 0,
-              pointerEvents: (hovered || forking || canCancelEdit) ? "auto" : "none",
-              transition: "opacity 0.12s",
-            }}>
-              {canEdit && !canCancelEdit && (
-                <button
-                  onClick={() => onEditContent!(editTarget, entryId!)}
-                   title={t("i18n.editFromHereTitle")}
-                  style={{
-                    display: "flex", alignItems: "center", gap: 4,
-                    padding: "3px 8px", height: 22,
-                    background: "none", border: "none",
-                    borderRadius: 5,
-                    color: "var(--text-dim)",
-                    cursor: "pointer",
-                    fontSize: 11, fontWeight: 400,
-                    whiteSpace: "nowrap",
-                  }}
-                  onMouseEnter={(e) => { e.currentTarget.style.color = "var(--accent)"; }}
-                  onMouseLeave={(e) => { e.currentTarget.style.color = "var(--text-dim)"; }}
-                >
-                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                    <polyline points="15 10 20 15 15 20" />
-                    <path d="M4 4v7a4 4 0 0 0 4 4h12" />
-                  </svg>
-                   <span className="message-action-label">{t("i18n.editFromHere")}</span>
-                </button>
-              )}
-              {canCancelEdit && (
-                <button
-                  type="button"
-                  onClick={onCancelEdit}
-                  title={t("i18n.cancel")}
-                  aria-label={t("i18n.cancel")}
-                  style={{
-                    display: "flex", alignItems: "center", gap: 4,
-                    padding: "3px 8px", height: 22,
-                    background: "none", border: "none",
-                    borderRadius: 5,
-                    color: "var(--accent)",
-                    cursor: "pointer",
-                    fontSize: 11, fontWeight: 500,
-                    whiteSpace: "nowrap",
-                  }}
-                >
-                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
-                    <path d="M6 6l12 12M18 6L6 18" />
-                  </svg>
-                  <span className="message-action-label">{t("i18n.cancel")}</span>
-                </button>
-              )}
-              {canFork && (
-                <button
-                  onClick={() => { onFork!(forkEntryId!, editTarget); }}
-                  disabled={forking}
-                   title={forking ? t("i18n.creatingSession") : t("i18n.newSessionTitle")}
-                  style={{
-                    display: "flex", alignItems: "center", gap: 4,
-                    padding: "3px 8px", height: 22,
-                    background: "none", border: "none",
-                    borderRadius: 5,
-                    color: forking ? "var(--accent)" : "var(--text-dim)",
-                    cursor: forking ? "not-allowed" : "pointer",
-                    fontSize: 11, fontWeight: 400,
-                    whiteSpace: "nowrap",
-                  }}
-                  onMouseEnter={(e) => { if (!forking) e.currentTarget.style.color = "var(--accent)"; }}
-                  onMouseLeave={(e) => { if (!forking) e.currentTarget.style.color = "var(--text-dim)"; }}
-                >
-                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                    <line x1="6" y1="3" x2="6" y2="15" />
-                    <circle cx="18" cy="6" r="3" />
-                    <circle cx="6" cy="18" r="3" />
-                    <path d="M18 9a9 9 0 0 1-9 9" />
-                  </svg>
-                   <span className="message-action-label">{forking ? t("i18n.creating") : t("i18n.newSession")}</span>
-                </button>
-              )}
-            </div>
-          )}
-          {time && <span style={{ fontSize: 10, color: "var(--text-dim)" }}>{time}</span>}
-        </div>
-      )}
+      {/* Bottom row: icon-only action buttons (Copy + Edit), no timestamp on user prompt */}
+      <div style={{
+        display: "flex", alignItems: "center", justifyContent: "flex-end",
+        gap: 4, marginTop: 4,
+      }}>
+        <MessageCopyButton text={copyTarget} visible={hovered} />
+        {(canEdit || canCancelEdit) && (
+          <div style={{
+            display: "flex", gap: 2,
+            opacity: (hovered || canCancelEdit) ? 1 : 0,
+            pointerEvents: (hovered || canCancelEdit) ? "auto" : "none",
+            transition: "opacity 0.12s",
+          }}>
+            {canEdit && !canCancelEdit && (
+              <button
+                type="button"
+                className="uwork-msg-icon-btn"
+                onClick={() => onEditContent!(editTarget, entryId!)}
+                title={t("i18n.editFromHereTitle")}
+                aria-label={t("i18n.editFromHere")}
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z" />
+                  <path d="m15 5 4 4" />
+                </svg>
+              </button>
+            )}
+            {canCancelEdit && (
+              <button
+                type="button"
+                className="uwork-msg-icon-btn is-active"
+                onClick={onCancelEdit}
+                title={t("i18n.cancel")}
+                aria-label={t("i18n.cancel")}
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                  <path d="M6 6l12 12M18 6L6 18" />
+                </svg>
+              </button>
+            )}
+          </div>
+        )}
+      </div>
     </div>
   );
 }
@@ -659,7 +670,10 @@ function AssistantMessageView({
   cwd,
   onOpenFile,
   onOpenSubagent,
+  onOpenPluginByServer,
   showTimestamp,
+  processMode,
+  isLastAssistant,
   prevTimestamp,
   sessionId,
   entryId,
@@ -669,6 +683,9 @@ function AssistantMessageView({
   onCompact,
   isCompacting,
   compactError,
+  onFork,
+  forkEntryId,
+  forking,
 }: {
   message: AssistantMessage;
   isStreaming?: boolean;
@@ -678,7 +695,10 @@ function AssistantMessageView({
   cwd?: string;
   onOpenFile?: (filePath: string, target?: FileLinkTarget) => void;
   onOpenSubagent?: (sessionId: string, label: string) => void;
+  onOpenPluginByServer?: (serverName: string, filePath?: string) => void;
   showTimestamp?: boolean;
+  processMode?: "live" | "folded";
+  isLastAssistant?: boolean;
   prevTimestamp?: number;
   sessionId?: string;
   entryId?: string;
@@ -688,8 +708,14 @@ function AssistantMessageView({
   onCompact?: () => void;
   isCompacting?: boolean;
   compactError?: string | null;
+  onFork?: (entryId: string, message?: UserMessage) => void;
+  forkEntryId?: string;
+  forking?: boolean;
 }) {
   const { t } = useI18n();
+  const [feedback, setFeedback] = useState<"like" | "dislike" | null>(null);
+  const canFork = Boolean(onFork && (entryId || forkEntryId));
+  const forkTargetId = entryId ?? forkEntryId;
   const time = showTimestamp ? formatTime(message.timestamp) : null;
   const blockItems = useMemo(() => (message.content ?? [])
     .map((block, originalIndex) => ({ block, originalIndex }))
@@ -762,14 +788,8 @@ function AssistantMessageView({
     .map((b) => b.text)
     .join("\n");
 
-  const stats = message.usage ? formatUsage(message.usage) : [];
-  // A stop leads the line it ended on: "Stopped · ↑1.2k ↓567 · 12s".
-  if (aborted) stats.unshift({ text: t("chat.operationAborted") }, ...(stats.length > 0 ? [{ text: "·" }] : []));
-  if (turnDurationMs !== undefined) {
-    if (stats.length > 0) stats.push({ text: "·" });
-    const time = formatTurnDuration(turnDurationMs);
-    stats.push(formatDurationPart(t("chat.turnDuration", { time }), time));
-  }
+  const stats: StatPart[] = [];
+  if (aborted) stats.push({ text: t("chat.operationAborted") });
 
   useEffect(() => {
     if (!isStreaming) {
@@ -824,26 +844,98 @@ function AssistantMessageView({
 
   if (blocks.length === 0 && !isStreaming && !providerError && !truncated && !aborted) return null;
 
+  // Process steps (inside the collapsible timeline, or tool/thinking steps without
+  // answer text) never mount the reply action row so they stay tightly spaced with
+  // zero vertical holes between consecutive steps.
+  const folded = processMode === "folded";
+  const hasActionRow = !isStreaming && !processMode && (textContent.trim().length > 0 || stats.length > 0);
+
   return (
     <div
       data-message-role="assistant"
       data-entry-id={entryId}
-      style={{ marginBottom: 16 }}
+      className={folded ? "uwork-process-step-msg" : undefined}
+      style={{ marginBottom: folded ? 0 : (hasActionRow ? 16 : 6) }}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
     >
-      <AssistantMessageHeader
-        modelName={message.provider ? getModelDisplayName(message.provider, message.model, modelNames) : undefined}
-        estimatedTokens={isStreaming ? Math.round(estimatedTokens) : 0}
-        tps={isStreaming ? tps : null}
-      />
-
-      <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-        {/* Not keyed by the entry id: a message of this run gets one when the file is
-            read again, and its blocks keep their state across that read (#1184). */}
-        {blockItems.map(({ block, originalIndex }) => (
-          <BlockView key={originalIndex} block={block} searchTarget={block === searchBlock} toolResults={toolResults} toolsNotRun={aborted || providerError !== null} isStreaming={isStreaming} streamingDuration={streamingDurations.get(originalIndex) ?? (block.type === "thinking" ? thinkingDurationFromFile : undefined)} toolCallDurations={toolCallDurations} toolClocks={toolClocks} cwd={cwd} onOpenFile={onOpenFile} onOpenSubagent={onOpenSubagent} sessionId={sessionId} entryId={entryId} blockIndex={originalIndex} />
-        ))}
+      <div style={{ display: "flex", flexDirection: "column", gap: folded ? 8 : 10 }}>
+        {/* Group consecutive toolCall blocks (>=2) into a single ZCode-style summary row,
+            keeping MCP side-panel opener cards ungrouped so their card stays visible. */}
+        {(() => {
+          type RenderSegment =
+            | { kind: "single"; item: (typeof blockItems)[number] }
+            | { kind: "toolGroup"; items: Array<(typeof blockItems)[number]> };
+          const lastOriginalIndex = blockItems[blockItems.length - 1]?.originalIndex;
+          const isGroupableTool = (block: AssistantContentBlock): boolean => {
+            if (block.type !== "toolCall") return false;
+            const tc = block as ToolCallContent;
+            const mcp = mcpToolLabel(tc.toolName, toolResults?.get(tc.toolCallId)?.details);
+            return !isMcpSidePanelCall(mcp);
+          };
+          const segments: RenderSegment[] = [];
+          for (const item of blockItems) {
+            if (isGroupableTool(item.block)) {
+              const prev = segments[segments.length - 1];
+              if (prev && prev.kind === "toolGroup") {
+                prev.items.push(item);
+              } else if (prev && prev.kind === "single" && isGroupableTool(prev.item.block)) {
+                segments[segments.length - 1] = { kind: "toolGroup", items: [prev.item, item] };
+              } else {
+                segments.push({ kind: "single", item });
+              }
+            } else {
+              segments.push({ kind: "single", item });
+            }
+          }
+          return segments.map((seg) => {
+            if (seg.kind === "single") {
+              const { block, originalIndex } = seg.item;
+              return (
+                <BlockView
+                  key={originalIndex}
+                  block={block}
+                  searchTarget={block === searchBlock}
+                  toolResults={toolResults}
+                  toolsNotRun={aborted || providerError !== null}
+                  isStreaming={isStreaming}
+                  isThinkingActive={Boolean(isStreaming && block.type === "thinking" && originalIndex === lastOriginalIndex)}
+                  streamingDuration={streamingDurations.get(originalIndex) ?? (block.type === "thinking" ? thinkingDurationFromFile : undefined)}
+                  toolCallDurations={toolCallDurations}
+                  toolClocks={toolClocks}
+                  cwd={cwd}
+                  onOpenFile={onOpenFile}
+                  onOpenSubagent={onOpenSubagent}
+                  onOpenPluginByServer={onOpenPluginByServer}
+                  sessionId={sessionId}
+                  entryId={entryId}
+                  blockIndex={originalIndex}
+                />
+              );
+            }
+            const firstIdx = seg.items[0].originalIndex;
+            const hasSearchTarget = seg.items.some((i) => i.block === searchBlock);
+            return (
+              <ToolCallGroupView
+                key={`tg-${firstIdx}`}
+                items={seg.items}
+                searchBlock={searchBlock}
+                defaultExpanded={hasSearchTarget}
+                toolResults={toolResults}
+                toolsNotRun={aborted || providerError !== null}
+                isStreaming={isStreaming}
+                toolCallDurations={toolCallDurations}
+                toolClocks={toolClocks}
+                cwd={cwd}
+                onOpenFile={onOpenFile}
+                onOpenSubagent={onOpenSubagent}
+                onOpenPluginByServer={onOpenPluginByServer}
+                sessionId={sessionId}
+                entryId={entryId}
+              />
+            );
+          });
+        })()}
       </div>
 
       {providerError && (
@@ -915,41 +1007,103 @@ function AssistantMessageView({
         <TurnWrittenFiles files={writtenFiles} onOpenFile={onOpenFile} />
       )}
 
-      <div style={{
-        display: "flex", alignItems: "center", gap: 8, marginTop: 4,
-      }}>
-        {stats.length > 0 && !isStreaming && (
-          // One item per count: a single space at 11px ran them together. The
-          // spaces stay in the text for copying; the flex gap draws the room.
-          <div style={{ display: "flex", flexWrap: "wrap", columnGap: 7, fontSize: 11, color: "var(--text-dim)", fontVariantNumeric: "tabular-nums" }}>
-            {stats.map((part, index) => (
-              <Fragment key={index}>{index > 0 && " "}<UsagePart part={part} /></Fragment>
-            ))}
+      {/* ZCode-style assistant bottom action row: hidden by default, shown on hover, always visible on the last reply */}
+      {hasActionRow && (() => {
+        const actionsVisible = Boolean(isLastAssistant || hovered || feedback !== null || forking);
+        return (
+          <div style={{
+            display: "flex",
+            alignItems: "center",
+            flexWrap: "wrap",
+            gap: 4,
+            marginTop: 14,
+            minHeight: 26,
+            opacity: actionsVisible ? 1 : 0,
+            pointerEvents: actionsVisible ? "auto" : "none",
+            transition: "opacity 0.14s ease",
+          }}>
+            {textContent && (
+              <MessageCopyButton text={stripAnsi(textContent)} visible={actionsVisible} />
+            )}
+            {textContent && (
+              <>
+                <button
+                  type="button"
+                  className={`uwork-msg-icon-btn${feedback === "like" ? " is-liked" : ""}`}
+                  aria-label="赞"
+                  aria-pressed={feedback === "like"}
+                  title="赞"
+                  onClick={() => setFeedback((cur) => (cur === "like" ? null : "like"))}
+                >
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M7 10v12" />
+                    <path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z" />
+                  </svg>
+                </button>
+                <button
+                  type="button"
+                  className={`uwork-msg-icon-btn${feedback === "dislike" ? " is-disliked" : ""}`}
+                  aria-label="踩"
+                  aria-pressed={feedback === "dislike"}
+                  title="踩"
+                  onClick={() => setFeedback((cur) => (cur === "dislike" ? null : "dislike"))}
+                >
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M17 14V2" />
+                    <path d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z" />
+                  </svg>
+                </button>
+              </>
+            )}
+            {canFork && forkTargetId && (
+              <button
+                type="button"
+                className={`uwork-msg-icon-btn${forking ? " is-active" : ""}`}
+                disabled={forking}
+                aria-label={forking ? t("i18n.creating") : "从此处分叉"}
+                title={forking ? t("i18n.creatingSession") : "从此处分叉"}
+                style={{ cursor: forking ? "not-allowed" : "pointer" }}
+                onClick={() => onFork?.(forkTargetId)}
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M14.828 14.828 21 21" />
+                  <path d="M21 16v5h-5" />
+                  <path d="m21 3-9 9-4-4-6 6" />
+                  <path d="M21 8V3h-5" />
+                </svg>
+              </button>
+            )}
+            {time && (
+              <span style={{ fontSize: 12, color: "var(--text-dim)", marginLeft: 4, whiteSpace: "nowrap", userSelect: "none" }}>
+                {time}
+              </span>
+            )}
+            {stats.length > 0 && (
+              <div style={{ display: "flex", flexWrap: "wrap", columnGap: 7, marginLeft: "auto", fontSize: 11, color: "var(--text-dim)", fontVariantNumeric: "tabular-nums" }}>
+                {stats.map((part, index) => (
+                  <Fragment key={index}>{index > 0 && " "}<UsagePart part={part} /></Fragment>
+                ))}
+              </div>
+            )}
           </div>
-        )}
-        {textContent && !isStreaming && (
-          <MessageCopyButton text={stripAnsi(textContent)} visible={hovered} />
-        )}
-        {time && !isStreaming && (
-          <span style={{ fontSize: 10, color: "var(--text-dim)", marginLeft: "auto", whiteSpace: "nowrap" }}>{time}</span>
-        )}
-      </div>
+        );
+      })()}
     </div>
   );
 }
 
-function BlockView({ block, searchTarget, toolResults, toolsNotRun, isStreaming, streamingDuration, toolCallDurations, toolClocks, cwd, onOpenFile, onOpenSubagent, sessionId, entryId, blockIndex }: { block: AssistantContentBlock; searchTarget?: boolean; toolResults?: Map<string, ToolResultMessage>; toolsNotRun?: boolean; isStreaming?: boolean; streamingDuration?: number; toolCallDurations?: Map<string, number>; toolClocks?: ToolClocks; cwd?: string; onOpenFile?: (filePath: string, target?: FileLinkTarget) => void; onOpenSubagent?: (sessionId: string, label: string) => void; sessionId?: string; entryId?: string; blockIndex: number }) {
+function BlockView({ block, searchTarget, toolResults, toolsNotRun, isStreaming, isThinkingActive, streamingDuration, toolCallDurations, toolClocks, cwd, onOpenFile, onOpenSubagent, onOpenPluginByServer, sessionId, entryId, blockIndex }: { block: AssistantContentBlock; searchTarget?: boolean; toolResults?: Map<string, ToolResultMessage>; toolsNotRun?: boolean; isStreaming?: boolean; isThinkingActive?: boolean; streamingDuration?: number; toolCallDurations?: Map<string, number>; toolClocks?: ToolClocks; cwd?: string; onOpenFile?: (filePath: string, target?: FileLinkTarget) => void; onOpenSubagent?: (sessionId: string, label: string) => void; onOpenPluginByServer?: (serverName: string, filePath?: string) => void; sessionId?: string; entryId?: string; blockIndex: number }) {
   if (block.type === "text") {
     return <div data-message-text data-search-target={searchTarget || undefined}><TextBlock block={block as TextContent} isStreaming={isStreaming} cwd={cwd} onOpenFile={onOpenFile} /></div>;
   }
   if (block.type === "thinking") {
-    return <ThinkingBlock block={block as ThinkingContent} duration={streamingDuration} sessionId={sessionId} entryId={entryId} blockIndex={blockIndex} />;
+    return <ThinkingBlock block={block as ThinkingContent} duration={streamingDuration} isActive={isThinkingActive} sessionId={sessionId} entryId={entryId} blockIndex={blockIndex} />;
   }
   if (block.type === "toolCall") {
     const tc = block as ToolCallContent;
     const result = toolResults?.get(tc.toolCallId);
     const duration = toolCallDurations?.get(tc.toolCallId);
-    return <ToolCallBlock block={tc} result={result} notRun={toolsNotRun} duration={duration} clock={toolClocks?.get(tc.toolCallId)} onOpenSubagent={onOpenSubagent} />;
+    return <ToolCallBlock block={tc} result={result} notRun={toolsNotRun} duration={duration} clock={toolClocks?.get(tc.toolCallId)} cwd={cwd} onOpenFile={onOpenFile} onOpenSubagent={onOpenSubagent} onOpenPluginByServer={onOpenPluginByServer} />;
   }
   return null;
 }
@@ -975,9 +1129,10 @@ function ThinkingText({ text: rawText }: { text: string }) {
   return pieces.map((piece, index) => <div key={index}>{piece.text}</div>);
 }
 
-export function ThinkingBlock({ block, duration, sessionId, entryId, blockIndex }: {
+export function ThinkingBlock({ block, duration, isActive, sessionId, entryId, blockIndex }: {
   block: ThinkingContent;
   duration?: number;
+  isActive?: boolean;
   sessionId?: string;
   entryId?: string;
   blockIndex: number;
@@ -1040,61 +1195,415 @@ export function ThinkingBlock({ block, duration, sessionId, entryId, blockIndex 
   }, [expanded, block.deferred, content, sessionId, entryId, blockIndex]);
 
   return (
-    <div style={{
-      display: "flex", alignItems: "flex-start", gap: 6, minWidth: 0,
-      border: "1px solid var(--border)",
-      borderRadius: 7,
-      padding: "6px 10px",
-      background: "var(--bg)",
-      fontFamily: "var(--font-mono)",
-      fontSize: "calc(11px + var(--chat-font-size-offset, 0px))",
-      lineHeight: 1.5,
-    }}>
+    <div className="uwork-process-step-enter" style={{ minWidth: 0 }}>
       <button
         type="button"
+        className={`uwork-process-row${isActive ? " is-running" : ""}`}
         aria-expanded={expanded}
         aria-label={`${t("i18n.thinking")}${preview ? `: ${preview}` : ""}`}
-        title={t("i18n.thinking")}
         onClick={() => setExpanded((v) => !v)}
-        style={{
-          display: "inline-flex",
-          alignItems: "center",
-          gap: 6,
-          width: expanded ? 14 : "100%",
-          flexShrink: expanded ? 0 : 1,
-          minWidth: 0,
-          minHeight: "1.5em",
-          padding: 0,
-          background: "transparent",
-          border: "none",
-          color: "var(--text-muted)",
-          cursor: "pointer",
-          font: "inherit",
-          textAlign: "left",
-        }}
       >
-        <ThinkingIcon active={expanded} />
-        {!expanded && (
-          <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-            {preview ? <ReactMarkdown allowedElements={[]} unwrapDisallowed skipHtml>{preview}</ReactMarkdown> : "..."}
-          </span>
-        )}
+        <span className={`uwork-process-icon${isActive ? " is-thinking-pulse" : ""}`} aria-hidden="true">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z" />
+            <path d="M12 5a3 3 0 1 1 5.997.125 4 4 0 0 1 2.526 5.77 4 4 0 0 1-.556 6.588A4 4 0 1 1 12 18Z" />
+            <path d="M15 13a4.5 4.5 0 0 1-3-4 4.5 4.5 0 0 1-3 4" />
+            <path d="M17.599 6.5a3 3 0 0 0 .399-1.375" />
+            <path d="M6.003 5.125A3 3 0 0 0 6.401 6.5" />
+            <path d="M3.477 10.896a4 4 0 0 1 .585-.396" />
+            <path d="M19.938 10.5a4 4 0 0 1 .585.396" />
+            <path d="M6 18a4 4 0 0 1-1.967-.516" />
+            <path d="M19.967 17.484A4 4 0 0 1 18 18" />
+          </svg>
+        </span>
+        <span className={`uwork-process-label${isActive ? " uwork-shimmer-text" : ""}`}>
+          {isActive ? "正在思考" : t("i18n.thinking")}
+        </span>
+        <svg
+          width="13"
+          height="13"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.9"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          className="uwork-process-chevron"
+          style={{
+            transform: expanded ? "rotate(90deg)" : "none",
+          }}
+          aria-hidden="true"
+        >
+          <polyline points="9 18 15 12 9 6" />
+        </svg>
       </button>
       {expanded && (
         <div
+          className="uwork-process-expanded-body"
           style={{
-            flex: 1,
-            minWidth: 0,
+            marginTop: 6,
+            marginLeft: 7,
+            paddingLeft: 14,
+            borderLeft: "2px solid color-mix(in srgb, var(--border) 80%, transparent)",
             color: error ? "var(--danger)" : "var(--text-muted)",
+            fontSize: "calc(12.5px + var(--chat-font-size-offset, 0px))",
+            lineHeight: 1.6,
             whiteSpace: "pre-wrap",
             overflowWrap: "anywhere",
           }}
         >
-           {loading ? t("i18n.loadingThinking") : error ?? <ThinkingText text={(block.deferred ? content : block.thinking) ?? ""} />}
+          {loading ? t("i18n.loadingThinking") : error ?? <ThinkingText text={(block.deferred ? content : block.thinking) ?? ""} />}
         </div>
       )}
-      {duration !== undefined && (
-        <span style={{ flexShrink: 0, color: "var(--text-dim)", fontVariantNumeric: "tabular-nums" }}>{duration}s</span>
+    </div>
+  );
+}
+
+type ZCodeToolCategory = "inspect" | "search" | "browse" | "command" | "write" | "edit" | "mcp" | "skill" | "subagent" | "other";
+
+function classifyZCodeTool(toolName: string, hasMcpLabel = false): ZCodeToolCategory {
+  if (hasMcpLabel || toolName.startsWith("mcp__")) return "mcp";
+  const n = toolName.toLowerCase();
+  if (n.includes("subagent") || n === "agent") return "subagent";
+  if (n.includes("skill")) return "skill";
+  if (n === "write" || n === "write_file" || n.includes("create_file")) return "write";
+  if (n === "edit" || n.includes("edit") || n.includes("patch") || n.includes("replace")) return "edit";
+  if (n === "bash" || n === "shell" || n === "powershell" || n === "codemode" || n.includes("bash") || n.includes("command") || n.includes("exec")) return "command";
+  if (n === "grep" || n === "find" || n.includes("grep") || n.includes("find") || n.includes("search")) return "search";
+  if (n === "ls" || n.includes("list_dir") || n.includes("list_files")) return "browse";
+  if (n === "read" || n.includes("read") || n.includes("inspect")) return "inspect";
+  return "other";
+}
+
+const MCP_SIDE_PANEL_SERVERS = new Set([
+  "documents", "spreadsheets", "typst", "kicad", "zotero",
+  "wordcraft", "gridcraft", "deckcraft", "pdfcraft", "soundcraft", "vectorcraft", "designcraft", "cadcraft",
+  "pdf",
+  "presentations",
+  "excalidraw",
+  "photocraft",
+  "jupyter-notebook",
+  "flint",
+]);
+
+function isMcpSidePanelCall(mcpLabel: { server: string; tool: string } | null): boolean {
+  if (!mcpLabel) return false;
+  const server = mcpLabel.server.toLowerCase();
+  const tool = mcpLabel.tool.toLowerCase();
+  if (!MCP_SIDE_PANEL_SERVERS.has(server)) return false;
+  return tool.includes("open") || tool.includes("create") || tool.includes("render") || tool.includes("show") || tool.includes("view");
+}
+
+function simplifyProcessPath(raw: string, cwd?: string): string {
+  let text = raw.trim();
+  if (!text) return text;
+  if (cwd) {
+    const normCwd = cwd.replace(/[\\/]+$/, "");
+    if (text === normCwd) return ".";
+    if (text.startsWith(`${normCwd}/`) || text.startsWith(`${normCwd}\\`)) {
+      text = text.slice(normCwd.length + 1);
+    }
+  }
+  const parts = text.split(/[\\/]+/).filter(Boolean);
+  if (parts.length > 2) {
+    return `${parts[parts.length - 2]}/${parts[parts.length - 1]}`;
+  }
+  return text;
+}
+
+function simplifyProcessCommand(block: ToolCallContent, raw: string, cwd?: string): { text: string; isSummary: boolean } {
+  const input = block.input;
+  if (input && typeof input === "object") {
+    for (const key of ["displaySummary", "description", "toolSummary"]) {
+      const val = (input as Record<string, unknown>)[key];
+      if (typeof val === "string" && val.trim()) {
+        return { text: val.trim(), isSummary: true };
+      }
+    }
+  }
+
+  let cmd = raw.replace(/\r\n?/g, "\n").trim();
+  if (!cmd) return { text: "", isSummary: false };
+  // Drop leading `cd <dir> && ` or `cd <dir>; ` boilerplate when another command follows.
+  const cdStrip = /^cd\s+(?:"[^"]*"|'[^']*'|[^\s;&|]+)\s*(?:&&|;)\s*/.exec(cmd);
+  if (cdStrip && cmd.length > cdStrip[0].length) {
+    cmd = cmd.slice(cdStrip[0].length).trim();
+  }
+  // Keep only the first line for multi-line / heredoc scripts.
+  const firstLine = cmd.split("\n")[0]?.trim() ?? cmd;
+  let clean = firstLine.replace(/\s+/g, " ");
+  // Trim heredoc markers like `<<'EOF'` or `<<EOF`.
+  const heredocIdx = clean.indexOf("<<");
+  if (heredocIdx > 0) {
+    clean = clean.slice(0, heredocIdx).replace(/\s+-\s*$/, "").trim();
+  }
+  // Strip cwd prefix and shorten home directories inside command arguments.
+  if (cwd) {
+    const normCwd = cwd.replace(/[\\/]+$/, "");
+    if (normCwd) {
+      clean = clean.split(`${normCwd}/`).join("");
+    }
+  }
+  clean = clean.replace(/\/Users\/[^/\s]+\//g, "~/").replace(/\/home\/[^/\s]+\//g, "~/");
+  // When chained with `&&`, drop trailing noisy echo/ls checks if the full line is long.
+  if (clean.length > 56) {
+    const firstChain = clean.split(" && ")[0]?.trim();
+    if (firstChain && firstChain.length >= 8 && firstChain.length <= 56) {
+      clean = firstChain;
+    }
+  }
+  if (clean.length > 56) {
+    return { text: `${clean.slice(0, 55).trimEnd()}…`, isSummary: false };
+  }
+  return { text: clean, isSummary: false };
+}
+
+function extractMcpToolFilePath(input: Record<string, unknown> | undefined, cwd?: string): string | undefined {
+  if (!input) return undefined;
+  for (const key of ["path", "filePath", "file_path", "outputPath", "output_path", "file", "documentPath", "document_path"]) {
+    const val = input[key];
+    if (typeof val === "string" && val.trim().length > 0) {
+      return resolveLocalFilePath(val.trim(), cwd) ?? val.trim();
+    }
+  }
+  return undefined;
+}
+
+function ProcessSpinnerIcon({ size = 15 }: { size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.1"
+      strokeLinecap="round"
+      className="uwork-process-spinner"
+      aria-hidden="true"
+    >
+      <circle cx="12" cy="12" r="8.5" strokeOpacity="0.22" />
+      <path d="M20.5 12a8.5 8.5 0 0 0-8.5-8.5" />
+    </svg>
+  );
+}
+
+function ZCodeToolIcon({ category, isError, running }: { category: ZCodeToolCategory; isError?: boolean; running?: boolean }) {
+  if (running) return <ProcessSpinnerIcon size={15} />;
+  const color = isError ? "var(--danger)" : "currentColor";
+  if (category === "command") {
+    return (
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+        <rect width="18" height="18" x="3" y="3" rx="2" />
+        <path d="m7 9 3 3-3 3" /><path d="M13 15h4" />
+      </svg>
+    );
+  }
+  if (category === "write") {
+    return (
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z" />
+        <path d="M14 2v4a2 2 0 0 0 2 2h4" />
+        <path d="M12 18v-6" /><path d="M9 15h6" />
+      </svg>
+    );
+  }
+  if (category === "edit") {
+    return (
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z" />
+      </svg>
+    );
+  }
+  if (category === "search") {
+    return (
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+        <circle cx="11" cy="11" r="7" />
+        <path d="m20 20-3.5-3.5" />
+      </svg>
+    );
+  }
+  if (category === "browse") {
+    return (
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" />
+      </svg>
+    );
+  }
+  if (category === "skill") {
+    return (
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+        <path d="m21.64 3.64-1.28-1.28a1.21 1.21 0 0 0-1.72 0L2.36 18.64a1.21 1.21 0 0 0 0 1.72l1.28 1.28a1.21 1.21 0 0 0 1.72 0L21.64 5.36a1.21 1.21 0 0 0 0-1.72" />
+        <path d="m14 7 3 3" /><path d="M5 6v4" /><path d="M19 14v4" /><path d="M10 2v2" /><path d="M7 8H3" />
+      </svg>
+    );
+  }
+  if (category === "subagent") {
+    return (
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+        <rect x="4" y="7" width="16" height="12" rx="3" />
+        <path d="M9 12h.01M15 12h.01M9 16h6M12 7V4M10 4h4" />
+      </svg>
+    );
+  }
+  if (category === "inspect") {
+    return (
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z" />
+        <path d="M14 2v4a2 2 0 0 0 2 2h4" /><path d="M10 13H8" /><path d="M16 17H8" /><path d="M16 13h-2" />
+      </svg>
+    );
+  }
+  // MCP and generic tools: ZCode plug icon
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M12 22v-5" /><path d="M9 8V2" /><path d="M15 8V2" /><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z" />
+    </svg>
+  );
+}
+
+function summarizeToolGroup(
+  items: Array<{ block: AssistantContentBlock; originalIndex: number }>,
+  running = false,
+): {
+  label: string;
+  icon: ZCodeToolCategory;
+} {
+  let inspectCount = 0;
+  let searchCount = 0;
+  let commandCount = 0;
+  let editCount = 0;
+  let otherCount = 0;
+  for (const item of items) {
+    if (item.block.type !== "toolCall") continue;
+    const cat = classifyZCodeTool((item.block as ToolCallContent).toolName);
+    if (cat === "inspect" || cat === "browse") inspectCount += 1;
+    else if (cat === "search") searchCount += 1;
+    else if (cat === "command") commandCount += 1;
+    else if (cat === "edit" || cat === "write") editCount += 1;
+    else otherCount += 1;
+  }
+  const verb = running ? "正在" : "";
+  const parts: string[] = [];
+  if (inspectCount > 0) parts.push(`${verb}查阅 ${inspectCount} 项`);
+  if (searchCount > 0) parts.push(`${verb}搜索 ${searchCount} 项`);
+  if (commandCount > 0) parts.push(`${verb}执行 ${commandCount} 命令`);
+  if (editCount > 0) parts.push(`${verb}修改 ${editCount} 文件`);
+  if (otherCount > 0) parts.push(`${verb}调用 ${otherCount} 工具`);
+  const icon: ZCodeToolCategory =
+    editCount > 0
+      ? "edit"
+      : commandCount > 0
+        ? "command"
+        : searchCount > 0
+          ? "search"
+          : inspectCount > 0
+            ? "inspect"
+            : "other";
+  return { label: parts.join("，") || `${verb}执行 ${items.length} 项操作`, icon };
+}
+
+function ToolCallGroupView({
+  items,
+  searchBlock,
+  defaultExpanded,
+  toolResults,
+  toolsNotRun,
+  isStreaming,
+  toolCallDurations,
+  toolClocks,
+  cwd,
+  onOpenFile,
+  onOpenSubagent,
+  onOpenPluginByServer,
+  sessionId,
+  entryId,
+}: {
+  items: Array<{ block: AssistantContentBlock; originalIndex: number }>;
+  searchBlock?: AssistantContentBlock;
+  defaultExpanded?: boolean;
+  toolResults?: Map<string, ToolResultMessage>;
+  toolsNotRun?: boolean;
+  isStreaming?: boolean;
+  toolCallDurations?: Map<string, number>;
+  toolClocks?: ToolClocks;
+  cwd?: string;
+  onOpenFile?: (filePath: string, target?: FileLinkTarget) => void;
+  onOpenSubagent?: (sessionId: string, label: string) => void;
+  onOpenPluginByServer?: (serverName: string, filePath?: string) => void;
+  sessionId?: string;
+  entryId?: string;
+}) {
+  const [expanded, setExpanded] = useState(Boolean(defaultExpanded));
+  const anyRunning = !toolsNotRun && items.some((i) => {
+    if (i.block.type !== "toolCall") return false;
+    const tc = i.block as ToolCallContent;
+    return !toolResults?.has(tc.toolCallId);
+  });
+  const { label, icon } = summarizeToolGroup(items, anyRunning);
+  const hasError = items.some((i) => {
+    if (i.block.type !== "toolCall") return false;
+    const res = toolResults?.get((i.block as ToolCallContent).toolCallId);
+    return Boolean(res?.isError);
+  });
+
+  return (
+    <div className="uwork-process-step-enter" style={{ minWidth: 0 }}>
+      <button
+        type="button"
+        className={`uwork-process-row${anyRunning ? " is-running" : ""}`}
+        aria-expanded={expanded}
+        onClick={() => setExpanded((v) => !v)}
+      >
+        <span className="uwork-process-icon" aria-hidden="true">
+          <ZCodeToolIcon category={icon} isError={hasError} running={anyRunning} />
+        </span>
+        <span
+          className={`uwork-process-label${anyRunning ? " uwork-shimmer-text" : ""}`}
+          style={hasError ? { color: "var(--danger)" } : undefined}
+        >
+          {label}
+        </span>
+        <svg
+          width="13"
+          height="13"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.9"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          className="uwork-process-chevron"
+          style={{
+            transform: expanded ? "rotate(90deg)" : "none",
+          }}
+          aria-hidden="true"
+        >
+          <polyline points="9 18 15 12 9 6" />
+        </svg>
+      </button>
+      {expanded && (
+        <div className="uwork-process-timeline">
+          {items.map(({ block, originalIndex }) => (
+            <BlockView
+              key={originalIndex}
+              block={block}
+              searchTarget={block === searchBlock}
+              toolResults={toolResults}
+              toolsNotRun={toolsNotRun}
+              isStreaming={isStreaming}
+              toolCallDurations={toolCallDurations}
+              toolClocks={toolClocks}
+              cwd={cwd}
+              onOpenFile={onOpenFile}
+              onOpenSubagent={onOpenSubagent}
+              onOpenPluginByServer={onOpenPluginByServer}
+              sessionId={sessionId}
+              entryId={entryId}
+              blockIndex={originalIndex}
+            />
+          ))}
+        </div>
       )}
     </div>
   );
@@ -1103,7 +1612,7 @@ export function ThinkingBlock({ block, duration, sessionId, entryId, blockIndex 
 function isSubagentToolDetails(value: unknown): value is SubagentToolDetails {
   if (!value || typeof value !== "object") return false;
   const details = value as Partial<SubagentToolDetails>;
-  return details.kind === "pi-web-subagent" && typeof details.sessionId === "string";
+  return details.kind === "pistudio-subagent" && typeof details.sessionId === "string";
 }
 
 /** Below this a tool card shows no time: it would read 0.0s on every quick read or search. */
@@ -1142,7 +1651,7 @@ function ToolClockTime({ clock }: { clock: ToolClock }) {
 // what it offers acts on the result the reader is looking at.
 // `notRun`: the message ended aborted or in an error, so pi ran none of its
 // calls and no result will come (pi-agent-core's agent loop).
-function ToolCallBlock({ block, result, notRun, duration, clock, onOpenSubagent, resultFooter }: { block: ToolCallContent; result?: ToolResultMessage; notRun?: boolean; duration?: number; clock?: ToolClock; onOpenSubagent?: (sessionId: string, label: string) => void; resultFooter?: ReactNode }) {
+function ToolCallBlock({ block, result, notRun, duration, clock, cwd, onOpenFile, onOpenSubagent, onOpenPluginByServer, resultFooter }: { block: ToolCallContent; result?: ToolResultMessage; notRun?: boolean; duration?: number; clock?: ToolClock; cwd?: string; onOpenFile?: (filePath: string, target?: FileLinkTarget) => void; onOpenSubagent?: (sessionId: string, label: string) => void; onOpenPluginByServer?: (serverName: string, filePath?: string) => void; resultFooter?: ReactNode }) {
   const { t } = useI18n();
   // A web plugin's card (ADR 0008) takes the body's place; the header stays this card's.
   const webCard = useWebCardForCall(block.toolName, block.toolCallId);
@@ -1218,65 +1727,147 @@ function ToolCallBlock({ block, result, notRun, duration, clock, onOpenSubagent,
   const codemodeCallCount = codemode ? codemode.calls.length + codemode.omitted : 0;
   const showWebCard = webCard !== null && !webCardFailed && !isStreamingInput;
 
+  const toolCategory = classifyZCodeTool(block.toolName, Boolean(mcpLabel));
+  const isToolRunning = (!result && !notRun) || codemodeRunning;
+  const mcpSidePanel = isMcpSidePanelCall(mcpLabel) && !isError && !notRun;
+  const mcpFilePath = mcpSidePanel ? extractMcpToolFilePath(block.input, cwd) : undefined;
+  const cardOpen = expanded || (showWebCard && webCard.requestId !== null);
+  const planAction = block.input.action === "submit-review" ? "核对计划"
+    : block.input.action === "register-doc" ? "保存计划记录"
+    : block.input.action === "complete" ? "开始执行计划"
+    : block.input.action === "abort" ? "退出计划" : "更新计划";
+  const activity = block.toolName === "plan" ? planAction
+    : block.toolName === "goal_control" && block.input.action === "complete" ? "核验完成情况"
+    : block.toolName === "read" && typeof block.input.path === "string" && /(?:^|\/)\.tmp\/plans\/[^/]+\/[^/]+\.md$/.test(block.input.path) ? "查看计划内容"
+    : block.toolName === "goal_control" ? (block.input.action === "create" ? "设定目标" : "核对目标")
+    : codemode ? toolActivity(codemode.calls, codemode.code)
+    : mcpLabel || block.toolName.startsWith("mcp__") ? toolActivity([{
+      name: mcpLabel ? `mcp__${mcpLabel.server}__${mcpLabel.tool}` : block.toolName,
+    }]) : null;
+  const rawPreviewText = isStreamingInput
+    ? t("chat.generatingToolInput")
+    : mcpSidePanel
+      ? ""
+      : (patchLabel ?? toolInputPreview(block.input, resultPatchPath, block.toolName));
+  const simplifiedCommand = !isStreamingInput && !mcpSidePanel && toolCategory === "command"
+    ? simplifyProcessCommand(block, rawPreviewText, cwd)
+    : null;
+  const summary = activity || (simplifiedCommand?.isSummary ? simplifiedCommand.text : null);
+  const previewText = summary ? "" : isStreamingInput || mcpSidePanel
+    ? rawPreviewText
+    : simplifiedCommand
+      ? simplifiedCommand.text
+      : (toolCategory === "inspect" || toolCategory === "edit" || toolCategory === "write" || toolCategory === "browse")
+        ? simplifyProcessPath(rawPreviewText, cwd)
+        : rawPreviewText;
+  const useMonoPreview = !simplifiedCommand?.isSummary
+    && (toolCategory === "command" || toolCategory === "edit" || toolCategory === "write");
+  const actionVerb = summary ? `${isToolRunning && !summary.startsWith("正在") ? "正在" : ""}${summary}` : toolCategory === "command"
+      ? (isToolRunning ? "正在执行" : "执行")
+      : toolCategory === "inspect"
+        ? (isToolRunning ? "正在查阅" : "查阅")
+        : toolCategory === "search"
+          ? (isToolRunning ? "正在搜索" : "搜索")
+          : toolCategory === "browse"
+            ? (isToolRunning ? "正在浏览" : "浏览")
+            : toolCategory === "write"
+              ? (isToolRunning ? "正在写入" : "写入")
+              : toolCategory === "edit"
+                ? (isToolRunning ? "正在修改" : "修改")
+                : toolCategory === "skill"
+                  ? "技能"
+                  : toolCategory === "subagent"
+                    ? (isToolRunning ? "正在运行子代理" : "子代理")
+                    : block.toolName;
+
+  const handleOpenMcpSideCard = () => {
+    if (!mcpLabel) return;
+    if (onOpenPluginByServer) {
+      onOpenPluginByServer(mcpLabel.server, mcpFilePath);
+    } else if (mcpFilePath && onOpenFile) {
+      onOpenFile(mcpFilePath);
+    }
+  };
+
   return (
+    <div className="uwork-process-step-enter" style={{ minWidth: 0 }}>
     <div
-      style={{
-        borderRadius: 7,
+      style={cardOpen ? {
+        borderRadius: 10,
         overflow: "hidden",
-        fontSize: 12,
-        border: isError ? "1px solid rgba(248,113,113,0.45)" : "1px solid rgba(34,197,94,0.25)",
-        background: isError ? "rgba(248,113,113,0.05)" : "rgba(34,197,94,0.04)",
+        fontSize: 12.5,
+        border: isError ? "1px solid color-mix(in srgb, var(--danger) 45%, var(--border))" : "1px solid var(--border)",
+        background: "var(--bg)",
+      } : {
+        minWidth: 0,
       }}
     >
-      {/* ── Tool call header ── */}
-      <div style={{ display: "flex", alignItems: "stretch", minWidth: 0 }}>
+      {/* ── Tool call header: borderless ZCode process row when collapsed ── */}
+      <div style={{ display: "flex", alignItems: "center", minWidth: 0 }}>
         <button
+          type="button"
+          className={cardOpen ? undefined : `uwork-process-row${isToolRunning ? " is-running" : ""}`}
           onClick={toggleExpanded}
-          style={{
+          aria-expanded={cardOpen}
+          style={cardOpen ? {
             display: "flex",
             alignItems: "center",
-            gap: 7,
+            gap: 8,
             flex: 1,
             minWidth: 0,
-            padding: "6px 10px",
-            background: "none",
+            padding: "8px 12px",
+            background: "color-mix(in srgb, var(--text) 2.5%, transparent)",
             border: "none",
-            color: "var(--text-muted)",
+            color: "var(--text)",
             cursor: "pointer",
-            fontSize: 12,
+            fontSize: 13,
             textAlign: "left",
-          }}
+          } : undefined}
         >
+          <span className="uwork-process-icon" aria-hidden="true">
+            {block.toolName === "plan" && !isError && !isToolRunning ? <GoalIcon mode="plan"/>
+              : <ZCodeToolIcon category={toolCategory} isError={isError} running={isToolRunning} />}
+          </span>
           <span
             title={mcpLabel ? block.toolName : undefined}
-            style={{ color: isError ? "var(--danger)" : "var(--success)", fontFamily: "var(--font-mono)", fontWeight: 600, fontSize: 11, flexShrink: 0 }}
+            className={`uwork-process-label${isToolRunning ? " uwork-shimmer-text" : ""}`}
+            style={{ ...(isError ? { color: "var(--danger)" } : {}),
+              ...(summary ? { flexShrink: 1, minWidth: 0, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" } : {}) }}
           >
-            {mcpLabel ? (
-              <>
-                <span style={{ fontWeight: 500, opacity: 0.75 }}>{mcpLabel.server}/</span>
-                {mcpLabel.tool}
-              </>
-            ) : block.toolName}
+            {actionVerb}
           </span>
-          <span style={{ color: "var(--text-dim)", fontFamily: "var(--font-mono)", fontSize: 11, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: 1, minWidth: 0 }}>
-            {isStreamingInput
-              ? t("chat.generatingToolInput")
-              : (patchLabel ?? (codemode ? codemodeScriptPreview(codemode.code) : toolInputPreview(block.input, resultPatchPath, block.toolName)))}
-          </span>
+          {previewText && (
+            <span
+              title={rawPreviewText && rawPreviewText !== previewText ? rawPreviewText : undefined}
+              className={`uwork-process-meta${useMonoPreview ? " is-mono" : ""}`}
+            >
+              {previewText}
+            </span>
+          )}
           {codemodeCallCount > 0 && (
-            <span style={{ fontSize: 11, color: "var(--text-dim)", flexShrink: 0, fontVariantNumeric: "tabular-nums" }}>
+            <span className="uwork-process-meta" style={{ flex: "none", fontVariantNumeric: "tabular-nums" }}>
               {codemodeCallCount === 1 ? t("codemode.callCountOne") : t("codemode.callCount", { count: codemodeCallCount })}
             </span>
           )}
-          {duration !== undefined ? (
-            <span style={{ fontSize: 11, color: "var(--text-dim)", flexShrink: 0, fontVariantNumeric: "tabular-nums" }}>{formatToolDuration(duration)}</span>
-          ) : clock && (
-            // Keyed by the start: a reconnect's replayed start gives a new one, and a stale tick would count from it.
-            <ToolClockTime key={"startedAt" in clock ? clock.startedAt : "ended"} clock={clock} />
+          {!mcpSidePanel && (
+            <svg
+              width="13"
+              height="13"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.9"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              className="uwork-process-chevron"
+              style={{
+                transform: expanded ? "rotate(90deg)" : "none",
+              }}
+              aria-hidden="true"
+            >
+              <polyline points="9 18 15 12 9 6" />
+            </svg>
           )}
-          <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="var(--text-dim)" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0, transform: expanded ? "rotate(180deg)" : "none", transition: "transform 0.15s" }}>
-            <polyline points="2 3.5 5 6.5 8 3.5" />
-          </svg>
         </button>
         {subagent && onOpenSubagent && (
           <button
@@ -1401,6 +1992,34 @@ function ToolCallBlock({ block, result, notRun, duration, clock, onOpenSubagent,
       )}
       </>)}
       {expanded && result && resultFooter}
+    </div>
+    {mcpSidePanel && mcpLabel && (
+      <div className="uwork-mcp-sidecard">
+        <div className="uwork-mcp-sidecard-left">
+          <ZCodeMcpAppIcon serverName={mcpLabel.server} size={38} />
+          <div className="uwork-mcp-sidecard-info">
+            <div className="uwork-mcp-sidecard-title">{mcpLabel.server}</div>
+            <div className="uwork-mcp-sidecard-sub">
+              {isToolRunning ? "正在侧栏打开…" : "已在侧栏打开"}
+            </div>
+          </div>
+        </div>
+        {(onOpenPluginByServer || (mcpFilePath && onOpenFile)) && (
+          <button
+            type="button"
+            className="uwork-mcp-sidecard-btn"
+            onClick={handleOpenMcpSideCard}
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <rect width="18" height="18" x="3" y="3" rx="2" />
+              <path d="M9 3v18" />
+              <path d="m16 15-3-3 3-3" />
+            </svg>
+            <span>打开</span>
+          </button>
+        )}
+      </div>
+    )}
     </div>
   );
 }

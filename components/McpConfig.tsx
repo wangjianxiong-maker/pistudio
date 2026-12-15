@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useId, useRef, useState, type Ref } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import type { McpExposure } from "@earendil-works/pi-coding-agent";
 import type {
   CodemodeMode,
@@ -172,6 +172,12 @@ import {
 } from "./mcp-sign-in-helpers";
 import { projectTrustReloadKey, scopeLabel } from "./settings-ui-helpers";
 import type { MessageKey, Translate } from "@/lib/i18n/types";
+import {
+  PluginScopeMenu,
+  buildScopeProjectOptions,
+  type PluginScopeProjectOption,
+} from "./PluginScopeMenu";
+import { scopeStyles, listStyles } from "./settings-resource-classes";
 
 /** What the panel has loaded; a project the route refused leaves the global listing and `projectError`. */
 export type McpConfigLoad =
@@ -209,7 +215,7 @@ export interface McpCodemodeSaveState {
 /** What the last group switch left undone, under that group's heading. */
 export interface McpGroupStatus {
   scope: McpScope;
-  /** Servers that reference PI_WEB_PASSWORD, which the switch left off. */
+  /** Servers that reference PI_STUDIO_PASSWORD, which the switch left off. */
   keptOff: number;
   /** The servers the route refused, of `total` asked for. */
   failures: { name: string; failure: McpActionFailure }[];
@@ -286,6 +292,7 @@ function pressedButton(): HTMLButtonElement | HTMLSelectElement | null {
  */
 export function McpConfig({
   cwd,
+  projects = [],
   onClose,
   embedded = false,
   trust,
@@ -293,6 +300,8 @@ export function McpConfig({
   onProjectTrustChanged,
 }: {
   cwd: string | null;
+  /** Known non-temporary projects for ZCode-style user/project scope switching. */
+  projects?: readonly PluginScopeProjectOption[];
   onClose: () => void;
   embedded?: boolean;
   /** The page's trust status for `cwd`; a change reloads the panel. */
@@ -302,9 +311,22 @@ export function McpConfig({
   /** Hands the page `cwd`'s trust after an Add wrote to its `.pi/mcp.json` (and maybe trusted it). */
   onProjectTrustChanged?: (cwd: string, status: ProjectTrustStatus) => void;
 }) {
+  const projectOptions = useMemo(
+    () => buildScopeProjectOptions(cwd, projects),
+    [cwd, projects],
+  );
+  // ZCode parity: default to "user" (global) and let the user switch to any real project.
+  const [selectedScopeKey, setSelectedScopeKey] = useState<string>("user");
+  useEffect(() => {
+    if (selectedScopeKey !== "user" && !projectOptions.some((p) => p.cwd === selectedScopeKey)) {
+      setSelectedScopeKey("user");
+    }
+  }, [selectedScopeKey, projectOptions]);
+  const activeCwd = selectedScopeKey === "user" ? null : selectedScopeKey;
+
   const [load, setLoad] = useState<McpConfigLoad>({ state: "loading" });
   const [refreshing, setRefreshing] = useState(false);
-  const [selected, setSelected] = useState<string | null>(() => getLastSettingsSelection("mcp", cwd));
+  const [selected, setSelected] = useState<string | null>(() => getLastSettingsSelection("mcp", activeCwd));
   const [codemodeSave, setCodemodeSave] = useState<McpCodemodeSaveState>({ saving: false, error: null });
   // Which change is on its way (`switch:<key>`, `remove:<key>`, `sign-out:<key>`, `group:<scope>`, `undo`); one at a time.
   const [busy, setBusy] = useState<string | null>(null);
@@ -346,7 +368,7 @@ export function McpConfig({
     const controller = new AbortController();
     controllerRef.current = controller;
     setRefreshing(true);
-    const result = await loadMcpOverview(cwd, undefined, controller.signal);
+    const result = await loadMcpOverview(activeCwd, undefined, controller.signal);
     if (request !== requestRef.current) return;
     setRefreshing(false);
     if (!result.ok) {
@@ -354,8 +376,43 @@ export function McpConfig({
       return;
     }
     setLoad({ state: "loaded", data: result.data, ...(result.projectError ? { projectError: result.projectError } : {}) });
-    setSelected((current) => pickMcpSelection(mcpServerGroups(result.data, Boolean(cwd)), current));
-  }, [cwd]);
+    setSelected((current) => pickMcpSelection(mcpServerGroups(result.data, Boolean(activeCwd)), current));
+  }, [activeCwd]);
+
+  const handleScopeChange = useCallback((nextKey: string) => {
+    setSelectedScopeKey(nextKey);
+    const nextCwd = nextKey === "user" ? null : nextKey;
+    setSelected(getLastSettingsSelection("mcp", nextCwd));
+    setAdding(false);
+    setActionError(null);
+    setGroupStatus(null);
+    setUndo(null);
+    setAdded(null);
+    setAddFailure(null);
+  }, []);
+
+  const handleTrustActiveProject = useCallback(async () => {
+    if (!activeCwd) return;
+    if (activeCwd === cwd && onTrustProject) {
+      onTrustProject();
+      return;
+    }
+    try {
+      const response = await fetch("/api/project-trust", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ cwd: activeCwd }),
+      });
+      if (response.ok) {
+        const nextStatus = await response.json() as ProjectTrustStatus;
+        onProjectTrustChanged?.(activeCwd, nextStatus);
+        void refresh();
+      }
+    } catch {
+      // Reload below will reflect current server state.
+      void refresh();
+    }
+  }, [activeCwd, cwd, onProjectTrustChanged, onTrustProject, refresh]);
 
   // A new trust decision for the folder (the trust dialog trusted it, or read
   // one made elsewhere) loads the panel again, in place, so the project's
@@ -452,7 +509,7 @@ export function McpConfig({
     setTests((runs) => ({ ...runs, [key]: { ...runs[key], running: true, startedAt: Date.now(), error: undefined, queueTimedOut: undefined, configKey: undefined } }));
     const current = loadRef.current;
     // As for a change: the project only when the listing covers it. A global stdio server runs there, else in the home folder.
-    const testCwd = current.state === "loaded" && current.data.project ? cwd : null;
+    const testCwd = current.state === "loaded" && current.data.project ? activeCwd : null;
     const result = await postMcpTest({ scope: server.scope, name: server.name }, testCwd);
     // Closed meanwhile: nothing is left to update.
     if (testRequestsRef.current.get(key) !== request) return;
@@ -461,7 +518,7 @@ export function McpConfig({
     const listing = loadRef.current;
     const listed = listing.state === "loaded" ? listing.data.servers.find((item) => mcpServerKey(item) === key) : undefined;
     if (mcpTestAnswerOutdates(result, listed)) void refresh();
-  }, [cwd, refresh]);
+  }, [activeCwd, refresh]);
 
   // A change answers with the overview read after it, which replaces the
   // listing; a load still on its way may predate the change, so it is dropped.
@@ -474,8 +531,8 @@ export function McpConfig({
       data,
       ...(current.state === "loaded" && current.projectError ? { projectError: current.projectError } : {}),
     }));
-    setSelected((current) => pickMcpSelection(mcpServerGroups(data, Boolean(cwd)), select ?? current));
-  }, [cwd]);
+    setSelected((current) => pickMcpSelection(mcpServerGroups(data, Boolean(activeCwd)), select ?? current));
+  }, [activeCwd]);
 
   // Sign in: the route starts the flow (or joins the one under way for the
   // server's URL) and answers at once. A refusal with a reason may mean the
@@ -487,12 +544,12 @@ export function McpConfig({
     setSignIns((runs) => ({ ...runs, [key]: { starting: true } }));
     const listing = loadRef.current;
     // As for Test: the project only when the listing covers it.
-    const signInCwd = listing.state === "loaded" && listing.data.project ? cwd : null;
+    const signInCwd = listing.state === "loaded" && listing.data.project ? activeCwd : null;
     const result = await postMcpSignIn({ scope: server.scope, name: server.name }, signInCwd);
     if (!mountedRef.current) return;
     setSignIns((runs) => ({ ...runs, [key]: mcpSignInRunAfterStart(result) }));
     if (!result.ok && result.error.reason !== undefined && !result.error.timedOut) void refresh();
-  }, [cwd, refresh]);
+  }, [activeCwd, refresh]);
 
   const pasteSignIn = useCallback(async (server: McpServerInfo, flowId: string, value: string) => {
     const key = mcpServerKey(server);
@@ -571,7 +628,7 @@ export function McpConfig({
     setBusy(busyKey);
     const current = loadRef.current;
     // The project only when the listing covers it: a folder the route refused would refuse the change too.
-    const writeCwd = current.state === "loaded" && current.data.project ? cwd : null;
+    const writeCwd = current.state === "loaded" && current.data.project ? activeCwd : null;
     const result = await postMcpAction(request, writeCwd, undefined, controller.signal);
     // Closed meanwhile: nothing is left to update.
     if (actionControllerRef.current !== controller) return undefined;
@@ -580,7 +637,7 @@ export function McpConfig({
     if (result.ok) applyOverview(result.data, select?.(result.data));
     else void refresh();
     return result;
-  }, [applyOverview, cwd, refresh]);
+  }, [applyOverview, activeCwd, refresh]);
 
   const switchServer = useCallback(async (server: McpServerInfo, enabled: boolean) => {
     const key = mcpServerKey(server);
@@ -700,7 +757,7 @@ export function McpConfig({
       // confirmation, Use <name>) would send the new draft with the old answer's names.
       if (!edited) setAddFailure(result.error);
       // A folder that changed under the step: the page shows its trust as it is now.
-      if (result.error.trust && cwd) onProjectTrustChanged?.(cwd, result.error.trust);
+      if (result.error.trust && activeCwd) onProjectTrustChanged?.(activeCwd, result.error.trust);
       setFocusBack({ control: pressed });
       return;
     }
@@ -711,11 +768,11 @@ export function McpConfig({
     // The pane goes with its button and its box: focus moves to the new server's row, which the answer selected.
     setFocusBack({ control: null, toSelectedRow: true });
     if (!written) return;
-    setAdded({ ...written, key: mcpServerKey(written), ...(trustedFolder && cwd ? { trustedFolder: cwd } : {}) });
-    if (writtenTrust && cwd) onProjectTrustChanged?.(cwd, writtenTrust);
+    setAdded({ ...written, key: mcpServerKey(written), ...(trustedFolder && activeCwd ? { trustedFolder: activeCwd } : {}) });
+    if (writtenTrust && activeCwd) onProjectTrustChanged?.(activeCwd, writtenTrust);
     const listed = result.data.servers.find((item) => mcpServerKey(item) === mcpServerKey(written));
     if (listed && !mcpTestBlock(listed, result.data)) void testServer(listed);
-  }, [cwd, onProjectTrustChanged, runAction, testServer]);
+  }, [activeCwd, onProjectTrustChanged, runAction, testServer]);
 
   // The notice goes when the route lets the removal go.
   const undoToken = undo?.token;
@@ -728,7 +785,7 @@ export function McpConfig({
 
   // One request for the whole group, answered per server: the ones the route
   // refuses keep their state and are named under the heading, and so are the
-  // ones referencing PI_WEB_PASSWORD, which switching on leaves off.
+  // ones referencing PI_STUDIO_PASSWORD, which switching on leaves off.
   const switchGroup = useCallback(async (scope: McpScope, servers: McpServerInfo[], enabled: boolean) => {
     const { targets, keptOff } = mcpGroupSwitchTargets(servers, enabled);
     const pressed = pressedButton();
@@ -753,12 +810,30 @@ export function McpConfig({
   }, [runAction]);
 
   useEffect(() => {
-    if (selected) setLastSettingsSelection("mcp", selected, cwd);
-  }, [cwd, selected]);
+    if (selected) setLastSettingsSelection("mcp", selected, activeCwd);
+  }, [activeCwd, selected]);
+
+  const scopeControl = (
+    <PluginScopeMenu
+      selectedScopeKey={selectedScopeKey}
+      projects={projectOptions}
+      onChange={handleScopeChange}
+      disabled={busy !== null}
+    />
+  );
+
+  const scopeToolbar = embedded ? undefined : (
+    <div className={scopeStyles.settingsScopeBar}>
+      <div className={scopeStyles.toolbarLeft}>{scopeControl}</div>
+    </div>
+  );
 
   return (
     <McpConfigView
-      cwd={cwd}
+      cwd={activeCwd}
+      layout={embedded ? "single" : "split"}
+      scopeControl={embedded ? scopeControl : undefined}
+      scopeToolbar={scopeToolbar}
       load={load}
       selected={selected}
       refreshing={refreshing}
@@ -779,6 +854,11 @@ export function McpConfig({
         setAdding(true);
         setAdded(null);
         setActionError(null);
+        setAddDraft((prev) => {
+          const next: McpAddDraft = { ...prev, scope: activeCwd ? "project" : "global" };
+          addDraftRef.current = next;
+          return next;
+        });
       }}
       onAddDraftChange={(draft) => {
         addDraftRef.current = draft;
@@ -808,7 +888,7 @@ export function McpConfig({
       onGroupSwitch={(scope, servers, enabled) => void switchGroup(scope, servers, enabled)}
       onRemove={(server) => void removeServer(server)}
       onUndo={() => void undoRemoval()}
-      onTrustProject={onTrustProject}
+      onTrustProject={activeCwd ? () => void handleTrustActiveProject() : onTrustProject}
       onClose={onClose}
     />
   );
@@ -823,6 +903,9 @@ export interface McpActionErrorState {
 /** The panel for a load in any state, without the fetch; exported for tests. */
 export function McpConfigView({
   cwd,
+  layout = "split",
+  scopeControl,
+  scopeToolbar,
   load,
   selected,
   refreshing,
@@ -862,6 +945,9 @@ export function McpConfigView({
   onClose,
 }: {
   cwd: string | null;
+  layout?: "split" | "single";
+  scopeControl?: ReactNode;
+  scopeToolbar?: ReactNode;
   load: McpConfigLoad;
   selected: string | null;
   refreshing: boolean;
@@ -913,6 +999,14 @@ export function McpConfigView({
   const { t } = useI18n();
   const unavailableNoticeId = useId();
   const trustNoticeId = useId();
+  const [singleView, setSingleView] = useState<"list" | "detail" | "codemode">("list");
+  const [searchQuery, setSearchQuery] = useState("");
+  useEffect(() => {
+    setSingleView("list");
+  }, [cwd]);
+  useEffect(() => {
+    if (adding) setSingleView("list");
+  }, [adding]);
   // The panel's own test results count as each server's status while they are the newest.
   const data = load.state === "loaded" ? mcpWithTestResults(load.data, tests) : undefined;
   const groups = data ? mcpServerGroups(data, Boolean(cwd)) : [];
@@ -994,6 +1088,414 @@ export function McpConfigView({
       ].filter(Boolean).join(" ")
     : "";
 
+  const noticesContent = (
+    <>
+      {unavailable && (
+        <ConfigNotice id={unavailableNoticeId}>
+          {noticeText(unavailable, t)}
+          {writesOff && <> {t(MCP_READ_ONLY_KEYS["mcp-off"])}</>}
+          {data && !data.mcp.available && data.mcp.detail && (
+            <> <code className="mcp-config-chip">{revealHiddenCharacters(data.mcp.detail)}</code></>
+          )}
+        </ConfigNotice>
+      )}
+      {hostInactive && (
+        <ConfigNotice>{t("mcp.hostInactive", { path: displayMcpPath(hostInactive.cwd), owner: displayMcpPath(hostInactive.owner) })}</ConfigNotice>
+      )}
+      {load.state === "loaded" && load.projectError && (
+        <ConfigNotice>{t("mcp.projectNotListed", { reason: failureText(load.projectError, t) })}</ConfigNotice>
+      )}
+      {trustNotice?.kind === "untrusted" && (
+        <ConfigTrustNotice id={trustNoticeId} message={trustMessage} trustLabel={t("mcp.trust.trustButton")} onTrust={onTrust} />
+      )}
+      {trustNotice?.kind === "inherited" && <ConfigNotice>{noticeText(trustNotice, t)}</ConfigNotice>}
+      {undo && (
+        <ConfigNotice
+          action={undo.error?.reason === "undo-unavailable" ? undefined : (
+            <ConfigButton ref={undoButtonRef} size="small" onClick={onUndo} disabled={undo.undoing || controlsBusy}>
+              {undo.undoing ? t("mcp.undoing") : t("mcp.undo")}
+            </ConfigButton>
+          )}
+        >
+          {t("mcp.removed", { name: revealHiddenCharacters(undo.name), path: displayMcpPath(undo.path) })}
+          {undo.error && <> {t("mcp.undoFailed")} {actionFailureText(undo.error, t)}</>}
+        </ConfigNotice>
+      )}
+      {added && data && addedServer && (
+        <McpAddedNoticeView
+          added={added}
+          cwd={cwd}
+          server={addedServer}
+          testing={tests[added.key]?.running === true}
+          signIn={signIns[added.key]}
+          signingOut={busy === `sign-out:${added.key}`}
+          signInBlock={addedServer ? mcpSignInBlock(addedServer, data) : undefined}
+          onSignIn={onSignIn}
+        />
+      )}
+    </>
+  );
+
+  if (layout === "single") {
+    const normalizedQuery = searchQuery.trim().toLowerCase();
+    const filteredGroups = groups
+      .map((group) => ({
+        ...group,
+        servers: normalizedQuery
+          ? group.servers.filter((server) =>
+              `${server.name} ${server.description ?? ""} ${mcpServerTarget(server) ?? ""}`.toLowerCase().includes(normalizedQuery),
+            )
+          : group.servers,
+      }))
+      .filter((group) => !normalizedQuery || group.servers.length > 0);
+
+    const statusCornerClass = (tone: McpStateTone, active: boolean) => {
+      if (!active) return listStyles.rowStatusCorner;
+      if (tone === "error") return `${listStyles.rowStatusCorner} ${listStyles.rowStatusError}`;
+      if (tone === "warning") return `${listStyles.rowStatusCorner} ${listStyles.rowStatusWarn}`;
+      if (tone === "on") return `${listStyles.rowStatusCorner} ${listStyles.rowStatusOk}`;
+      return `${listStyles.rowStatusCorner} ${listStyles.rowStatusAccent}`;
+    };
+
+    return (
+      <ConfigPanelShell
+        embedded={embedded}
+        title={t("settings.mcp")}
+        subtitle={cwd ? shortenPath(cwd) : undefined}
+        closeLabel={t("i18n.close")}
+        onClose={onClose}
+      >
+        <div className={`${listStyles.root} scrollbar-subtle`}>
+          <div className={listStyles.inner}>
+            {adding && data ? (
+              <>
+                <div className={listStyles.detailHeader}>
+                  <button
+                    type="button"
+                    className={listStyles.detailBackBtn}
+                    onClick={() => {
+                      if (selected) onSelect(selected);
+                      else onSelect(MCP_CODEMODE_SELECTION);
+                      setSingleView("list");
+                    }}
+                  >
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="m15 18-6-6 6-6" />
+                    </svg>
+                    <span>返回服务器列表</span>
+                  </button>
+                  <span className={listStyles.detailTitle}>{t("mcp.add.action")}</span>
+                </div>
+                <div className={listStyles.notices}>{noticesContent}</div>
+                <div className={listStyles.detailCard}>
+                  <McpAddServer
+                    data={data}
+                    cwd={cwd}
+                    draft={addDraft}
+                    busy={busy === "add"}
+                    controlsBusy={controlsBusy}
+                    failure={addFailure}
+                    onDraftChange={onAddDraftChange}
+                    onSubmit={onAddSubmit}
+                    onTrustProject={onTrust}
+                  />
+                </div>
+              </>
+            ) : singleView === "detail" && data && context && autoEnable && selectedServer ? (
+              <>
+                <div className={listStyles.detailHeader}>
+                  <button
+                    type="button"
+                    className={listStyles.detailBackBtn}
+                    onClick={() => setSingleView("list")}
+                  >
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="m15 18-6-6 6-6" />
+                    </svg>
+                    <span>返回服务器列表</span>
+                  </button>
+                  <span className={listStyles.detailTitle}>{revealHiddenCharacters(selectedServer.name)}</span>
+                </div>
+                <div className={listStyles.notices}>{noticesContent}</div>
+                <div className={listStyles.detailCard}>
+                  <McpServerDetail
+                    key={mcpServerKey(selectedServer)}
+                    server={selectedServer}
+                    context={context}
+                    codemode={data.codemode}
+                    toolSearchDisabled={data.toolSearchDisabled}
+                    autoEnable={autoEnable}
+                    block={writeBlock(selectedServer.scope)}
+                    blockNoticeId={blockNoticeId(writeBlock(selectedServer.scope))}
+                    uncheckedSaid={unavailable?.key === "mcp.unavailable.internals-unavailable"}
+                    inProject={mcpInProjectView(selectedServer, data)}
+                    inProjectBlock={writeBlock("project")}
+                    savedWhileOff={!data.mcp.available && !writesOff}
+                    busy={busy}
+                    controlsBusy={controlsBusy}
+                    actionError={actionError?.key === mcpServerKey(selectedServer) ? actionError.failure : null}
+                    test={mcpTestRunFor(tests[mcpServerKey(selectedServer)], selectedServer)}
+                    testBlock={mcpTestBlock(selectedServer, data)}
+                    signIn={signIns[mcpServerKey(selectedServer)]}
+                    signInBlock={mcpSignInBlock(selectedServer, data)}
+                    signOutBlock={mcpSignOutBlock(selectedServer, data)}
+                    onSwitch={onServerSwitch}
+                    onSwitchInProject={onServerSwitchInProject}
+                    onShowServer={(key) => {
+                      onSelect(key);
+                      setSingleView("detail");
+                    }}
+                    onExposureChange={onExposureChange}
+                    onRemove={onRemove}
+                    onTest={onTest}
+                    onSignIn={onSignIn}
+                    onSignOut={onSignOut}
+                    onSignInPaste={onSignInPaste}
+                    onSignInCancel={onSignInCancel}
+                  />
+                </div>
+              </>
+            ) : (
+              <>
+                <div className={listStyles.toolbar}>
+                  <div className={listStyles.toolbarLeft}>
+                    {scopeControl}
+                    {scopeControl && <span className={listStyles.divider} aria-hidden="true" />}
+                    <div className={listStyles.segmentGroup} role="tablist" aria-label={t("settings.mcp")}>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={singleView !== "codemode"}
+                        className={`${listStyles.segmentBtn}${singleView !== "codemode" ? ` ${listStyles.segmentBtnActive}` : ""}`}
+                        onClick={() => setSingleView("list")}
+                      >
+                        <span>服务器</span>
+                        <span className={listStyles.segmentCount}>{servers.length}</span>
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={singleView === "codemode"}
+                        className={`${listStyles.segmentBtn}${singleView === "codemode" ? ` ${listStyles.segmentBtnActive}` : ""}`}
+                        onClick={() => setSingleView("codemode")}
+                      >
+                        <span>{t("mcp.codemode.title")}</span>
+                      </button>
+                    </div>
+                  </div>
+                  <div className={listStyles.toolbarRight}>
+                    {singleView !== "codemode" && (
+                      <div className={listStyles.searchWrap}>
+                        <span className={listStyles.searchIcon} aria-hidden="true">
+                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                            <circle cx="11" cy="11" r="8" />
+                            <path d="m21 21-4.3-4.3" />
+                          </svg>
+                        </span>
+                        <input
+                          type="text"
+                          value={searchQuery}
+                          onChange={(e) => setSearchQuery(e.target.value)}
+                          placeholder="搜索 MCP 服务器"
+                          aria-label="搜索 MCP 服务器"
+                          className={listStyles.searchInput}
+                        />
+                      </div>
+                    )}
+                    <button
+                      type="button"
+                      className={listStyles.iconBtn}
+                      title={t("i18n.refresh")}
+                      aria-label={t("i18n.refresh")}
+                      disabled={controlsBusy}
+                      onClick={onRefresh}
+                    >
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+                        <path d="M3 3v5h5" />
+                        <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" />
+                        <path d="M16 16h5v5" />
+                      </svg>
+                    </button>
+                    {data && (
+                      <button
+                        type="button"
+                        ref={addActionRef}
+                        className={listStyles.addBtn}
+                        onClick={onAddOpen}
+                      >
+                        <span>+ {t("mcp.add.action")}</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className={listStyles.notices}>{noticesContent}</div>
+
+                {load.state === "loading" ? (
+                  <div className={listStyles.empty}>{t("i18n.loading")}</div>
+                ) : load.state === "failed" ? (
+                  <div role="alert" className={listStyles.errorBox}>
+                    {t("mcp.loadFailed")} {failureText(load.error, t)}
+                  </div>
+                ) : singleView === "codemode" && data && autoEnable ? (
+                  <div className={listStyles.detailCard}>
+                    <McpCodemodeDetail
+                      codemode={data.codemode}
+                      autoEnable={autoEnable}
+                      save={codemodeSave}
+                      serverBusy={busy !== null}
+                      onChange={onCodemodeChange}
+                      onModeChange={onCodemodeModeChange}
+                      onInlineBudgetSave={onCodemodeInlineBudgetSave}
+                    />
+                  </div>
+                ) : data && context ? (
+                  filteredGroups.length === 0 || (servers.length === 0 && !normalizedQuery) ? (
+                    <div className={listStyles.empty}>
+                      {normalizedQuery
+                        ? "没有匹配的 MCP 服务器"
+                        : emptyKey === "mcp.empty"
+                          ? t(emptyKey, { globalPath: displayMcpPath(globalFile?.path ?? "~/.pi/agent/mcp.json") })
+                          : emptyKey ? t(emptyKey) : "暂无 MCP 服务器"}
+                    </div>
+                  ) : (
+                    filteredGroups.map((group) => {
+                      const block = writeBlock(group.scope);
+                      const grpCounts = mcpGroupCounts(group.servers);
+                      const groupChecked = mcpGroupSwitchChecked(group.servers);
+                      const groupBlocked = block !== undefined || controlsBusy || mcpGroupSwitchTargets(group.servers, !groupChecked).targets.length === 0;
+                      const grpStatus = groupStatus?.scope === group.scope ? groupStatus : null;
+                      const grpStatusText = grpStatus ? groupStatusText(grpStatus, t) : undefined;
+                      const grpEmptyKey = mcpGroupEmptyKey(group);
+                      return (
+                        <section key={group.scope} className={listStyles.group}>
+                          <div className={listStyles.groupHeader}>
+                            <h3 className={listStyles.groupTitle}>
+                              <span>{scopeLabel(group.scope, t)}</span>
+                              <span className={listStyles.groupCount}>{group.servers.length}</span>
+                            </h3>
+                            {group.servers.length > 0 && (
+                              <ConfigSidebarGroupSwitch
+                                enabled={grpCounts.enabled}
+                                total={grpCounts.total}
+                                checked={groupChecked}
+                                disabled={groupBlocked}
+                                loading={busy === `group:${group.scope}`}
+                                describedBy={blockNoticeId(block)}
+                                label={t(groupChecked ? "mcp.groupSwitchOn" : "mcp.groupSwitchOff", { group: scopeLabel(group.scope, t) })}
+                                onChange={(enabled) => onGroupSwitch(group.scope, group.servers, enabled)}
+                              />
+                            )}
+                          </div>
+                          {grpStatusText && (
+                            <ConfigSidebarGroupStatus
+                              note={grpStatusText.note}
+                              error={grpStatusText.error}
+                            />
+                          )}
+                          {group.servers.length === 0 ? (
+                            <div className={listStyles.empty}>{grpEmptyKey ? t(grpEmptyKey) : "暂无 MCP 服务器"}</div>
+                          ) : (
+                            <div className={listStyles.list}>
+                              {group.servers.map((server) => {
+                                const key = mcpServerKey(server);
+                                const state = mcpServerRowState(server, context);
+                                const tone = mcpRowStateTone(state);
+                                const dot = mcpStatusDot(tone);
+                                const badgeKey = MCP_ROW_STATE_BADGE_KEYS[state];
+                                const target = mcpServerTarget(server);
+                                const testRun = mcpTestRunFor(tests[key], server);
+                                const serverTestBlock = mcpTestBlock(server, data);
+                                const switchBlocked = block !== undefined || controlsBusy || server.notAnObject || (!server.enabled && server.webPasswordField !== undefined);
+                                const desc = server.description
+                                  || (target ? `${server.transport ?? "mcp"} · ${target}` : t(mcpRowStateLabelKey(state, server.status)));
+                                return (
+                                  <div
+                                    key={key}
+                                    role="button"
+                                    tabIndex={0}
+                                    className={`${listStyles.row}${server.enabled ? "" : ` ${listStyles.rowMuted}`}`}
+                                    onClick={() => {
+                                      onSelect(key);
+                                      setSingleView("detail");
+                                    }}
+                                    onKeyDown={(e) => {
+                                      if (e.key === "Enter" || e.key === " ") {
+                                        e.preventDefault();
+                                        onSelect(key);
+                                        setSingleView("detail");
+                                      }
+                                    }}
+                                  >
+                                    <div className={listStyles.rowIconBox} aria-hidden="true">
+                                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                                        <rect x="3" y="3" width="18" height="7" rx="2" />
+                                        <rect x="3" y="14" width="18" height="7" rx="2" />
+                                        <path d="M7 6.5h.01M7 17.5h.01M11 6.5h6M11 17.5h6" />
+                                      </svg>
+                                      <span className={statusCornerClass(tone, Boolean(dot.active))} />
+                                    </div>
+                                    <div className={listStyles.rowBody}>
+                                      <div className={listStyles.rowTitleLine}>
+                                        <span className={listStyles.rowTitle}>{revealHiddenCharacters(server.name)}</span>
+                                        {badgeKey && (
+                                          <span className={listStyles.rowBadge}>
+                                            {t(badgeKey)}
+                                          </span>
+                                        )}
+                                      </div>
+                                      <div className={listStyles.rowDesc}>{desc}</div>
+                                    </div>
+                                    <div
+                                      className={listStyles.rowActions}
+                                      onClick={(e) => e.stopPropagation()}
+                                      onKeyDown={(e) => e.stopPropagation()}
+                                    >
+                                      {!serverTestBlock && (
+                                        <button
+                                          type="button"
+                                          className={listStyles.pillBtn}
+                                          disabled={testRun?.running === true}
+                                          onClick={() => onTest(server)}
+                                        >
+                                          {testRun?.running ? t("mcp.test.testing") : t("mcp.test.button")}
+                                        </button>
+                                      )}
+                                      {!server.notAnObject && (
+                                        <ConfigSwitch
+                                          checked={server.enabled}
+                                          loading={busy === `switch:${key}`}
+                                          disabled={switchBlocked}
+                                          label={t(server.enabled ? "mcp.server.switchOff" : "mcp.server.switchOn", { name: revealHiddenCharacters(server.name) })}
+                                          onChange={(enabled) => onServerSwitch(server, enabled)}
+                                        />
+                                      )}
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </section>
+                      );
+                    })
+                  )
+                ) : null}
+
+                {counts.total > 0 && singleView !== "codemode" && (
+                  <div className={listStyles.footerBar}>
+                    <span>{t("mcp.serverCount", { enabled: counts.enabled, total: counts.total })}</span>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        </div>
+      </ConfigPanelShell>
+    );
+  }
+
   return (
     <ConfigPanelShell
       embedded={embedded}
@@ -1002,52 +1504,9 @@ export function McpConfigView({
       closeLabel={t("i18n.close")}
       onClose={onClose}
     >
+      {scopeToolbar}
       {/* Up to six at once: they scroll in their own box, so the list and the pane keep most of the height. */}
-      <div className="mcp-config-notices">
-        {unavailable && (
-          <ConfigNotice id={unavailableNoticeId}>
-            {noticeText(unavailable, t)}
-            {writesOff && <> {t(MCP_READ_ONLY_KEYS["mcp-off"])}</>}
-            {data && !data.mcp.available && data.mcp.detail && (
-              <> <code className="mcp-config-chip">{revealHiddenCharacters(data.mcp.detail)}</code></>
-            )}
-          </ConfigNotice>
-        )}
-        {hostInactive && (
-          <ConfigNotice>{t("mcp.hostInactive", { path: displayMcpPath(hostInactive.cwd), owner: displayMcpPath(hostInactive.owner) })}</ConfigNotice>
-        )}
-        {load.state === "loaded" && load.projectError && (
-          <ConfigNotice>{t("mcp.projectNotListed", { reason: failureText(load.projectError, t) })}</ConfigNotice>
-        )}
-        {trustNotice?.kind === "untrusted" && (
-          <ConfigTrustNotice id={trustNoticeId} message={trustMessage} trustLabel={t("mcp.trust.trustButton")} onTrust={onTrust} />
-        )}
-        {trustNotice?.kind === "inherited" && <ConfigNotice>{noticeText(trustNotice, t)}</ConfigNotice>}
-        {undo && (
-          <ConfigNotice
-            action={undo.error?.reason === "undo-unavailable" ? undefined : (
-              <ConfigButton ref={undoButtonRef} size="small" onClick={onUndo} disabled={undo.undoing || controlsBusy}>
-                {undo.undoing ? t("mcp.undoing") : t("mcp.undo")}
-              </ConfigButton>
-            )}
-          >
-            {t("mcp.removed", { name: revealHiddenCharacters(undo.name), path: displayMcpPath(undo.path) })}
-            {undo.error && <> {t("mcp.undoFailed")} {actionFailureText(undo.error, t)}</>}
-          </ConfigNotice>
-        )}
-        {added && data && addedServer && (
-          <McpAddedNoticeView
-            added={added}
-            cwd={cwd}
-            server={addedServer}
-            testing={tests[added.key]?.running === true}
-            signIn={signIns[added.key]}
-            signingOut={busy === `sign-out:${added.key}`}
-            signInBlock={addedServer ? mcpSignInBlock(addedServer, data) : undefined}
-            onSignIn={onSignIn}
-          />
-        )}
-      </div>
+      <div className="mcp-config-notices">{noticesContent}</div>
 
       <ConfigSplitView>
         <ConfigSidebar>
@@ -1328,7 +1787,7 @@ function McpServerGroupList({
   const { t } = useI18n();
   const { enabled, total } = mcpGroupCounts(group.servers);
   // On only while every server it can turn on is: a partial group reads as off beside its count, and one
-  // click completes it; an entry it never turns on (PI_WEB_PASSWORD, not an object) cannot hold it off.
+  // click completes it; an entry it never turns on (PI_STUDIO_PASSWORD, not an object) cannot hold it off.
   const checked = mcpGroupSwitchChecked(group.servers);
   const emptyKey = mcpGroupEmptyKey(group);
   const statusText = status ? groupStatusText(status, t) : undefined;
@@ -1491,7 +1950,7 @@ function McpServerDetail({
   const inProjectNoteId = useId();
   const key = mcpServerKey(server);
   const name = revealHiddenCharacters(server.name);
-  // The route never turns on an entry that references PI_WEB_PASSWORD; turning one off still works.
+  // The route never turns on an entry that references PI_STUDIO_PASSWORD; turning one off still works.
   const passwordKeepsOff = !server.enabled && server.webPasswordField !== undefined;
   // An entry that is not an object has no `enabled` to write; Remove still works.
   const switchless = server.notAnObject === true;
@@ -1922,7 +2381,7 @@ function McpTestButton({
  * the last test request did. The status's own state word is left out when
  * that status is what gave the entry its state, which the label has just
  * said. Test points at the line saying why it cannot be used: the refusal's
- * own line for a refused entry or one that references PI_WEB_PASSWORD, which
+ * own line for a refused entry or one that references PI_STUDIO_PASSWORD, which
  * would otherwise be said twice.
  */
 function McpStatusRow({

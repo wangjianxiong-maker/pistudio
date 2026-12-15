@@ -42,3 +42,7 @@ export function parseSkillExpansion(text: string): SkillExpansion | null {
     args: args ?? "",
   };
 }
+
+export function skillExpansionLocation(text: string): string | undefined {
+  return SKILL_EXPANSION_RE.exec(text)?.[2];
+}

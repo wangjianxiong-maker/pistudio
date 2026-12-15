@@ -14,7 +14,7 @@ import {
 import { projectNameOf } from "@/lib/session-tree";
 import { ActivitySummary } from "./SessionTree";
 import { SidebarMenu, type SidebarMenuAnchor, type SidebarMenuItem } from "./SidebarMenu";
-import { BranchIcon, ChevronIcon, FolderIcon, FolderPlusIcon, PlusIcon, TrashIcon } from "./SidebarIcons";
+import { BranchIcon, CheckIcon, ChevronIcon, FolderIcon, FolderPlusIcon, MessageIcon, PlusIcon, SearchIcon, TrashIcon } from "./SidebarIcons";
 import { WorktreeCreateForm } from "./WorktreeCreateForm";
 import { errorMessage } from "@/lib/errors";
 
@@ -100,6 +100,11 @@ function displayPath(path: string, homeDir?: string): string {
 
 function worktreeLabel(worktree: WorktreeChoice): string {
   return worktree.branch ?? projectNameOf(worktree.path);
+}
+
+function isTempProjectPath(root: string): boolean {
+  const normalized = root.replace(/\\/g, "/");
+  return /(?:^|\/)\.pi\/workspace(?:\/|$)/.test(normalized);
 }
 
 /**
@@ -219,11 +224,35 @@ export function ProjectWorktreePicker({
 }: Props) {
   const { t } = useI18n();
   const [menu, setMenu] = useState<MenuState | null>(null);
+  const [inlineProjectMenuOpen, setInlineProjectMenuOpen] = useState(false);
+  const [inlineProjectQuery, setInlineProjectQuery] = useState("");
+  const inlineProjectWrapRef = useRef<HTMLDivElement>(null);
+  const inlineSearchInputRef = useRef<HTMLInputElement>(null);
   const menuRef = useRef(menu);
   menuRef.current = menu;
   const menuIdRef = useRef(0);
   const projectRef = useRef<HTMLButtonElement>(null);
   const worktreeRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!inlineProjectMenuOpen) return;
+    setInlineProjectQuery("");
+    const frame = requestAnimationFrame(() => inlineSearchInputRef.current?.focus());
+    const onMouseDown = (event: MouseEvent) => {
+      if (inlineProjectWrapRef.current?.contains(event.target as Node)) return;
+      setInlineProjectMenuOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setInlineProjectMenuOpen(false);
+    };
+    document.addEventListener("mousedown", onMouseDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      cancelAnimationFrame(frame);
+      document.removeEventListener("mousedown", onMouseDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [inlineProjectMenuOpen]);
   // An answer that arrives after the picker went away (the composer moved,
   // the first message went out) starts nothing: nobody asks for it any more.
   const mountedRef = useRef(false);
@@ -514,41 +543,135 @@ export function ProjectWorktreePicker({
     ([key, { running, unread }]) => key !== project?.key && (running > 0 || unread > 0),
   );
 
+  const isCurrentTemp = project ? isTempProjectPath(project.root) : true;
+  const inlineFormalProjects = inline
+    ? projectChoices(context).filter((choice) => !isTempProjectPath(choice.root))
+    : [];
+  const filteredInlineProjects = inline
+    ? inlineFormalProjects.filter((choice) => {
+        const q = inlineProjectQuery.trim().toLowerCase();
+        if (!q) return true;
+        const labelText = (choice.alias ?? projectNameOf(choice.root)).toLowerCase();
+        return labelText.includes(q) || choice.root.toLowerCase().includes(q);
+      })
+    : [];
+
   return (
     <div className={`project-picker is-${layout}`} role="group" aria-label={label}>
-      <button
-        ref={projectRef}
-        type="button"
-        className={project ? "project-picker-button is-project" : "project-picker-button is-project is-empty"}
-        title={project?.root ?? ""}
-        aria-haspopup="menu"
-        aria-expanded={menu?.kind === "project"}
-        onClick={(event) => openMenu("project", event.currentTarget)}
-      >
-        {/* Inline: a folder icon, the name (cut at its end) and a chevron;
-            the tooltip is the path. The files': the whole path, cut at its
-            left (the folder name at its end is what tells paths apart), no
-            icon and no chevron: the path is the box. A project the user
-            named shows that name; the tooltip keeps the path. */}
-        {inline && <FolderIcon size={12} className="project-picker-icon" />}
-        {/* A twin's parent folder is cut before its name, the "/" never. */}
-        {inline && project ? (
-          <span className="project-picker-name">
-            {project.alias === undefined && projectName?.note && <><span className="project-picker-parent">{projectName.note}</span>/</>}
-            <span className="project-picker-leaf">{project.alias ?? projectName?.name ?? projectNameOf(project.root)}</span>
-          </span>
-        ) : project?.alias !== undefined ? (
-          <span className="project-picker-label is-alias">{project.alias}</span>
-        ) : project ? (
-          <span className="project-picker-path"><span>{displayPath(project.root, homeDir)}</span></span>
-        ) : (
-          <span className="project-picker-label">{placeholder}</span>
-        )}
-        {otherActivity && (
-          <span className="project-picker-activity" role="img" title={t("sidebar.newActivity")} aria-label={t("sidebar.newActivity")} />
-        )}
-        {inline && <ChevronIcon size={9} className="project-picker-chevron sidebar-icon-down" />}
-      </button>
+      {inline ? (
+        <div ref={inlineProjectWrapRef} className="uwork-project-menu-wrap">
+          <button
+            ref={projectRef}
+            type="button"
+            className={`uwork-project-pill-btn${inlineProjectMenuOpen ? " is-open" : ""}`}
+            title={project?.root ?? ""}
+            aria-haspopup="menu"
+            aria-expanded={inlineProjectMenuOpen}
+            onClick={() => setInlineProjectMenuOpen((open) => !open)}
+          >
+            <FolderIcon size={15} className="uwork-project-pill-icon" />
+            <span className="uwork-project-pill-label">
+              {project && !isCurrentTemp
+                ? (project.alias ?? projectName?.name ?? projectNameOf(project.root))
+                : "选择项目"}
+            </span>
+            <ChevronIcon size={11} className="uwork-project-pill-chevron sidebar-icon-down" />
+          </button>
+          {inlineProjectMenuOpen && (
+            <div className="uwork-project-popover motion-open-up" role="menu" aria-label="选择项目">
+              <div className="uwork-project-popover-search">
+                <SearchIcon size={16} className="uwork-project-popover-search-icon" />
+                <input
+                  ref={inlineSearchInputRef}
+                  type="text"
+                  value={inlineProjectQuery}
+                  onChange={(event) => setInlineProjectQuery(event.target.value)}
+                  placeholder="搜索项目"
+                  className="uwork-project-popover-input"
+                />
+              </div>
+              <div className="uwork-project-popover-list scrollbar-subtle">
+                {filteredInlineProjects.length === 0 ? (
+                  <div className="uwork-project-popover-empty">暂无匹配项目</div>
+                ) : (
+                  filteredInlineProjects.map((choice) => {
+                    const isSelected = !isCurrentTemp && project?.key === choice.key;
+                    const displayName = choice.alias ?? projectNameOf(choice.root);
+                    return (
+                      <button
+                        key={choice.key}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={isSelected}
+                        className={`uwork-project-popover-item${isSelected ? " is-selected" : ""}`}
+                        title={choice.root}
+                        onClick={() => {
+                          setInlineProjectMenuOpen(false);
+                          if (!isSelected) onPick({ cwd: choice.root, projectKey: choice.key }, "project");
+                        }}
+                      >
+                        <FolderIcon size={16} className="uwork-project-popover-icon" />
+                        <span className="uwork-project-popover-name">{displayName}</span>
+                        {isSelected && <CheckIcon size={15} className="uwork-project-popover-check" />}
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+              <div className="uwork-project-popover-divider" />
+              <div className="uwork-project-popover-actions">
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="uwork-project-popover-item"
+                  onClick={() => {
+                    setInlineProjectMenuOpen(false);
+                    onOpenFolder(projectRef.current);
+                  }}
+                >
+                  <FolderPlusIcon size={16} className="uwork-project-popover-icon" />
+                  <span className="uwork-project-popover-name">创建项目</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={isCurrentTemp}
+                  className={`uwork-project-popover-item${isCurrentTemp ? " is-selected" : ""}`}
+                  onClick={() => {
+                    setInlineProjectMenuOpen(false);
+                    onUseDefaultDirectory();
+                  }}
+                >
+                  <MessageIcon size={16} className="uwork-project-popover-icon" />
+                  <span className="uwork-project-popover-name">不在项目中工作</span>
+                  {isCurrentTemp && <CheckIcon size={15} className="uwork-project-popover-check" />}
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      ) : (
+        <button
+          ref={projectRef}
+          type="button"
+          className={project ? "project-picker-button is-project" : "project-picker-button is-project is-empty"}
+          title={project?.root ?? ""}
+          aria-haspopup="menu"
+          aria-expanded={menu?.kind === "project"}
+          onClick={(event) => openMenu("project", event.currentTarget)}
+        >
+          {project?.alias !== undefined ? (
+            <span className="project-picker-label is-alias">{project.alias}</span>
+          ) : project ? (
+            <span className="project-picker-path"><span>{displayPath(project.root, homeDir)}</span></span>
+          ) : (
+            <span className="project-picker-label">{placeholder}</span>
+          )}
+          {otherActivity && (
+            <span className="project-picker-activity" role="img" title={t("sidebar.newActivity")} aria-label={t("sidebar.newActivity")} />
+          )}
+        </button>
+      )}
       {worktrees && (
         <button
           ref={worktreeRef}

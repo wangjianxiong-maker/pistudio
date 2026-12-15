@@ -9,7 +9,7 @@ type RuntimeModel = Awaited<ReturnType<ModelRuntime["getAvailable"]>>[number];
 /**
  * Extension provider and virtual models seen in any ModelRuntime of this process, by provider.
  *
- * pi-web builds a runtime per `/api/models` load, and the Models panel's routes share one that
+ * pistudio builds a runtime per `/api/models` load, and the Models panel's routes share one that
  * `lib/model-runtime.ts` builds again after a plugin change, a reload or its expiry. Some
  * extensions register their provider only in the first runtime of a process, deferring later
  * ones to `session_start` (pi-claude-bridge does, so a subagent sharing its parent's registry
@@ -18,13 +18,13 @@ type RuntimeModel = Awaited<ReturnType<ModelRuntime["getAvailable"]>>[number];
  * start on them.
  */
 declare global {
-  var __piWebProviderModelCatalog: Map<string, RuntimeModel[]> | undefined;
-  var __piWebProviderNameCatalog: Map<string, string> | undefined;
+  var __piStudioProviderModelCatalog: Map<string, RuntimeModel[]> | undefined;
+  var __piStudioProviderNameCatalog: Map<string, string> | undefined;
 }
 
 function catalog(): Map<string, RuntimeModel[]> {
-  globalThis.__piWebProviderModelCatalog ??= new Map();
-  return globalThis.__piWebProviderModelCatalog;
+  globalThis.__piStudioProviderModelCatalog ??= new Map();
+  return globalThis.__piStudioProviderModelCatalog;
 }
 
 /** Record extension providers and virtual models for runtimes that have not registered them yet. */
@@ -42,9 +42,9 @@ export async function rememberProviderModels(runtime: ModelRuntime): Promise<voi
     }
     byProvider.set(model.provider, [...(byProvider.get(model.provider) ?? []), model]);
   }
-  globalThis.__piWebProviderNameCatalog ??= new Map();
+  globalThis.__piStudioProviderNameCatalog ??= new Map();
   for (const provider of runtime.getProviders?.() ?? []) {
-    if (byProvider.has(provider.id) && provider.name.trim()) globalThis.__piWebProviderNameCatalog.set(provider.id, provider.name.trim());
+    if (byProvider.has(provider.id) && provider.name.trim()) globalThis.__piStudioProviderNameCatalog.set(provider.id, provider.name.trim());
   }
   const added = [...byProvider.keys()].some((provider) => !catalog().has(provider));
   for (const [provider, models] of byProvider) catalog().set(provider, models);
@@ -64,7 +64,7 @@ export function deferredProviderModels(runtime: ModelRuntime): RuntimeModel[] {
 
 /** Display names by provider id: this runtime's, then a deferred provider's remembered one, so its heading does not flip to the id. */
 export function providerDisplayNames(runtime: ModelRuntime): Map<string, string> {
-  const names = new Map(globalThis.__piWebProviderNameCatalog ?? []);
+  const names = new Map(globalThis.__piStudioProviderNameCatalog ?? []);
   for (const provider of runtime.getProviders()) names.set(provider.id, provider.name.trim() || provider.id);
   return names;
 }

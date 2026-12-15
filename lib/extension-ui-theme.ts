@@ -3,7 +3,7 @@ import { pathToFileURL } from "node:url";
 import { getPackageDir, Theme } from "@earendil-works/pi-coding-agent";
 
 // Extension components, widgets and statuses take a pi Theme; the page renders
-// their lines through `AnsiText`. pi-web answers as a terminal that reports no
+// their lines through `AnsiText`. pistudio answers as a terminal that reports no
 // colors, so pi's `system` theme gives what such a terminal gets: ANSI palette
 // indices for the colored tokens, the default colors for text, and faint (SGR 2)
 // for the dim tokens. The page draws that palette in its own light or dark scheme
@@ -80,12 +80,12 @@ class PlainTextTheme extends Theme {
 export const PLAIN_TEXT_THEME: Theme = new PlainTextTheme();
 
 declare global {
-  var __piWebExtensionUiTheme: Theme | undefined;
+  var __piStudioExtensionUiTheme: Theme | undefined;
 }
 
 /** The Theme extension UI is rendered with: the palette theme once loaded, plain text until then. */
 export function extensionUiTheme(): Theme {
-  return globalThis.__piWebExtensionUiTheme ?? PLAIN_TEXT_THEME;
+  return globalThis.__piStudioExtensionUiTheme ?? PLAIN_TEXT_THEME;
 }
 
 async function loadPaletteTheme(): Promise<void> {
@@ -96,10 +96,10 @@ async function loadPaletteTheme(): Promise<void> {
       generateSystemThemeColors?: (input: object) => SystemThemeColors;
     };
     if (typeof loaded.generateSystemThemeColors !== "function") throw new Error(`${path} has no generateSystemThemeColors`);
-    globalThis.__piWebExtensionUiTheme = createPaletteTheme(loaded.generateSystemThemeColors({}));
+    globalThis.__piStudioExtensionUiTheme = createPaletteTheme(loaded.generateSystemThemeColors({}));
   } catch (error) {
-    console.warn(`[pi-web] Extension UI stays plain text: ${error instanceof Error ? error.message : String(error)}`);
+    console.warn(`[pistudio] Extension UI stays plain text: ${error instanceof Error ? error.message : String(error)}`);
   }
 }
 
-if (!globalThis.__piWebExtensionUiTheme) void loadPaletteTheme();
+if (!globalThis.__piStudioExtensionUiTheme) void loadPaletteTheme();

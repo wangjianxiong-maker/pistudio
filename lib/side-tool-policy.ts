@@ -8,7 +8,7 @@ import type { InlineExtension } from "@earendil-works/pi-coding-agent";
 // delta, which providers that fold updates into the head would turn into a
 // different prefix from token one.
 
-export const SIDE_TOOL_POLICY_EXTENSION_NAME = "pi-web-side-tool-policy";
+export const SIDE_TOOL_POLICY_EXTENSION_NAME = "pistudio-side-tool-policy";
 
 export function sideToolBlockReason(toolName: string, runnable: readonly string[]): string {
   const runs = runnable.length > 0 ? `only runs ${runnable.join(", ")}` : "runs no tools";

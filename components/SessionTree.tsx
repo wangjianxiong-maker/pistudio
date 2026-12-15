@@ -44,7 +44,11 @@ import {
   ArchiveIcon,
   BranchIcon,
   ChevronIcon,
+  FolderIcon,
   FolderPlusIcon,
+  ProjectFolderOpenIcon,
+  ListTreeIcon,
+  MessageCirclePlusIcon,
   MoreIcon,
   PinIcon,
   PlusIcon,
@@ -101,6 +105,8 @@ export interface SessionTreeReveal {
 }
 
 export interface SessionTreeProps {
+  /** Share the task list viewport with the sections above and below the tree. */
+  sharedScroll?: boolean;
   rows: SidebarRow[];
   layout: SidebarLayout;
   /** Shown above the footer rows when there are no session/group rows; null = none. */
@@ -129,6 +135,7 @@ export interface SessionTreeProps {
   onToggleRecentSection?(section: RecentSection): void;
   onArchiveFamily(family: SessionFamily): void;
   onRestoreFamily(family: SessionFamily): void;
+  onTogglePinFamily?(family: SessionFamily, pinned: boolean): void;
   onOpenRowMenu(row: SessionRow, anchor: SidebarMenuAnchor, opener: HTMLElement | null): void;
   /** The sidebar dispatches the downstream event first. */
   onRowContextMenu(row: SessionRow, event: ReactMouseEvent): void;
@@ -142,6 +149,7 @@ export interface SessionTreeProps {
   onDeleteCancel(): void;
   /** A group's "+": a new session in that project at once, or the folder picker when its folder is gone (focus back to `opener` on Cancel). */
   onGroupNew(project: SidebarProject, opener: HTMLElement): void;
+  onGroupViewFiles?(project: SidebarProject): void;
   onGroupMenu(project: SidebarProject, opener: HTMLElement): void;
   /** An unpinned empty group's "Pin to keep": without sessions, only a pin keeps it listed. */
   onPinEmptyGroup(project: SidebarProject): void;
@@ -208,7 +216,19 @@ export function SessionTree(props: SessionTreeProps): ReactNode {
   const scrollRef = useRef<HTMLDivElement>(null);
   const innerRef = useRef<HTMLDivElement>(null);
   const ghostRef = useRef<HTMLDivElement>(null);
-  useScrollbarVisibility(scrollRef);
+  const { sharedScroll } = props;
+  const setScrollHost = useCallback((node: HTMLDivElement | null) => {
+    scrollRef.current = sharedScroll ? node?.closest<HTMLDivElement>(".uwork-sections-body") ?? null : node;
+  }, [sharedScroll]);
+  useScrollbarVisibility(scrollRef, !sharedScroll);
+  // Virtual rows use tree coordinates. The outer viewport also contains the
+  // project heading and, in archive mode, the back button above these rows.
+  const origin = useRef(0);
+  const measureOrigin = useCallback((element: HTMLElement) => {
+    const inner = innerRef.current;
+    origin.current = sharedScroll && inner
+      ? inner.getBoundingClientRect().top - element.getBoundingClientRect().top + element.scrollTop : 0;
+  }, [sharedScroll]);
   const [scrollTop, setScrollTop] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(0);
   const [focusedRowKey, setFocusedRowKey] = useState<string | null>(null);
@@ -220,13 +240,15 @@ export function SessionTree(props: SessionTreeProps): ReactNode {
     scrollFrameRef.current = requestAnimationFrame(() => {
       scrollFrameRef.current = null;
       const element = scrollRef.current;
-      if (element) setScrollTop(element.scrollTop);
+      if (element) setScrollTop(element.scrollTop - origin.current);
     });
   }, []);
 
   useLayoutEffect(() => {
     const element = scrollRef.current;
     if (!element) return;
+    if (sharedScroll) element.addEventListener("scroll", handleScroll, { passive: true });
+    measureOrigin(element);
     // A classic scrollbar takes width on the right only; the rows read its
     // width so they end 6px in or on its gutter. The files below the
     // sessions read it from the sidebar's root, to end their keys and boxes
@@ -239,20 +261,23 @@ export function SessionTree(props: SessionTreeProps): ReactNode {
     };
     syncScrollbarWidth();
     setViewportHeight(element.clientHeight);
-    setScrollTop(element.scrollTop);
-    if (typeof ResizeObserver === "undefined") return;
+    setScrollTop(element.scrollTop - origin.current);
+    const detach = () => element.removeEventListener("scroll", handleScroll);
+    if (typeof ResizeObserver === "undefined") return detach;
     // The gutter is reserved (scrollbar-gutter in sidebar.css), but its width
     // still changes with the pointer media query, which resizes the content box.
     const observer = new ResizeObserver(() => {
       syncScrollbarWidth();
+      measureOrigin(element);
       setViewportHeight(element.clientHeight);
       // Inside a hidden tab the height was 0; coming back, the position may
       // have changed without a scroll event.
-      setScrollTop(element.scrollTop);
+      setScrollTop(element.scrollTop - origin.current);
     });
     observer.observe(element);
-    return () => observer.disconnect();
-  }, []);
+    if (sharedScroll && treeRef.current) observer.observe(treeRef.current);
+    return () => { detach(); observer.disconnect(); };
+  }, [handleScroll, measureOrigin, sharedScroll, loading]);
 
   useEffect(() => () => {
     if (scrollFrameRef.current !== null) cancelAnimationFrame(scrollFrameRef.current);
@@ -351,10 +376,10 @@ export function SessionTree(props: SessionTreeProps): ReactNode {
     let index = rows.findIndex((row) => row.key === pending.rowKey);
     if (index < 0) index = rows.findIndex((row) => row.key === pending.fallbackKey);
     if (pending.scroll && element && index >= 0) {
-      const next = revealScrollTop(offsets, index, element.scrollTop, element.clientHeight);
-      if (next !== null) element.scrollTop = next;
+      const next = revealScrollTop(offsets, index, element.scrollTop - origin.current, element.clientHeight);
+      if (next !== null) element.scrollTop = next + origin.current;
       // The browser may clamp scrollTop when the list shrank: keep the window in step either way.
-      setScrollTop(element.scrollTop);
+      setScrollTop(element.scrollTop - origin.current);
     }
     if (pending.focus) pendingFocusRef.current = { rowKey: pending.rowKey, fallbackKey: pending.fallbackKey, tries: 0 };
   }, [rows, offsets]);
@@ -373,9 +398,9 @@ export function SessionTree(props: SessionTreeProps): ReactNode {
       const element = scrollRef.current;
       // A tree in a hidden tab has no box to scroll: it gets its saved position back when shown.
       if (element && element.getClientRects().length > 0) {
-        const next = revealScrollTop(offsets, index, element.scrollTop, element.clientHeight, pendingReveal.block);
-        if (next !== null) element.scrollTop = next;
-        setScrollTop(element.scrollTop);
+        const next = revealScrollTop(offsets, index, element.scrollTop - origin.current, element.clientHeight, pendingReveal.block);
+        if (next !== null) element.scrollTop = next + origin.current;
+        setScrollTop(element.scrollTop - origin.current);
       }
       if (pendingReveal.takeFocusFrom) {
         pendingFocusRef.current = { rowKey: pendingReveal.rowKey, fallbackKey: pendingReveal.rowKey, tries: 0, takeFocusFrom: pendingReveal.takeFocusFrom };
@@ -394,7 +419,7 @@ export function SessionTree(props: SessionTreeProps): ReactNode {
       pendingFocusRef.current = null;
       return;
     }
-    const root = scrollRef.current;
+    const root = treeRef.current;
     const rowElement = (key: string) => root?.querySelector(`[data-row-key="${CSS.escape(key)}"]`) ?? null;
     const row = rowElement(target.rowKey);
     // A saved session row's first control is its link, the others' a button.
@@ -429,9 +454,9 @@ export function SessionTree(props: SessionTreeProps): ReactNode {
       {error && <div className="session-tree-message is-error">{error}</div>}
       {showEmpty && <div className="session-tree-message">{emptyLabel}</div>}
       <div
-        ref={scrollRef}
-        className="session-tree-scroll scrollbar-subtle"
-        onScroll={handleScroll}
+        ref={setScrollHost}
+        className={sharedScroll ? "session-tree-content" : "session-tree-scroll scrollbar-subtle"}
+        onScroll={sharedScroll ? undefined : handleScroll}
         onFocus={handleFocus}
         onBlur={handleBlur}
         onPointerDownCapture={groupDrag.onPointerDownCapture}
@@ -510,7 +535,13 @@ export function SessionTree(props: SessionTreeProps): ReactNode {
 
 type Handlers = RefObject<SessionTreeProps>;
 
-function rowStyle(top: number, height: number) {
+function rowStyle(top: number, height: number, kind?: "session" | "group") {
+  if (kind === "session" && height <= 36) {
+    return { top: top + 1, height: Math.max(0, height - 2) };
+  }
+  if (kind === "group" && height === 36) {
+    return { top: top + 1, height: 32 };
+  }
   return { top, height };
 }
 
@@ -654,6 +685,17 @@ const SessionRowView = memo(function SessionRowView({
     meta = formatShortRelativeTime(family.latestModified, locale, nowDate);
   }
 
+  const taskHoverCard = JSON.stringify({
+    kind: "task",
+    title,
+    workspaceName: row.project.name,
+    path: root.cwd,
+    lastActivity: formatRelativeTime(family.latestModified, locale, nowDate),
+    branch: root.branch ?? null,
+    isWorktree: Boolean(root.isWorktree),
+    details,
+  });
+
   // Archive (or restore) one click away: desktop only, never for a running
   // family, which would come straight back.
   const quickAction = layout === "desktop" && (context === "archive" || !status.running);
@@ -681,7 +723,7 @@ const SessionRowView = memo(function SessionRowView({
   return (
     <div
       className={className}
-      style={rowStyle(top, height)}
+      style={rowStyle(top, height, "session")}
       data-row-key={row.key}
       draggable={!status.transient}
       onDragStart={(event) => startSessionDrag(event, root)}
@@ -693,9 +735,26 @@ const SessionRowView = memo(function SessionRowView({
       onPointerLeave={status.transient ? undefined : () => handlers.current.onPrefetchCancel()}
       onPointerDown={status.transient ? undefined : (event) => { if (event.pointerType !== "touch") handlers.current.onPrefetchFamily(family, true); }}
     >
+      {!status.transient && context !== "archive" && handlers.current.onTogglePinFamily && (() => {
+        const isPinned = context === "pinned";
+        return (
+          <button
+            type="button"
+            className={`session-tree-pin-action${isPinned ? " is-pinned" : ""}`}
+            aria-label={t(isPinned ? "sidebar.unpin" : "sidebar.pin")}
+            title={t(isPinned ? "sidebar.unpin" : "sidebar.pin")}
+            onClick={(event) => {
+              event.stopPropagation();
+              handlers.current.onTogglePinFamily?.(family, !isPinned);
+            }}
+          >
+            <PinIcon size={12} />
+          </button>
+        );
+      })()}
       {status.transient ? (
         // No file yet: a link would open a session no other tab can load.
-        <button type="button" className="session-tree-main" title={tooltip} aria-current={status.selected ? "true" : undefined}>
+        <button type="button" className="session-tree-main" data-hover-card={taskHoverCard} aria-current={status.selected ? "true" : undefined}>
           {mainContent}
         </button>
       ) : (
@@ -706,7 +765,7 @@ const SessionRowView = memo(function SessionRowView({
         <a
           className="session-tree-main"
           href={sessionDeepLink(root.id)}
-          title={tooltip}
+          data-hover-card={taskHoverCard}
           aria-current={status.selected ? "true" : undefined}
           onClick={(event) => {
             // The row's handler must not select it again, nor on a modified click.
@@ -748,21 +807,6 @@ const SessionRowView = memo(function SessionRowView({
               <ArchiveIcon size={13} />
             </button>
           ))}
-          <button
-            type="button"
-            className={`session-tree-action session-tree-more-action${menuOpen ? " is-active" : ""}`}
-            aria-label={t("sidebar.moreActions")}
-            title={t("sidebar.moreActions")}
-            aria-haspopup="menu"
-            aria-expanded={menuOpen}
-            onClick={(event) => {
-              event.stopPropagation();
-              const button = event.currentTarget;
-              handlers.current.onOpenRowMenu(row, anchorOf(button), button);
-            }}
-          >
-            <MoreIcon size={14} />
-          </button>
         </span>
       )}
     </div>
@@ -978,7 +1022,7 @@ const GroupRowView = memo(function GroupRowView({
     <div
       ref={rowRef}
       className={className}
-      style={rowStyle(top, height)}
+      style={rowStyle(top, height, "group")}
       data-row-key={row.key}
       onPointerDown={canDrag ? (event) => drag.onPointerDown(event, project.key) : undefined}
     >
@@ -986,30 +1030,24 @@ const GroupRowView = memo(function GroupRowView({
         type="button"
         className="session-tree-group-toggle"
         aria-expanded={expanded}
-        title={project.root}
+        data-hover-card={JSON.stringify({
+          kind: "project",
+          title: project.name,
+          path: project.root,
+        })}
         onClick={(event) => handlers.current.onToggleGroup(project.key, event.altKey)}
       >
-        {/* A section header, not one more row: the chevron leads in a
-            column of its own, so the name starts where the session titles
-            below it do and every header's chevron lines up. */}
-        <ChevronIcon size={12} strokeWidth={3} className={`session-tree-chevron${expanded ? " is-open" : ""}`} />
+        {/* UWork-style project folder icon (closed / open) */}
+        {expanded ? (
+          <ProjectFolderOpenIcon size={16} className="session-tree-group-folder is-open" />
+        ) : (
+          <FolderIcon size={16} className="session-tree-group-folder" />
+        )}
         <span className="session-tree-group-name">{project.name}</span>
         {project.pinned && <PinIcon size={10} className="session-tree-group-pin" label={t("sidebar.pinnedProject")} />}
         {!expanded && <ActivitySummary running={row.running} awaiting={row.awaiting} unread={row.unread} t={t} />}
       </button>
       <span className="session-tree-group-actions">
-        <button
-          type="button"
-          className="session-tree-group-action"
-          aria-label={t("sidebar.newSessionInProject", { name: project.name })}
-          title={t("sidebar.newSessionInProject", { name: project.name })}
-          onClick={(event) => {
-            event.stopPropagation();
-            handlers.current.onGroupNew(project, event.currentTarget);
-          }}
-        >
-          <PlusIcon size={13} />
-        </button>
         <button
           type="button"
           className={`session-tree-group-action${menuOpen ? " is-active" : ""}`}
@@ -1022,7 +1060,33 @@ const GroupRowView = memo(function GroupRowView({
             handlers.current.onGroupMenu(project, event.currentTarget);
           }}
         >
-          <MoreIcon size={13} />
+          <MoreIcon size={14} />
+        </button>
+        {handlers.current.onGroupViewFiles && (
+          <button
+            type="button"
+            className="session-tree-group-action"
+            aria-label={`查看 ${project.name} 文件`}
+            title="查看文件"
+            onClick={(event) => {
+              event.stopPropagation();
+              handlers.current.onGroupViewFiles?.(project);
+            }}
+          >
+            <ListTreeIcon size={14} />
+          </button>
+        )}
+        <button
+          type="button"
+          className="session-tree-group-action"
+          aria-label={t("sidebar.newSessionInProject", { name: project.name })}
+          title="新建任务"
+          onClick={(event) => {
+            event.stopPropagation();
+            handlers.current.onGroupNew(project, event.currentTarget);
+          }}
+        >
+          <MessageCirclePlusIcon size={14} />
         </button>
       </span>
     </div>

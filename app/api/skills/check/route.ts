@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import type { SkillInstallScope } from "@/lib/api-types";
 import { checkSkillUpdates } from "@/lib/skill-updates";
-import { loadSkillsWithInstallInfo } from "@/lib/skills-service";
+import { loadGlobalSkillsWithInstallInfo, loadSkillsWithInstallInfo } from "@/lib/skills-service";
 import { cwdAccessRefusal } from "@/lib/file-access";
 import { errorMessage } from "@/lib/errors";
 
@@ -13,10 +13,14 @@ export async function POST(req: Request) {
       cwd?: unknown;
       package?: unknown;
       scope?: unknown;
+      userOnly?: unknown;
     };
     const cwd = typeof body.cwd === "string" ? body.cwd : "";
-    const refused = await cwdAccessRefusal(cwd);
-    if (refused) return refused;
+    const isUserOnly = body.userOnly === true && !cwd;
+    if (!isUserOnly) {
+      const refused = await cwdAccessRefusal(cwd);
+      if (refused) return refused;
+    }
 
     const pkg = typeof body.package === "string" ? body.package : undefined;
     const scope = body.scope === "global" || body.scope === "project"
@@ -26,7 +30,9 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "package and scope must be provided together" }, { status: 400 });
     }
 
-    const { skills } = await loadSkillsWithInstallInfo(cwd);
+    const { skills } = isUserOnly
+      ? await loadGlobalSkillsWithInstallInfo()
+      : await loadSkillsWithInstallInfo(cwd);
     const installs = skills
       .map((skill) => skill.install)
       .filter((install): install is NonNullable<typeof install> => Boolean(install))

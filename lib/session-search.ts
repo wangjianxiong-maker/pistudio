@@ -5,7 +5,7 @@ import type { SessionInfo } from "./types";
 
 // Kept as literals: this module imports nothing at run time, so its test loads
 // it with Node's type stripping alone. Canonical definitions: session-family.ts.
-const SIDE_BOUNDARY_MESSAGE_TYPE = "pi-web:side-boundary";
+const SIDE_BOUNDARY_MESSAGE_TYPE = "pistudio:side-boundary";
 const SIDE_SESSION_NAME = "Side chat";
 
 const MAX_FILES = 500;

@@ -17,7 +17,7 @@ import type {
 // how the debug panel tells this page's streams from another's. On the window, not in a module:
 // a Fast Refresh re-evaluates the module while the open stream keeps the id it was opened with,
 // and a new id would make the page's own stream look like another page's.
-const PAGE_ID_KEY = Symbol.for("pi-web:page-id");
+const PAGE_ID_KEY = Symbol.for("pistudio:page-id");
 
 export function pageId(): string {
   const store = globalThis as Record<PropertyKey, unknown>;
@@ -186,7 +186,7 @@ export function readRunningPoll(): DebugRunningPoll {
 
 /**
  * The protocol the page itself loaded over ("http/1.1", "h2", "h3"), or null when the browser does
- * not say. pi-web serves plain HTTP/1.1, where a browser keeps six connections per origin for all
+ * not say. pistudio serves plain HTTP/1.1, where a browser keeps six connections per origin for all
  * its tabs (#1283); h2 means a TLS proxy in front. Open streams never reach Resource Timing, so
  * only the navigation entry is read, and its buffer is never touched.
  */

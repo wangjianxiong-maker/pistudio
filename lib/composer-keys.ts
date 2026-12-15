@@ -180,7 +180,7 @@ export function composerKeyAction(event: ComposerKeyEvent, state: ComposerKeySta
 
   if (sendShortcut) {
     if (state.isStreaming && (state.canSteer || state.canFollowUp)) {
-      return { type: "queue", mode: (event.altKey && state.canFollowUp) || !state.canSteer ? "followup" : "steer" };
+      return { type: "queue", mode: state.canFollowUp ? "followup" : "steer" };
     }
     return { type: "send" };
   }

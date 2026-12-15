@@ -79,7 +79,8 @@ import {
 } from "./EnabledModelsSection";
 import { providerBadgeLabel } from "./enabled-models-helpers";
 import { OAuthPastePanel } from "./OAuthPastePanel";
-import { ProviderIcon } from "./ProviderIcon";
+import { ProviderIcon, ProviderIconPicker, deleteCustomProviderIcon, renameCustomProviderIcon, saveCustomProviderIcon, useCustomProviderIcons } from "./ProviderIcon";
+import { modelIconChanges } from "./model-icons";
 import { ProviderUsageSummary } from "./ProviderUsageSummary";
 import { readJsonBody, readJsonOrThrow } from "@/lib/fetch-json";
 import { errorMessage } from "@/lib/errors";
@@ -438,7 +439,10 @@ function ProviderDetail({ name, editingName, fallbackLabel, provider, onChange, 
       <div className="config-detail-heading">
         <ConfigDetailHeader>
           <ConfigDetailHeaderInfo>
-            <SectionTitle>{t("i18n.provider")}</SectionTitle>
+            <div style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+              <ProviderIcon id={name} size={18} />
+              <SectionTitle>{t("i18n.provider")}</SectionTitle>
+            </div>
           </ConfigDetailHeaderInfo>
           <ConfigDetailActions>
             <EnabledModelsProviderSwitch providerId={name} controller={enabledModels} noteId={switchNoteId} />
@@ -462,6 +466,10 @@ function ProviderDetail({ name, editingName, fallbackLabel, provider, onChange, 
       <ConfigField label={t("models.providerDisplayName")}>
         <TextInput value={provider.name ?? ""} onChange={(v) => onChange(setProviderDisplayName(provider, v))}
           placeholder={fallbackLabel} />
+      </ConfigField>
+
+      <ConfigField label="图标">
+        <ProviderIconPicker providerId={name} />
       </ConfigField>
 
       <ConfigField label="Base URL">
@@ -919,12 +927,14 @@ function fillEmptyModelFields(
 }
 
 function ModelDetail({
+  iconSource,
   providerName,
   provider,
   model,
   onChange,
   onDelete,
 }: {
+  iconSource: { providerId: string; modelId: string };
   providerName: string;
   provider: ProviderEntry;
   model: ModelEntry;
@@ -1212,6 +1222,12 @@ function ModelDetail({
         <ConfigField label="ID *"><TextInput value={model.id} onChange={(v) => set("id", v)} placeholder="model-id" mono /></ConfigField>
         <ConfigField label="Name"><TextInput value={model.name ?? ""} onChange={(v) => set("name", v || undefined)} placeholder={t("models.displayNamePlaceholder")} /></ConfigField>
       </div>
+
+      <ConfigField label="模型图标">
+        {iconSource.modelId ? (
+          <ProviderIconPicker {...iconSource} />
+        ) : <span style={{ color: "var(--text-muted)" }}>填写模型 ID 后即可设置图标</span>}
+      </ConfigField>
 
       <div style={{ padding: "2px 0" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
@@ -1609,7 +1625,10 @@ function OAuthDetail({ provider, onRefresh, enabledModels, contextSettings }: {
     <div style={{ display: "flex", flexDirection: "column", gap: provider.loggedIn && loginState.phase === "idle" ? 0 : 16 }}>
       <ConfigDetailHeader>
         <ConfigDetailHeaderInfo>
-          <SectionTitle>{t("i18n.subscription")}</SectionTitle>
+          <div style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+            <ProviderIcon id={provider.id} size={18} />
+            <SectionTitle>{t("i18n.subscription")}</SectionTitle>
+          </div>
         </ConfigDetailHeaderInfo>
         <ConfigDetailActions>
           <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
@@ -1801,7 +1820,10 @@ function ApiKeyDetail({ provider, onRefresh, enabledModels, contextSettings }: {
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
       <ConfigDetailHeader>
         <ConfigDetailHeaderInfo>
-          <SectionTitle>{llama ? provider.displayName : "API Key"}</SectionTitle>
+          <div style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+            <ProviderIcon id={provider.id} size={18} />
+            <SectionTitle>{llama ? provider.displayName : "API Key"}</SectionTitle>
+          </div>
         </ConfigDetailHeaderInfo>
         <ConfigDetailActions>
           <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
@@ -2080,6 +2102,16 @@ export function ModelsConfig({ onClose, embedded = false, cwd = null, onDirtyCha
   /** Sidebar row keys by model object: a moved row stays mounted, and keeps focus. */
   const modelKeysRef = useRef(new WeakMap<ModelEntry, string>());
   const modelKeySequenceRef = useRef(0);
+  const icons = useCustomProviderIcons();
+  // Keep using the saved identity while the user types a new id. Move icons only on Save.
+  const modelIconSource = useCallback((providerId: string, index: number, id: string) => {
+    const modelId = savedModelIdsRef.current.get(providerId)?.[index];
+    if (!modelId) return { providerId, modelId: id.trim() };
+    for (const [from, to] of renamesRef.current) {
+      if (to === providerId) return { providerId: from, modelId };
+    }
+    return { providerId, modelId };
+  }, []);
   /** The model row being dragged, and the row its drop line is on. */
   const draggedModelRef = useRef<{ providerName: string; index: number } | null>(null);
   const [modelDrop, setModelDrop] = useState<{ providerName: string; index: number; after: boolean } | null>(null);
@@ -2234,8 +2266,12 @@ export function ModelsConfig({ onClose, embedded = false, cwd = null, onDirtyCha
   }, []);
 
   const renameProvider = useCallback((oldName: string, newName: string) => {
-    if (applyProviderRename(config, oldName, newName)) setSaveError(null);
-    else setSaveError(t("models.providerIdTaken", { name: newName }));
+    if (applyProviderRename(config, oldName, newName)) {
+      setSaveError(null);
+      void renameCustomProviderIcon(oldName, newName);
+    } else {
+      setSaveError(t("models.providerIdTaken", { name: newName }));
+    }
   }, [applyProviderRename, config, t]);
 
   const deleteProvider = useCallback((name: string) => {
@@ -2248,6 +2284,7 @@ export function ModelsConfig({ onClose, embedded = false, cwd = null, onDirtyCha
     setProviderNameDraft((prev) => prev?.provider === name ? null : prev);
     setConfig(next);
     setSelection(remaining.length > 0 ? { type: "provider", name: remaining[0] } : null);
+    void deleteCustomProviderIcon(name);
     // A phone goes back to the list the provider left, not to another provider's detail.
     closeDetail();
   }, [config, closeDetail]);
@@ -2469,6 +2506,7 @@ export function ModelsConfig({ onClose, embedded = false, cwd = null, onDirtyCha
       // patterns against the new catalog and re-read.
       const renames = [...renamesRef.current].map(([from, to]) => ({ from, to }));
       const modelRenames = collectModelRenames(draft, savedModelIdsRef.current, renamesRef.current);
+      const iconChanges = modelIconChanges(savedConfig, draft, icons, modelIconSource);
       savedProvidersRef.current = new Set(Object.keys(draft.providers ?? {}));
       savedModelIdsRef.current = savedModelIds(draft);
       renamesRef.current.clear();
@@ -2477,6 +2515,7 @@ export function ModelsConfig({ onClose, embedded = false, cwd = null, onDirtyCha
       // name still equals the old saved `name`, so both move together.
       const nextSavedNames = savedProviderNames(draft);
       void refreshAuthProviders().then((refreshed) => { if (refreshed) setSavedNames(nextSavedNames); });
+      for (const [key, icon] of iconChanges) await saveCustomProviderIcon(key, icon);
     } catch (e) {
       if (e instanceof ProviderEntryError) {
         setSaveError(t(PROVIDER_ENTRY_MESSAGES[e.problem], { provider: e.provider }));
@@ -2489,7 +2528,7 @@ export function ModelsConfig({ onClose, embedded = false, cwd = null, onDirtyCha
     } finally {
       setSaving(false);
     }
-  }, [applyProviderRename, config, enabledModels, loadError, providerNameDraft, refreshAuthProviders, t]);
+  }, [applyProviderRename, config, enabledModels, icons, loadError, modelIconSource, providerNameDraft, refreshAuthProviders, savedConfig, t]);
 
   const providers = Object.entries(config.providers ?? {}).filter(([id, entry]) => {
     if (!isOverridesOnly(entry) || savedNames.has(id)) return true;
@@ -2555,6 +2594,7 @@ export function ModelsConfig({ onClose, embedded = false, cwd = null, onDirtyCha
         providerName={selection.providerName}
         provider={provider}
         model={model}
+        iconSource={modelIconSource(selection.providerName, selection.index, model.id)}
         onChange={(m) => updateModel(selection.providerName, selection.index, m)}
         onDelete={() => removeModel(selection.providerName, selection.index)}
       />
@@ -2639,13 +2679,7 @@ export function ModelsConfig({ onClose, embedded = false, cwd = null, onDirtyCha
                       onClick={() => setSelection({ type: "provider", name: pName })}
                       active={isProviderSelected}
                     >
-                      <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ color: "var(--text-dim)", flexShrink: 0 }}>
-                        <rect x="4" y="4" width="16" height="16" rx="2" /><rect x="9" y="9" width="6" height="6" />
-                        <line x1="9" y1="1" x2="9" y2="4" /><line x1="15" y1="1" x2="15" y2="4" />
-                        <line x1="9" y1="20" x2="9" y2="23" /><line x1="15" y1="20" x2="15" y2="23" />
-                        <line x1="20" y1="9" x2="23" y2="9" /><line x1="20" y1="14" x2="23" y2="14" />
-                        <line x1="1" y1="9" x2="4" y2="9" /><line x1="1" y1="14" x2="4" y2="14" />
-                      </svg>
+                      <ProviderIcon id={pName} size={16} />
                       <ConfigSidebarText className="is-grow">
                         {customProviderLabel(pName, pData)}
                       </ConfigSidebarText>
@@ -2661,6 +2695,7 @@ export function ModelsConfig({ onClose, embedded = false, cwd = null, onDirtyCha
                         modelKey = `model-${++modelKeySequenceRef.current}`;
                         modelKeysRef.current.set(m, modelKey);
                       }
+                      const icon = modelIconSource(pName, i, m.id);
                       const drop = modelDrop?.providerName === pName && modelDrop.index === i ? modelDrop : null;
                       return (
                         <ConfigSidebarItem
@@ -2697,6 +2732,7 @@ export function ModelsConfig({ onClose, embedded = false, cwd = null, onDirtyCha
                           }}
                           {...modelDragProps(pName, i, m.id)}
                         >
+                          <ProviderIcon id={icon.providerId} modelId={icon.modelId} size={14} />
                           <ConfigSidebarText className="is-grow" style={{ color: m.id ? "var(--text-muted)" : "var(--text-dim)" }}>
                             {modelSidebarLabel(m) || t("i18n.newModel")}
                           </ConfigSidebarText>

@@ -8,7 +8,7 @@ import { readRegularFileText } from "./regular-file";
 export const DEFAULT_HTTP_IDLE_TIMEOUT_MS = 300_000;
 
 type DispatcherGlobal = typeof globalThis & {
-  __piWebHttpDispatcher?: {
+  __piStudioHttpDispatcher?: {
     dispatcher: undici.EnvHttpProxyAgent;
     timeoutMs: number;
     httpProxy?: string;
@@ -149,7 +149,7 @@ export function configureHttpDispatcher(
   timeoutMs: number = DEFAULT_HTTP_IDLE_TIMEOUT_MS,
   proxyUrl?: string,
 ): void {
-  if (dispatcherGlobal.__piWebHttpDispatcher) return;
+  if (dispatcherGlobal.__piStudioHttpDispatcher) return;
 
   const normalizedTimeoutMs = parseHttpIdleTimeoutMs(timeoutMs);
   if (normalizedTimeoutMs === undefined) {
@@ -162,7 +162,7 @@ export function configureHttpDispatcher(
 export function setHttpProxy(proxyUrl: string | undefined): void {
   const proxy = parseHttpProxy(proxyUrl);
   if (proxy === undefined && proxyUrl?.trim()) throw new Error("Invalid proxy URL");
-  const timeoutMs = dispatcherGlobal.__piWebHttpDispatcher?.timeoutMs
+  const timeoutMs = dispatcherGlobal.__piStudioHttpDispatcher?.timeoutMs
     ?? readHttpIdleTimeoutMs()
     ?? DEFAULT_HTTP_IDLE_TIMEOUT_MS;
   installHttpDispatcher(timeoutMs, proxy);
@@ -192,7 +192,7 @@ export function resolveHttpProxies(proxyUrl?: string) {
 
 function installHttpDispatcher(normalizedTimeoutMs: number, proxyUrl?: string): void {
   const { httpProxy, httpsProxy } = resolveHttpProxies(proxyUrl);
-  const previous = dispatcherGlobal.__piWebHttpDispatcher;
+  const previous = dispatcherGlobal.__piStudioHttpDispatcher;
   if (previous && previous.httpProxy === httpProxy && previous.httpsProxy === httpsProxy) return;
 
   const dispatcher = withUndiciErrorListener(
@@ -221,7 +221,7 @@ function installHttpDispatcher(normalizedTimeoutMs: number, proxyUrl?: string): 
   if (!previous && globalThis.fetch === originalGlobalFetch) {
     undici.install?.();
   }
-  dispatcherGlobal.__piWebHttpDispatcher = { dispatcher, timeoutMs: normalizedTimeoutMs, httpProxy, httpsProxy };
+  dispatcherGlobal.__piStudioHttpDispatcher = { dispatcher, timeoutMs: normalizedTimeoutMs, httpProxy, httpsProxy };
 
   // close() drains active responses. New fetches already use the new dispatcher.
   previous?.dispatcher.close().catch((error) => console.warn("Failed to close the previous HTTP dispatcher", error));

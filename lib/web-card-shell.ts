@@ -1,7 +1,7 @@
 // The page a web plugin's card runs in (ADR 0008): a `srcDoc` iframe with
 // `sandbox="allow-scripts"` and never `allow-same-origin`, like the HTML preview. The shell
 // imports the card's module from a blob URL the page hands it, calls its default export with
-// the card, and talks to the page only by `postMessage`. Everything here is pi-web's own and
+// the card, and talks to the page only by `postMessage`. Everything here is pistudio's own and
 // may change in any release; the module shape is the contract.
 
 /** The app theme's variables a card gets, read from the page's root. */
@@ -54,15 +54,15 @@ export type WebCardSnapshot = {
 };
 
 export type WebCardHostMessage =
-  | { type: "pi-web-card:init"; code: string; card: WebCardSnapshot }
-  | { type: "pi-web-card:update"; card: WebCardSnapshot };
+  | { type: "pistudio-card:init"; code: string; card: WebCardSnapshot }
+  | { type: "pistudio-card:update"; card: WebCardSnapshot };
 
 export type WebCardFrameMessage =
-  | { type: "pi-web-card:ready" }
-  | { type: "pi-web-card:error"; message: string }
-  | { type: "pi-web-card:resize"; height: number }
-  | { type: "pi-web-card:answer"; value?: unknown; cancelled?: boolean }
-  | { type: "pi-web-card:message"; message: unknown };
+  | { type: "pistudio-card:ready" }
+  | { type: "pistudio-card:error"; message: string }
+  | { type: "pistudio-card:resize"; height: number }
+  | { type: "pistudio-card:answer"; value?: unknown; cancelled?: boolean }
+  | { type: "pistudio-card:message"; message: unknown };
 
 /** A value the frame sent, as JSON within the size cap; anything else is refused. */
 function frameJson(value: unknown): { ok: true; value: unknown } | { ok: false } {
@@ -80,22 +80,22 @@ export function parseWebCardFrameMessage(data: unknown): WebCardFrameMessage | n
   if (!data || typeof data !== "object") return null;
   const message = data as { type?: unknown; message?: unknown; height?: unknown; cancelled?: unknown };
   switch (message.type) {
-    case "pi-web-card:ready":
-      return { type: "pi-web-card:ready" };
-    case "pi-web-card:error":
-      return { type: "pi-web-card:error", message: typeof message.message === "string" ? message.message.slice(0, 2000) : "Card failed" };
-    case "pi-web-card:resize":
+    case "pistudio-card:ready":
+      return { type: "pistudio-card:ready" };
+    case "pistudio-card:error":
+      return { type: "pistudio-card:error", message: typeof message.message === "string" ? message.message.slice(0, 2000) : "Card failed" };
+    case "pistudio-card:resize":
       return typeof message.height === "number" && Number.isFinite(message.height)
-        ? { type: "pi-web-card:resize", height: Math.max(0, Math.ceil(message.height)) }
+        ? { type: "pistudio-card:resize", height: Math.max(0, Math.ceil(message.height)) }
         : null;
-    case "pi-web-card:answer": {
-      if (message.cancelled === true) return { type: "pi-web-card:answer", cancelled: true };
+    case "pistudio-card:answer": {
+      if (message.cancelled === true) return { type: "pistudio-card:answer", cancelled: true };
       const value = frameJson((data as { value?: unknown }).value);
-      return value.ok ? { type: "pi-web-card:answer", value: value.value } : null;
+      return value.ok ? { type: "pistudio-card:answer", value: value.value } : null;
     }
-    case "pi-web-card:message": {
+    case "pistudio-card:message": {
       const value = frameJson((data as { message?: unknown }).message);
-      return value.ok && value.value !== undefined ? { type: "pi-web-card:message", message: value.value } : null;
+      return value.ok && value.value !== undefined ? { type: "pistudio-card:message", message: value.value } : null;
     }
     default:
       return null;
@@ -142,18 +142,18 @@ const SHELL_SCRIPT = `
       done: function (value) {
         if (!state || !state.waiting) return false;
         state = Object.assign({}, state, { waiting: false });
-        post({ type: "pi-web-card:answer", value: value });
+        post({ type: "pistudio-card:answer", value: value });
         return true;
       },
       cancel: function () {
         if (!state || !state.waiting) return false;
         state = Object.assign({}, state, { waiting: false });
-        post({ type: "pi-web-card:answer", cancelled: true });
+        post({ type: "pistudio-card:answer", cancelled: true });
         return true;
       },
       send: function (message) {
         if (!state || !state.waiting) return false;
-        post({ type: "pi-web-card:message", message: message });
+        post({ type: "pistudio-card:message", message: message });
         return true;
       }
     };
@@ -162,10 +162,10 @@ const SHELL_SCRIPT = `
   // so its height could grow with the card but never shrink back.
   function measure() {
     var height = Math.ceil(root.getBoundingClientRect().height);
-    if (height !== lastHeight) { lastHeight = height; post({ type: "pi-web-card:resize", height: height }); }
+    if (height !== lastHeight) { lastHeight = height; post({ type: "pistudio-card:resize", height: height }); }
   }
   function fail(error) {
-    post({ type: "pi-web-card:error", message: String(error && error.message ? error.message : error) });
+    post({ type: "pistudio-card:error", message: String(error && error.message ? error.message : error) });
   }
   window.addEventListener("error", function (event) { fail(event.error || event.message); });
   window.addEventListener("unhandledrejection", function (event) { fail(event.reason); });
@@ -173,7 +173,7 @@ const SHELL_SCRIPT = `
     if (event.source !== parent) return;
     var message = event.data;
     if (!message || typeof message !== "object") return;
-    if (message.type === "pi-web-card:init" && !started) {
+    if (message.type === "pistudio-card:init" && !started) {
       started = true;
       state = message.card;
       applyTheme(state);
@@ -186,9 +186,9 @@ const SHELL_SCRIPT = `
         api = handle && typeof handle === "object" ? handle : null;
         if (typeof ResizeObserver === "function") new ResizeObserver(measure).observe(root);
         measure();
-        post({ type: "pi-web-card:ready" });
+        post({ type: "pistudio-card:ready" });
       }).catch(fail);
-    } else if (message.type === "pi-web-card:update" && started) {
+    } else if (message.type === "pistudio-card:update" && started) {
       state = message.card;
       applyTheme(state);
       try { if (api && typeof api.update === "function") api.update(card(state)); } catch (error) { fail(error); }

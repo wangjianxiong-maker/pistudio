@@ -11,7 +11,7 @@ const compile = (file) => new Script(`(function (exports, require) {\n${ts.trans
 }).outputText}\n})`);
 const script = compile("./useFilesPlacement.ts");
 const storeScript = compile("./useStoredChoice.ts");
-const KEY = "pi-web:sidebar-files-placement";
+const KEY = "pistudio:sidebar-files-placement";
 
 // A fresh module per fixture: the store caches the choice at module level. The
 // stand-in useSyncExternalStore subscribes once, as a mounted component does,
@@ -91,7 +91,7 @@ test("another tab's choice for this key, or a cleared storage, is followed", () 
   assert.equal(store.useFilesPlacement(), "below");
   const onStorage = store.events.get("storage");
   store.stored.set(KEY, "tab");
-  onStorage({ key: "pi-web:sidebar-tab" });
+  onStorage({ key: "pistudio:sidebar-tab" });
   assert.equal(store.useFilesPlacement(), "below", "another key is not this choice");
   assert.equal(store.notifications, 0);
   onStorage({ key: KEY });

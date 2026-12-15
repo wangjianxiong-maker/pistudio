@@ -1,11 +1,11 @@
-// Extension UI for one session, as pi's TUI shows it and pi-web renders it in the
+// Extension UI for one session, as pi's TUI shows it and pistudio renders it in the
 // page: dialogs (select, confirm, input, editor) answered over the event stream,
 // custom UIs rendered headless and the web cards that answer them (ADR 0008),
 // widgets, statuses and notices. `AgentSessionWrapper` owns one, hands its
 // `createExtensionUiContext()` to pi's extension runner, and routes the page's
 // answers and input to it; the host reaches the session only through `options`.
 
-import type { PiWebAgentEvent } from "./agent-events";
+import type { PiStudioAgentEvent } from "./agent-events";
 import { Theme } from "@earendil-works/pi-coding-agent";
 import { KeybindingsManager as TuiKeybindingsManager, TUI_KEYBINDINGS } from "@earendil-works/pi-tui";
 import { randomUUID } from "crypto";
@@ -98,7 +98,7 @@ export interface ExtensionUiHostOptions {
   sessionId(): string;
   cwd(): string;
   /** Sends an event to the session's streams. */
-  emit(event: PiWebAgentEvent): void;
+  emit(event: PiStudioAgentEvent): void;
   /** False once the session is closed: a request then fails at once. */
   isAlive(): boolean;
   getAllTools(): ToolInfo[];
@@ -390,7 +390,7 @@ export class ExtensionUiHost {
     try {
       rememberWebCards(this.options.cwd(), this.getWebCards());
     } catch (error) {
-      console.warn(`[pi-web] session ${this.options.sessionId()}: could not list web cards:`, error instanceof Error ? error.message : error);
+      console.warn(`[pistudio] session ${this.options.sessionId()}: could not list web cards:`, error instanceof Error ? error.message : error);
     }
   }
 
@@ -421,8 +421,8 @@ export class ExtensionUiHost {
   }
 
   /**
-   * `pi-web/v1/claim-ui` from inside a custom factory: the request being opened is answered
-   * by a card. pi's bus delivers synchronously, so the factory pi-web is calling right now is
+   * `pistudio/v1/claim-ui` from inside a custom factory: the request being opened is answered
+   * by a card. pi's bus delivers synchronously, so the factory pistudio is calling right now is
    * the one that sent it. A tool call's claim is honoured if that call's tool has a card here;
    * a command's names its module, read from that command's extension folder, so it is honoured
    * only inside a command handler of this session.
@@ -812,7 +812,7 @@ export class ExtensionUiHost {
       get theme() { return extensionUiTheme(); },
       getAllThemes: () => [],
       getTheme: () => undefined,
-      setTheme: () => ({ success: false, error: "Theme switching is not supported in Pi Web extension UI yet" }),
+      setTheme: () => ({ success: false, error: "Theme switching is not supported in PiStudio extension UI yet" }),
       getToolsExpanded: () => false,
       setToolsExpanded: () => {},
     };

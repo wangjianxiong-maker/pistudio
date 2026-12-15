@@ -26,7 +26,7 @@ export function getFileApiUrl(
 
 /**
  * Keeps a viewer's file watch alive. The browser never retries an EventSource
- * whose reconnect got an HTTP error (a proxy's 502 while pi-web restarts), and a
+ * whose reconnect got an HTTP error (a proxy's 502 while pistudio restarts), and a
  * half-open connection (sleep, a dropped NAT entry) goes quiet without one.
  * Either way the viewer opens a new watch; its `connected` reads the file again
  * if it changed meanwhile.

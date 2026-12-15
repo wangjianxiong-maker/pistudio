@@ -1,3 +1,4 @@
+import { pluginMessageTitle } from "./plugin-display-catalog";
 import { randomUUID } from "node:crypto";
 import type { Agent, AgentMessage, ThinkingLevel } from "@earendil-works/pi-agent-core";
 import {
@@ -168,7 +169,7 @@ function boundTranscript(lines: string[]): string {
   return [...head, ELISION, ...tail].join("\n\n");
 }
 
-function lineForMessage(message: AgentMessage, lastAssistant?: AgentMessage): string | undefined {
+function lineForMessage(message: AgentMessage, lastAssistant?: AgentMessage, cwd?: string | null): string | undefined {
   if (message.role === "compactionSummary" || message.role === "branchSummary") {
     const summary = message.summary.trim();
     if (!summary) return undefined;
@@ -185,12 +186,12 @@ function lineForMessage(message: AgentMessage, lastAssistant?: AgentMessage): st
   if (message.role !== "user" && message.role !== "assistant") return undefined;
   const text = textOf(message.content).trim();
   if (!text) return undefined;
-  if (message.role === "user") return `User: ${clip(text, USER_CHARS)}`;
+  if (message.role === "user") return `User: ${clip(pluginMessageTitle(text, cwd) ?? text, USER_CHARS)}`;
   return `Assistant: ${clip(text, message === lastAssistant ? LAST_ASSISTANT_CHARS : ASSISTANT_CHARS)}`;
 }
 
 /** Flatten the session into the plain-text transcript the title model reads. */
-export function buildTitleTranscript(messages: AgentMessage[]): string {
+export function buildTitleTranscript(messages: AgentMessage[], cwd?: string | null): string {
   let lastAssistant: AgentMessage | undefined;
   for (const message of messages) {
     if (message.role === "assistant" && textOf(message.content).trim()) lastAssistant = message;
@@ -198,7 +199,7 @@ export function buildTitleTranscript(messages: AgentMessage[]): string {
 
   const lines: string[] = [];
   for (const message of messages) {
-    const line = lineForMessage(message, lastAssistant);
+    const line = lineForMessage(message, lastAssistant, cwd);
     if (line) lines.push(line);
   }
   return boundTranscript(lines);
@@ -285,7 +286,7 @@ export async function generateSessionTitle(source: AgentSession): Promise<Genera
   // Snapshot whatever the session holds right now. The transcript is plain
   // text the model reads once, so a turn still in flight only means the
   // newest reply is missing from it; there is nothing to wait for.
-  const transcript = buildTitleTranscript([...sourceAgent.state.messages]);
+  const transcript = buildTitleTranscript([...sourceAgent.state.messages], source.sessionManager?.getCwd?.());
   if (!transcript.trim()) {
     throw new Error("The session has no usable text to name");
   }

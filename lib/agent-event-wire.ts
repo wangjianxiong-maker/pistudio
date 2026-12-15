@@ -198,7 +198,7 @@ function wireMessageEvent(event: ServerMessageEvent): WireMessageEvent {
   return event as WireMessageEvent;
 }
 
-/** Apply pi-web's event filters plus Pi 0.84's message_update projection. */
+/** Apply pistudio's event filters plus Pi 0.84's message_update projection. */
 export function toClientAgentEvent(event: ServerAgentEvent): AgentWireEvent | null {
   if (isOmittedEvent(event)) return null;
   // Pi >= 0.86 appends the prompt and tool loadout to the transcript as system

@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useState, type RefObject } from "react";
 import { sendAgentCommand } from "@/lib/agent-client";
+import { redundantModeNotice } from "@/lib/goal-progress";
 import { stripAnsi } from "@/lib/ansi";
 import { isBlockingExtensionUiRequest } from "@/lib/browser-notifications";
 import {
@@ -66,9 +67,11 @@ export function useExtensionUi({ sessionIdRef, addNotice, onAttentionNeeded, cha
         break;
       case "notify": {
         if (request.id && !isFirstNoticeShowing(request.id)) break;
+        const message = stripAnsi(request.message);
+        if ((request.notifyType ?? "info") === "info" && redundantModeNotice(message)) break;
         addNotice({
           id: request.id,
-          message: stripAnsi(request.message),
+          message,
           type: request.notifyType ?? "info",
         });
         break;

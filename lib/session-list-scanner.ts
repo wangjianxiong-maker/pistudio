@@ -79,9 +79,9 @@ const RESUME_SAMPLE_BYTES = 512;
 const NEWLINE = Buffer.from("\n");
 
 declare global {
-	var __piWebScanIndex: Map<string, IndexEntry> | undefined;
-	var __piWebScanIndexLoaded: boolean | undefined;
-	var __piWebScanIndexSave: PendingIndexSave | undefined;
+	var __piStudioScanIndex: Map<string, IndexEntry> | undefined;
+	var __piStudioScanIndexLoaded: boolean | undefined;
+	var __piStudioScanIndexSave: PendingIndexSave | undefined;
 }
 
 /** A queued index write: where it goes and what, both fixed by the last scan that changed it. */
@@ -532,12 +532,12 @@ async function runPool<T>(items: T[], worker: (item: T) => Promise<void>) {
 }
 
 function getIndex(): Map<string, IndexEntry> {
-	if (!globalThis.__piWebScanIndex) globalThis.__piWebScanIndex = new Map();
-	return globalThis.__piWebScanIndex;
+	if (!globalThis.__piStudioScanIndex) globalThis.__piStudioScanIndex = new Map();
+	return globalThis.__piStudioScanIndex;
 }
 
 function indexFilePath(agentDir = getAgentDir()): string {
-	return join(agentDir, "pi-web-session-index.json");
+	return join(agentDir, "pistudio-session-index.json");
 }
 
 /** A persisted resume point, or undefined when it is missing or malformed (the entry stays). */
@@ -563,8 +563,8 @@ function readResumePoint(value: unknown): ResumePoint | undefined {
 }
 
 function loadPersistedIndex(): void {
-	if (globalThis.__piWebScanIndexLoaded) return;
-	globalThis.__piWebScanIndexLoaded = true;
+	if (globalThis.__piStudioScanIndexLoaded) return;
+	globalThis.__piStudioScanIndexLoaded = true;
 	const path = indexFilePath();
 	if (!existsSync(path)) return;
 	try {
@@ -612,10 +612,10 @@ function loadPersistedIndex(): void {
 }
 
 function persistIndex(): void {
-	const pending = globalThis.__piWebScanIndexSave;
+	const pending = globalThis.__piStudioScanIndexSave;
 	if (!pending) return;
 	clearTimeout(pending.timer);
-	globalThis.__piWebScanIndexSave = undefined;
+	globalThis.__piStudioScanIndexSave = undefined;
 	try {
 		writePrivateFileAtomicSync(
 			pending.path,
@@ -633,7 +633,7 @@ function persistIndex(): void {
  */
 function queueIndexPersist(path: string): void {
 	const entries = [...getIndex()];
-	const pending = globalThis.__piWebScanIndexSave;
+	const pending = globalThis.__piStudioScanIndexSave;
 	if (pending?.path === path) {
 		pending.entries = entries;
 		return;
@@ -642,7 +642,7 @@ function queueIndexPersist(path: string): void {
 	const timer = setTimeout(persistIndex, INDEX_PERSIST_DELAY_MS);
 	// A pending write never holds a process open: a lost one means a rescan.
 	timer.unref?.();
-	globalThis.__piWebScanIndexSave = { path, entries, timer };
+	globalThis.__piStudioScanIndexSave = { path, entries, timer };
 }
 
 /**
@@ -752,10 +752,10 @@ export function flushSessionScanIndexForTests(): void {
 
 /** Test seam: drop all in-memory index state and any pending index save. */
 export function resetSessionScanIndexForTests(): void {
-	clearTimeout(globalThis.__piWebScanIndexSave?.timer);
-	globalThis.__piWebScanIndex = undefined;
-	globalThis.__piWebScanIndexLoaded = undefined;
-	globalThis.__piWebScanIndexSave = undefined;
+	clearTimeout(globalThis.__piStudioScanIndexSave?.timer);
+	globalThis.__piStudioScanIndex = undefined;
+	globalThis.__piStudioScanIndexLoaded = undefined;
+	globalThis.__piStudioScanIndexSave = undefined;
 	globalThis.__piSessionMembership = undefined;
 	globalThis.__piSessionMembershipCheck = undefined;
 }

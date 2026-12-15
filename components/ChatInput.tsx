@@ -1,6 +1,8 @@
 "use client";
 
-import type { MessageKey } from "@/lib/i18n/types";
+import { GoalIcon, GoalMarker } from "./GoalMarker";
+import { goalDraftDisplay, goalModes, goalPalette, isGoalExtension, type GoalMode } from "@/lib/goal-mode";
+import mentionStyles from "./MessageMentions.module.css";
 import React, {
   memo,
   useRef,
@@ -29,12 +31,22 @@ import { MAX_ATTACHED_IMAGE_BYTES, MAX_ATTACHED_IMAGES } from "@/lib/image-attac
 import {
   buildEntriesFromFiles,
   buildAtInsertText,
+  buildAtMentionText,
+  buildBangInsertText,
   extractAtQuery,
+  extractBangFileQuery,
   filterFileEntries,
   type AtQueryMatch,
   type FileIndexEntry,
 } from "@/lib/file-fuzzy";
-import { extractHashQuery, filterSessionEntries, HASH_RESULT_LIMIT, type HashQueryMatch } from "@/lib/session-fuzzy";
+import {
+  extractAtPluginQuery,
+  extractHashQuery,
+  extractSkillQuery,
+  filterSessionEntries,
+  HASH_RESULT_LIMIT,
+  type HashQueryMatch,
+} from "@/lib/session-fuzzy";
 import { canAddSessionReference, referenceTitle, withSessionReferences, type SessionReferenceTarget } from "@/lib/session-reference-target";
 import { formatShortRelativeTime } from "@/lib/i18n/format";
 import { getMarkdownListContinuation } from "@/lib/markdown-list-continuation";
@@ -48,7 +60,6 @@ import { useEnterSendMode } from "@/hooks/useEnterSendMode";
 import { useI18n } from "@/hooks/useI18n";
 import { useChatAppearance } from "@/hooks/useChatAppearance";
 import { useFontPreferences } from "@/hooks/useFontPreferences";
-import type { ToolPreset } from "@/lib/tool-presets";
 import { SelectorRow } from "./SelectorRow";
 import { ModelSelector, type ModelSelectorOption } from "./ModelSelector";
 import { subscribeUpwardMenuMaxHeight } from "@/lib/composer-menus";
@@ -71,6 +82,7 @@ import {
   BUILTIN_SLASH_COMMANDS,
   SLASH_SOURCE_GROUP_LABEL_KEYS,
   getSlashDescription,
+  slashSelection,
   filterSlashCommands,
   isDormantSkillCommand,
   buildSlashCommandLayout,
@@ -90,6 +102,7 @@ export type { AttachedImage };
 export { filterModelOptions } from "./ModelSelector";
 
 interface Props {
+  onLaunchPlugin?: (id: string) => void;
   onSend: (message: string, images?: AttachedImage[]) => void;
   onAbort: () => void;
   onSteer?: (message: string, images?: AttachedImage[]) => void;
@@ -98,8 +111,15 @@ interface Props {
   onFollowUp?: (message: string, images?: AttachedImage[]) => void;
   onPromptWithStreamingBehavior?: (message: string, behavior: "steer" | "followUp", images?: AttachedImage[]) => void;
   isStreaming: boolean;
+  planActive?: boolean;
+  planContinuation?: boolean;
+  onPlanSelection?: (selected: boolean) => void;
   /** Text-only composer without the session controls or outer spacing. */
   compact?: boolean;
+  /** Centered empty-state draft layout (UWork max-w-2xl). */
+  centered?: boolean;
+  /** Workspace / branch context bar embedded at the top of the draft card. */
+  contextHeader?: React.ReactNode;
   model?: { provider: string; modelId: string } | null;
   isAutoModelSelection?: boolean;
   modelNames?: Record<string, string>;
@@ -112,9 +132,10 @@ interface Props {
   /** Diagnostics from resolving `enabledModels`, e.g. a pattern that matched nothing. */
   modelScopeWarnings?: string[];
   /** Every available model, once loaded for the selector's "all" scope. */
-  allModelList?: { id: string; name: string; provider: string; providerName?: string }[] | null;
+  allModelList?: { id: string; name: string; provider: string; providerName?: string; input?: string[] }[] | null;
   /** Set only while `enabledModels` narrows the list: loads `allModelList`. */
   onLoadAllModels?: () => void;
+  onOpenSettings?: (section: "models") => void;
   onModelChange?: (provider: string, modelId: string) => void;
   modelSwitching?: boolean;
   /** The model new sessions start with, starred in the model selector. */
@@ -124,11 +145,10 @@ interface Props {
   onCompact?: () => void;
   onAbortCompaction?: () => void;
   isCompacting?: boolean;
+  contextUsage?: { tokens: number | null; contextWindow: number; percent: number | null } | null;
   compactError?: string | null;
   onDismissCompactError?: () => void;
   compactResult?: CompactResultInfo | null;
-  toolPreset?: ToolPreset;
-  onToolPresetChange?: (preset: ToolPreset) => void;
   thinkingLevel?: "auto" | "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
   /** New session has not committed a thinking level; the button still shows the resolved default. */
   isAutoThinkingSelection?: boolean;
@@ -143,6 +163,7 @@ interface Props {
   queuedMessages?: QueuedMessages | null;
   inputHistory?: string[];
   onRecallQueue?: () => void;
+  onPromoteFollowUp?: (index: number, queueRevision: string) => void;
   slashCommands?: SlashCommandInfo[];
   slashCommandsLoading?: boolean;
   /**
@@ -168,12 +189,24 @@ interface Props {
   cwd?: string | null;
   /** Files picked with the attach button, handled like files dropped onto the chat. Without it the button takes images only. */
   onAttachFiles?: (files: File[]) => void;
+  /** Banner text shown inside the top of the composer while editing a past message. */
+  editingMessageLabel?: string | null;
+  onCancelEdit?: () => void;
 }
 
 export interface ChatInputHandle {
   insertText: (text: string) => void;
   /** Add a quoted session's chip: the sidebar's "Insert into chat", a dragged row, or the picker. */
   addSessionReference: (reference: SessionReferenceTarget) => void;
+  /** Panel selections replace only the previous panel token and leave focus in the panel. */
+  addPluginToken: (plugin: {
+    id: string;
+    name: string;
+    displayName: string;
+    icon?: string;
+    skills: string[];
+    commands: string[];
+  }, fromPanel?: boolean) => void;
   /** An extension's `setEditorText()`: the draft becomes `text`, as pi's editor `setText()` does (undoable). */
   setText: (text: string) => void;
   /** An extension's `pasteToEditor()`: `text` at the caret as typed, like a paste. */
@@ -181,7 +214,9 @@ export interface ChatInputHandle {
   /** Insert at the caret as a paragraph of its own: a blockquote must start a line. */
   insertQuote: (text: string) => void;
   insertIfEmpty: (text: string) => void;
-  replaceMessage: (message: UserMessage) => void;
+  replaceMessage: (message: UserMessage, options?: { force?: boolean }) => void;
+  clear: () => void;
+  clearPlanMode?: () => void;
   prependText: (text: string) => void;
   addImages: (files: File[]) => void;
   rekeyDraft: (previousKey: string, nextKey: string) => void;
@@ -189,21 +224,19 @@ export interface ChatInputHandle {
   focus: () => void;
 }
 
-// "configured" sends no override, so the session follows settings.json defaultTools.
-const TOOL_PRESETS = ["configured", "chat-only", "read-only", "default", "full"] as const;
-type ToolPresetLabel = typeof TOOL_PRESETS[number];
-const TOOL_PRESET_MAP: Record<ToolPresetLabel, ToolPreset> = {
-  configured: "configured",
-  "chat-only": "none",
-  "read-only": "read-only",
-  default: "default",
-  full: "full",
-};
 const THINKING_LEVELS = ["auto", "off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
-const THINKING_LEVEL_DESC_KEYS: Record<typeof THINKING_LEVELS[number], MessageKey> = {
-  auto: "chat.thinkingUseDefault", off: "chat.thinkingOff", minimal: "chat.thinkingMinimal", low: "chat.thinkingLow",
-  medium: "chat.thinkingMedium", high: "chat.thinkingHigh", xhigh: "chat.thinkingXhigh", max: "chat.thinkingMax",
+const THINKING_LABELS = {
+  auto: "自动", off: "关闭", minimal: "极低", low: "低",
+  medium: "中", high: "高", xhigh: "超高", max: "最高",
 };
+
+export function thinkingLabel(level: typeof THINKING_LEVELS[number], mapping?: Record<string, string | null> | null) {
+  const mapped = level !== "auto" && mapping?.[level];
+  if (mapped === "none") return THINKING_LABELS.off;
+  return mapped && Object.hasOwn(THINKING_LABELS, mapped)
+    ? THINKING_LABELS[mapped as keyof typeof THINKING_LABELS]
+    : THINKING_LABELS[level];
+}
 
 export const RUN_END_CLICK_GUARD_MS = 600;
 
@@ -229,34 +262,15 @@ export function stacksComposerLayout(compact: boolean, isMobile: boolean, isStre
   return compact || (isMobile && isStreaming);
 }
 
-function QueuedMessageRow({ kind, text }: { kind: "steer" | "follow-up"; text: string }) {
+function QueuedMessageRow({ kind, text, onPromote }: { kind: "steer" | "follow-up"; text: string; onPromote?: () => void }) {
+  const { t } = useI18n();
   return (
-    <div
-      title={text}
-      style={{
-        display: "flex",
-        alignItems: "center",
-        gap: 8,
-        padding: "3px 10px",
-        fontSize: 12,
-        color: "var(--text-muted)",
-        minWidth: 0,
-      }}
-    >
-      <span
-        style={{
-          flexShrink: 0,
-          fontSize: 10,
-          fontFamily: "var(--font-mono)",
-          padding: "1px 7px",
-          borderRadius: 999,
-          border: `1px solid ${kind === "steer" ? "color-mix(in srgb, var(--accent) 45%, transparent)" : "var(--border)"}`,
-          color: kind === "steer" ? "var(--accent)" : "var(--text-dim)",
-        }}
-      >
-        {kind}
-      </span>
-      <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{text}</span>
+    <div title={text} style={{ display: "flex", alignItems: "center", gap: 8, padding: "3px 10px", fontSize: 13, minWidth: 0 }}>
+      <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{text || t("chat.queuedImage")}</span>
+      {kind === "steer" ? <span className="text-xs text-text-muted">{t("chat.steeringPending")}</span> : onPromote && (
+        <button type="button" className="cursor-pointer rounded-md px-2 py-1 text-xs text-text-muted hover:bg-bg-hover hover:text-text"
+          onClick={onPromote} title={t("chat.steerHint")}>{t("chat.steer")}</button>
+      )}
     </div>
   );
 }
@@ -448,12 +462,12 @@ function paletteCardStyle(active: boolean): React.CSSProperties {
 // Memoized: its props hold still while a reply streams or a tool runs, and the
 // chat around it re-renders through both.
 export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatInput({
-  onSend, onAbort, onSteer, onSideChat, onFollowUp, isStreaming, model, isAutoModelSelection, modelNames, modelList, modelError, missingCwd, onForkMissingCwd, modelScopeWarnings, allModelList, onLoadAllModels, onModelChange, modelSwitching,
+  planActive = false, planContinuation = false, onPlanSelection, onLaunchPlugin, onSend, onAbort, onSteer, onSideChat, onFollowUp, isStreaming, model, isAutoModelSelection, modelNames, modelList, modelError, missingCwd, onForkMissingCwd, modelScopeWarnings, allModelList, onLoadAllModels, onOpenSettings, onModelChange, modelSwitching,
   defaultModel, onSetDefaultModel,
-  onCompact, onAbortCompaction, isCompacting, compactError, onDismissCompactError, compactResult, toolPreset, onToolPresetChange,
+  onCompact, onAbortCompaction, isCompacting, contextUsage, compactError, onDismissCompactError, compactResult,
   thinkingLevel, isAutoThinkingSelection = false, onThinkingLevelChange, availableThinkingLevels, thinkingLevelMap,
   savedDefaultThinkingLevel, onSetDefaultThinkingLevel,
-  retryInfo, queuedMessages, inputHistory = [], onRecallQueue,
+  retryInfo, queuedMessages, inputHistory = [], onRecallQueue, onPromoteFollowUp,
   slashCommands, slashCommandsLoading, onLoadSlashCommands, onGetArgumentCompletions,
   extensionUiOpen = false, extensionUiWaiting = false,
   onBuiltinCommand,
@@ -462,18 +476,103 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
   draftKey,
   cwd,
   onAttachFiles,
+  editingMessageLabel,
+  onCancelEdit,
   compact = false,
+  centered = false,
+  contextHeader,
 }: Props, ref) {
   const { t, locale } = useI18n();
   const { fontSize } = useChatAppearance();
   const { ui: uiFontFamily, uiWeight } = useFontPreferences();
   const isMobile = useIsMobile();
-  // The controls row under the composer: a finger's 44px on a phone.
-  const controlSize = isMobile ? 44 : 32;
   const enterSendMode = useEnterSendMode();
   const [value, setValue] = useState(() => (draftKey ? getDraft(draftKey)?.value ?? "" : ""));
-  const [toolDropdownOpen, setToolDropdownOpen] = useState(false);
+  const [goalMode, setGoalMode] = useState<GoalMode | undefined>(() => draftKey ? getDraft(draftKey)?.goalMode : undefined);
+  useEffect(() => { onPlanSelection?.(goalMode === "plan"); }, [goalMode, onPlanSelection]);
+  const [modeError, setModeError] = useState("");
   const [thinkingDropdownOpen, setThinkingDropdownOpen] = useState(false);
+  const [plusMenuOpen, setPlusMenuOpen] = useState(false);
+  const [plusPlugins, setPlusPlugins] = useState<Array<{
+    id: string;
+    name: string;
+    displayName: string;
+    description: string;
+    icon?: string;
+    skills: string[];
+    commands: string[];
+  }>>([]);
+  const [plusPluginsLoading, setPlusPluginsLoading] = useState(false);
+  const [pluginQuery, setPluginQuery] = useState<HashQueryMatch | null>(null);
+  const [pluginMenuActiveIndex, setPluginMenuActiveIndex] = useState(0);
+  const [skillQuery, setSkillQuery] = useState<HashQueryMatch | null>(null);
+  const [skillMenuActiveIndex, setSkillMenuActiveIndex] = useState(0);
+  const [inlineTokens, setInlineTokens] = useState<Array<{
+    id: string;
+    kind: "plugin" | "skill" | "command" | "file";
+    label: string;
+    sendText: string;
+    fromPanel?: boolean;
+    icon?: string;
+    filePath?: string;
+  }>>([]);
+  const [tokensSelected, setTokensSelected] = useState(false);
+  const pluginChipsRef = useRef<HTMLDivElement>(null);
+  const [pluginChipsIndent, setPluginChipsIndent] = useState<{ indent: number; topOffset: number }>({ indent: 0, topOffset: 0 });
+
+  const hasPluginQuery = pluginQuery !== null;
+  useEffect(() => {
+    setPlusPlugins([]);
+  }, [cwd]);
+
+  useEffect(() => {
+    if (!plusMenuOpen && !hasPluginQuery) return;
+    let cancelled = false;
+    setPlusPluginsLoading(true);
+    const url = cwd ? `/api/claude-plugins?cwd=${encodeURIComponent(cwd)}` : "/api/claude-plugins";
+    fetch(url, { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: {
+        installed?: Array<{
+          id: string;
+          name: string;
+          displayName: string;
+          description: string;
+          icon?: string;
+          enabled: boolean;
+          resources?: { skills?: string[]; commands?: string[] };
+        }>;
+        marketplace?: Array<{
+          id: string;
+          displayName?: string;
+          description?: string;
+          icon?: string;
+        }>;
+      } | null) => {
+        if (cancelled || !data) return;
+        const marketById = new Map((data.marketplace ?? []).map((m) => [m.id, m]));
+        const enabled = (data.installed ?? [])
+          .filter((p) => p.enabled)
+          .map((p) => {
+            const m = marketById.get(p.id);
+            return {
+              id: p.id,
+              name: p.name,
+              displayName: m?.displayName || p.displayName || p.name,
+              description: m?.description || p.description || "",
+              icon: m?.icon || p.icon,
+              skills: p.resources?.skills ?? [],
+              commands: p.resources?.commands ?? [],
+            };
+          });
+        setPlusPlugins(enabled);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setPlusPluginsLoading(false);
+      });
+    return () => { cancelled = true; };
+  }, [plusMenuOpen, hasPluginQuery, cwd]);
   const [controlsMenuOpen, setControlsMenuOpen] = useState(false);
   const [attachedImages, setAttachedImages] = useState<AttachedImage[]>(() => (
     draftKey ? draftImagesToAttachedImages(getDraft(draftKey)?.images) : []
@@ -483,9 +582,37 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
   const [attachedReferences, setAttachedReferences] = useState<SessionReferenceTarget[]>(() => (
     draftKey ? getDraft(draftKey)?.references ?? [] : []
   ));
-  const trimmedValue = value.trimStart();
-  const bashMode = attachedImages.length === 0 && attachedReferences.length === 0 && trimmedValue.startsWith("!");
-  const bashExcluded = bashMode && trimmedValue.startsWith("!!");
+  const totalInlineTokenCount = inlineTokens.length + attachedReferences.length + (goalMode ? 1 : 0);
+
+  useLayoutEffect(() => {
+    const el = pluginChipsRef.current;
+    if (!el || totalInlineTokenCount === 0) {
+      setPluginChipsIndent({ indent: 0, topOffset: 0 });
+      return;
+    }
+    const measure = () => {
+      const last = el.lastElementChild as HTMLElement | null;
+      if (!last) {
+        setPluginChipsIndent({ indent: 0, topOffset: 0 });
+        return;
+      }
+      const nextTop = Math.round(last.offsetTop);
+      const nextIndent = Math.ceil(last.offsetLeft + last.offsetWidth);
+      setPluginChipsIndent((prev) =>
+        prev.indent === nextIndent && prev.topOffset === nextTop
+          ? prev
+          : { indent: nextIndent, topOffset: nextTop },
+      );
+    };
+    measure();
+    if (typeof ResizeObserver !== "undefined") {
+      const ro = new ResizeObserver(measure);
+      ro.observe(el);
+      return () => ro.disconnect();
+    }
+  }, [inlineTokens, attachedReferences, goalMode, totalInlineTokenCount]);
+  const bashMode = false;
+  const bashExcluded = false;
   const [argumentCompletions, setArgumentCompletions] = useState<Array<{ value: string; label: string; description?: string }>>([]);
   const [argumentCompletionIndex, setArgumentCompletionIndex] = useState(0);
   const [argumentCompletionMaxHeight, setArgumentCompletionMaxHeight] = useState<number | null>(null);
@@ -518,8 +645,8 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
     : {};
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const toolDropdownRef = useRef<HTMLDivElement>(null);
   const thinkingDropdownRef = useRef<HTMLDivElement>(null);
+  const plusMenuRef = useRef<HTMLDivElement>(null);
   const controlsMenuRef = useRef<HTMLDivElement>(null);
   const historyMenuRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -579,8 +706,27 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
     });
   }, []);
 
+  const addComposerPlugin = useCallback((plugin: Parameters<ChatInputHandle["addPluginToken"]>[0], fromPanel = false) => {
+    const id = `plugin:${plugin.id}`;
+    const label = plugin.displayName || plugin.name;
+    // Craft editors share /open. A named marker keeps the intended editor unambiguous.
+    const command = plugin.commands[0];
+    const sendText = command && command !== "open" ? `/${command}`
+      : plugin.skills[0] ? `/skill:${plugin.skills[0]}` : `[使用插件：${label}]`;
+    setInlineTokens(prev => {
+      const retained = fromPanel ? prev.filter(token => !token.fromPanel) : prev;
+      if (retained.some(token => token.id === id)) return retained;
+      return [...retained, { id, kind: "plugin", label, sendText, icon: plugin.icon, fromPanel }];
+    });
+    setTokensSelected(false);
+  }, []);
+
   useImperativeHandle(ref, () => ({
     addSessionReference,
+    addPluginToken(plugin, fromPanel = false) {
+      addComposerPlugin(plugin, fromPanel);
+      if (!fromPanel) requestAnimationFrame(() => textareaRef.current?.focus());
+    },
     setText(text: string) {
       const ta = textareaRef.current;
       if (!ta) {
@@ -624,18 +770,27 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
         scrollTextareaCaretIntoView(ta);
       });
     },
-    replaceMessage(message: UserMessage) {
+    replaceMessage(message: UserMessage, options?: { force?: boolean }) {
       const ta = textareaRef.current;
       const current = ta ? ta.value : value;
-      if (!canRestoreUserMessage(current, attachedImagesRef.current.length, pendingImageCountRef.current)) return;
+      if (!options?.force && !canRestoreUserMessage(current, attachedImagesRef.current.length, pendingImageCountRef.current)) return;
 
-      const restoredText = getUserMessageText(message);
+      const original = getUserMessageText(message);
+      const match = goalDraftDisplay(original);
+      setGoalMode(match?.mode);
+      const restoredText = match?.topic ?? original;
       const restoredImages = draftImagesToAttachedImages(getUserMessageDraftImages(message));
       valueRef.current = restoredText;
       attachedImagesRef.current = restoredImages;
+      attachedReferencesRef.current = [];
+      setAttachedReferences([]);
+      setInlineTokens([]);
+      setTokensSelected(false);
       setValue(restoredText);
       setAtQuery(null);
       setHashQuery(null);
+      setPluginQuery(null);
+      setSkillQuery(null);
       setHistoryMenuOpen(false);
       setAttachedImages((prev) => {
         prev.forEach(revokeImagePreview);
@@ -644,9 +799,19 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
       requestAnimationFrame(() => {
         if (!ta) return;
         ta.focus();
+        ta.setSelectionRange(restoredText.length, restoredText.length);
         autoGrowTextarea(ta);
         scrollTextareaCaretIntoView(ta);
       });
+    },
+    clearPlanMode() {
+      if (goalMode === "plan") {
+        selectionRevision.current++;
+        setGoalMode(undefined);
+      }
+    },
+    clear() {
+      clearInput();
     },
     prependText(text: string) {
       if (!text.trim()) return;
@@ -675,11 +840,12 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
       }
 
       const currentDraft = {
+        goalMode,
         value: valueRef.current,
         images: attachedImagesRef.current.map(imageToDraftImage),
       };
       const moved = rekeyStoredDraft(previousKey, nextKey, currentDraft) ?? { value: "", images: [] };
-      const unchanged = moved.value === currentDraft.value
+      const unchanged = moved.goalMode === currentDraft.goalMode && moved.value === currentDraft.value
         && moved.images.length === currentDraft.images.length
         && moved.images.every((image, index) => (
           image.data === currentDraft.images[index]?.data
@@ -691,6 +857,7 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
       const movedImages = draftImagesToAttachedImages(moved.images);
       valueRef.current = moved.value;
       attachedImagesRef.current = movedImages;
+      setGoalMode(moved.goalMode);
       setValue(moved.value);
       setAttachedImages((current) => {
         current.forEach(revokeImagePreview);
@@ -712,6 +879,8 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
       const storedDraft = !targetsCurrentComposer && destinationDraftKey
         ? getDraft(destinationDraftKey)
         : null;
+      const submittedMode = goalDraftDisplay(text);
+      if (submittedMode) text = submittedMode.topic;
       const restoredDraft = mergeRestoredSubmissionDraft(
         text,
         images,
@@ -720,11 +889,14 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
           ? attachedImagesRef.current.map(imageToDraftImage)
           : (storedDraft?.images ?? []),
       );
+      if (submittedMode) restoredDraft.goalMode = submittedMode.mode;
+      else if ((targetsCurrentComposer ? goalMode : storedDraft?.goalMode) === "plan") restoredDraft.goalMode = "plan";
       // The first optimistic message switches ChatWindow out of its empty-state
       // layout and remounts this component. Persist synchronously so recovery is
       // not lost if this instance is the one being unmounted.
       if (destinationDraftKey) setDraft(destinationDraftKey, restoredDraft);
       if (!targetsCurrentComposer) return;
+      if (submittedMode) setGoalMode(restoredDraft.goalMode);
       const restoredImages = images?.length
         ? [
             ...draftImagesToAttachedImages(images).slice(
@@ -873,7 +1045,7 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
     });
   }, []);
 
-  const clearInput = useCallback(() => {
+  const clearInput = useCallback((keepPlan = goalMode === "plan") => {
     argumentCompletionRequestRef.current += 1;
     argumentCompletionAbortRef.current?.abort();
     argumentCompletionAbortRef.current = null;
@@ -883,27 +1055,35 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
     setArgumentCompletions([]);
     valueRef.current = "";
     setValue("");
+    setGoalMode(keepPlan ? "plan" : undefined);
+    setModeError("");
     setAtQuery(null);
     setHashQuery(null);
     setHistoryMenuOpen(false);
-    if (draftKey) clearDraft(draftKey);
-    if (draftKeyRef.current && draftKeyRef.current !== draftKey) clearDraft(draftKeyRef.current);
+    // The first send can immediately remount the editor or promote its draft.
+    // Write the empty selection synchronously, before notifying the parent.
+    const key = draftKeyRef.current ?? draftKey;
+    if (key && keepPlan) setDraft(key, { value: "", images: [], goalMode: "plan" });
+    else if (key) clearDraft(key);
     clearImages();
     attachedReferencesRef.current = [];
     setAttachedReferences([]);
+    setInlineTokens([]);
+    setPluginQuery(null);
     if (textareaRef.current) {
       textareaRef.current.style.height = "auto";
     }
-  }, [clearImages, draftKey]);
+  }, [clearImages, draftKey, goalMode]);
 
   useEffect(() => {
     if (!draftKey || draftKeyRef.current !== draftKey) return;
     setDraft(draftKey, {
+      goalMode,
       value,
       images: attachedImages.map(imageToDraftImage),
       references: attachedReferences,
     });
-  }, [attachedImages, attachedReferences, draftKey, value]);
+  }, [attachedImages, attachedReferences, draftKey, goalMode, value]);
 
   useEffect(() => {
     const previousDraftKey = draftKeyRef.current;
@@ -911,6 +1091,7 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
 
     if (previousDraftKey) {
       setDraft(previousDraftKey, {
+        goalMode,
         value: valueRef.current,
         images: attachedImagesRef.current.map(imageToDraftImage),
       });
@@ -931,6 +1112,8 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
     valueRef.current = nextValue;
     attachedImagesRef.current = nextImages;
     attachedReferencesRef.current = nextReferences;
+    setGoalMode(draft?.goalMode);
+    setModeError("");
     setValue(nextValue);
     setAttachedReferences(nextReferences);
     setAtQuery(null);
@@ -940,7 +1123,7 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
       prev.forEach(revokeImagePreview);
       return nextImages;
     });
-  }, [draftKey]);
+  }, [draftKey, goalMode]);
 
   const resizeTextarea = useCallback(() => {
     const ta = textareaRef.current;
@@ -1018,16 +1201,78 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
     holdStoredDraft,
   }), [attachedImages.length, clearInput, onBuiltinCommand]);
 
-  const handleSend = useCallback(() => sendDraft({
-    value,
-    attachedImages,
-    attachedReferencesRef,
-    onAudioUnlock,
-    isStreaming,
-    runBuiltinCommand,
-    clearInput,
-    onSend,
-  }), [value, attachedImages, isStreaming, runBuiltinCommand, onSend, clearInput, onAudioUnlock]);
+  const selectionRevision = useRef(0);
+  const selectMode = useCallback((mode?: GoalMode) => {
+    selectionRevision.current++;
+    if (goalMode === "plan" && mode !== "plan" && planActive && !isStreaming) onSend("/plan abort");
+    setGoalMode(mode);
+    setModeError("");
+    setPlusMenuOpen(false);
+    requestAnimationFrame(() => textareaRef.current?.focus());
+  }, [goalMode, planActive, isStreaming, onSend]);
+
+  const checkingMode = useRef(false);
+  const handleSend = useCallback(async () => {
+    if (!value.trim() && !attachedImages.length && !inlineTokens.length && !attachedReferencesRef.current.length) return;
+    const typed = !compact && !isStreaming && /^\/(plan|goal)(?:\s+|$)/.exec(value);
+    // A persistent plan is a default for ordinary turns, never a prefix for
+    // control commands. Clarifications already have the plugin's plan context.
+    const planControl = /^\/plan\s+(status|abort)\s*$/.exec(value)?.[1];
+    let mode = planControl || (goalMode === "plan" && (/^\/\S/.test(value) || planActive)) ? undefined : goalMode;
+    let body = value;
+    if (mode || (typed && !planControl)) {
+      if (checkingMode.current || isStreaming) return;
+      const key = draftKeyRef.current;
+      const selection = selectionRevision.current;
+      checkingMode.current = true;
+      let commands = slashCommands ?? [];
+      try {
+        if (!commands.length && onLoadSlashCommands) commands = await onLoadSlashCommands();
+      } finally {
+        checkingMode.current = false;
+      }
+      if (!textareaRef.current || key !== draftKeyRef.current || valueRef.current !== value
+        || selection !== selectionRevision.current || attachedImagesRef.current !== attachedImages) return;
+      if (typed && (/^\/goal\s+(?:status|resume|pause|clear|update|history)(?:\s|$)/.test(value) || commands.some(c => c.name === typed[1] && !isGoalExtension(c)))) {
+        mode = undefined;
+      } else if (typed) {
+        mode = typed[1] === "goal" ? "goal" : "plan";
+        body = value.slice(typed[0].length);
+      }
+      if (mode && !commands.some(c => isGoalExtension(c) && c.name === mode)) {
+        setModeError(`当前会话未加载 pi-${mode}，请使用 /reload。`);
+        return;
+      }
+      if (mode === "plan" && attachedImages.length && !planActive && !planContinuation) {
+        setModeError("请先进入计划模式，再发送图片。");
+        return;
+      }
+      if (mode === "goal" && !body.trim() && !inlineTokens.length) {
+        setValue("");
+        selectMode(mode);
+        return;
+      }
+    }
+    const tokenPrefixes = inlineTokens.map((tok) => tok.sendText);
+    if (mode && !(mode === "plan" && planActive && body.trim())) {
+      const update = mode === "plan" && planContinuation && (body.trim() || inlineTokens.length || attachedImages.length || attachedReferencesRef.current.length) && !/(?:^|\s)--(?:skills|template)\b/.test(body);
+      tokenPrefixes.unshift(update ? "【计划】" : goalModes[mode].marker);
+    }
+    const keepPlan = mode === "plan" || (goalMode === "plan" && mode !== "goal" && planControl !== "abort");
+    const effectiveValue = tokenPrefixes.length > 0
+      ? `${tokenPrefixes.join(" ")}${body.trim() ? ` ${body}` : ""}`
+      : body;
+    return sendDraft({
+      value: effectiveValue,
+      attachedImages,
+      attachedReferencesRef,
+      onAudioUnlock,
+      isStreaming,
+      runBuiltinCommand,
+      clearInput: () => clearInput(keepPlan),
+      onSend,
+    });
+  }, [compact, goalMode, planActive, planContinuation, selectMode, slashCommands, onLoadSlashCommands, value, inlineTokens, attachedImages, isStreaming, runBuiltinCommand, onSend, clearInput, onAudioUnlock]);
 
   const slashQuery = !compact && value.startsWith("/") && !/\s/.test(value.slice(1))
     ? value.slice(1).toLowerCase()
@@ -1038,7 +1283,12 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
     const builtinCommands = isStreaming
       ? BUILTIN_SLASH_COMMANDS.filter((command) => command.availableWhileStreaming)
       : BUILTIN_SLASH_COMMANDS;
-    const commands = [...builtinCommands, ...(slashCommands ?? [])];
+    // `/` only lists commands/capabilities; skills are triggered via `$` / `¥`
+    const nonSkillCommands = (slashCommands ?? []).filter(
+      (command) => command.source !== "skill" && !command.name.startsWith("skill:")
+        && (!isStreaming || slashSelection(command) === "builtin"),
+    );
+    const commands = [...builtinCommands, ...goalPalette(nonSkillCommands)];
     return filterSlashCommands(commands, slashQuery, t);
   })();
 
@@ -1054,7 +1304,7 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
     ? t(slashQuery ? "chat.match" : "chat.command")
     : t(slashQuery ? "chat.matches" : "chat.commands", { count: filteredSlashCommands.length });
   const hasInputText = Boolean(value.trim());
-  const canQueueStreamingMessage = hasInputText || attachedImages.length > 0 || attachedReferences.length > 0;
+  const canQueueStreamingMessage = hasInputText || attachedImages.length > 0 || attachedReferences.length > 0 || inlineTokens.length > 0;
   const stackedComposer = stacksComposerLayout(compact, isMobile, isStreaming);
   // Warn when images are attached but the selected model is known not to accept
   // image input (#584), including a resolved default. Unknown models stay silent.
@@ -1067,7 +1317,7 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
     if (attachedImages.length === 0) setImageWarningDismissed(false);
   }, [attachedImages.length]);
 
-  // ── @ file autocomplete ──────────────────────────────────────────────────
+  // ── ! file autocomplete ──────────────────────────────────────────────────
   // Recomputed from the text before the caret on every change/caret move.
   // Disabled entirely when there is no cwd (new session without a directory).
   const updateAtQuery = useCallback((text: string, cursor: number | null) => {
@@ -1076,13 +1326,101 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
       return;
     }
     const pos = cursor ?? text.length;
-    setAtQuery(extractAtQuery(text.slice(0, pos)));
+    setAtQuery(extractBangFileQuery(text.slice(0, pos)));
   }, [cwd]);
 
   const updateHashQuery = useCallback((text: string, cursor: number | null) => {
     const pos = cursor ?? text.length;
-    setHashQuery(extractHashQuery(text.slice(0, pos)));
+    const before = text.slice(0, pos);
+    // # triggers session context picker; @ triggers plugin picker; $/¥ triggers skills picker
+    setHashQuery(extractHashQuery(before));
+    const nextPluginQ = extractAtPluginQuery(before);
+    setPluginQuery(nextPluginQ);
+    if (nextPluginQ) setPluginMenuActiveIndex(0);
+    const nextSkillQ = extractSkillQuery(before);
+    setSkillQuery(nextSkillQ);
+    if (nextSkillQ) setSkillMenuActiveIndex(0);
   }, []);
+
+  const skillMenuMatches = React.useMemo(() => {
+    if (skillQuery === null) return [];
+    const skills = (slashCommands ?? []).filter(
+      (c) => c.source === "skill" || c.name.startsWith("skill:"),
+    );
+    const q = skillQuery.query.trim().toLowerCase();
+    if (!q) return skills;
+    return skills.filter((c) => {
+      const cleanName = c.name.replace(/^skill:/, "").toLowerCase();
+      const desc = (c.description ?? "").toLowerCase();
+      return cleanName.includes(q) || c.name.toLowerCase().includes(q) || desc.includes(q);
+    });
+  }, [skillQuery, slashCommands]);
+
+  const applySkillSelection = useCallback((command: SlashCommandPaletteItem) => {
+    const cleanLabel = command.name.replace(/^skill:/, "");
+    const tokenId = `skill:${command.name}`;
+    setInlineTokens((prev) =>
+      prev.some((t) => t.id === tokenId)
+        ? prev
+        : [...prev, { id: tokenId, kind: "skill", label: cleanLabel, sendText: `/${command.name}` }],
+    );
+    if (skillQuery !== null) {
+      const ta = textareaRef.current;
+      const cur = ta?.value ?? valueRef.current;
+      const cursor = ta?.selectionStart ?? cur.length;
+      const nextVal = cur.slice(0, skillQuery.start) + cur.slice(cursor);
+      valueRef.current = nextVal;
+      setValue(nextVal);
+      setSkillQuery(null);
+      requestAnimationFrame(() => {
+        if (ta) {
+          ta.focus();
+          ta.setSelectionRange(skillQuery.start, skillQuery.start);
+          autoGrowTextarea(ta);
+        }
+      });
+    } else {
+      setSkillQuery(null);
+      requestAnimationFrame(() => {
+        textareaRef.current?.focus();
+      });
+    }
+  }, [skillQuery]);
+
+  const pluginMenuMatches = React.useMemo(() => {
+    if (pluginQuery === null) return [];
+    const q = pluginQuery.query.trim().toLowerCase();
+    if (!q) return plusPlugins;
+    return plusPlugins.filter((p) =>
+      `${p.name} ${p.displayName} ${p.description}`.toLowerCase().includes(q),
+    );
+  }, [pluginQuery, plusPlugins]);
+
+  const applyPluginSelection = useCallback((plugin: (typeof plusPlugins)[number], stripHashToken: boolean) => {
+    addComposerPlugin(plugin);
+    onLaunchPlugin?.(plugin.id);
+    if (stripHashToken && pluginQuery !== null) {
+      const ta = textareaRef.current;
+      const cur = ta?.value ?? valueRef.current;
+      const cursor = ta?.selectionStart ?? cur.length;
+      const nextVal = cur.slice(0, pluginQuery.start) + cur.slice(cursor);
+      valueRef.current = nextVal;
+      setValue(nextVal);
+      setPluginQuery(null);
+      requestAnimationFrame(() => {
+        if (ta) {
+          ta.focus();
+          ta.setSelectionRange(pluginQuery.start, pluginQuery.start);
+          autoGrowTextarea(ta);
+        }
+      });
+    } else {
+      setPluginQuery(null);
+      requestAnimationFrame(() => {
+        textareaRef.current?.focus();
+      });
+    }
+  }, [addComposerPlugin, pluginQuery, onLaunchPlugin]);
 
   const atQueryText = atQuery?.query ?? null;
   const atLocalMatches: FileIndexEntry[] = React.useMemo(() => (
@@ -1251,15 +1589,34 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
     const ta = textareaRef.current;
     if (!ta) return;
     const cursor = ta.selectionStart ?? ta.value.length;
-    // Completing inside a quoted token (@"my dir/… with the caret before the
-    // closing quote): replace that old quote too, since the insertion has one.
     const replaceEnd = cursor + (atQuery.quoted && ta.value[cursor] === '"' ? 1 : 0);
-    const insert = buildAtInsertText(entry.path, entry.isDir, atQuery.quoted);
-    const newPos = atQuery.start + insert.cursorOffset;
-    replaceTextareaRange(ta, atQuery.start, replaceEnd, insert.text, insert.cursorOffset);
-    // The native input event updates the controlled value. Re-derive using the
-    // adjusted caret because quoted directories place it before the last quote.
-    setAtQuery(extractAtQuery(ta.value.slice(0, newPos)));
+    if (entry.isDir) {
+      // Directories stay in `!dir/` drill-down mode so the user can pick a file inside.
+      const insert = buildBangInsertText(entry.path, true, atQuery.quoted);
+      const newPos = atQuery.start + insert.cursorOffset;
+      replaceTextareaRange(ta, atQuery.start, replaceEnd, insert.text, insert.cursorOffset);
+      setAtQuery(extractBangFileQuery(ta.value.slice(0, newPos)));
+      return;
+    }
+    // Files render as ZCode-style inline mention tokens fused in the composer.
+    const fileName = entry.path.split("/").pop() ?? entry.path;
+    const tokenId = `file:${entry.path}`;
+    const sendText = buildAtMentionText(entry.path, false).trim();
+    setInlineTokens((prev) =>
+      prev.some((item) => item.id === tokenId)
+        ? prev
+        : [...prev, { id: tokenId, kind: "file", label: fileName, filePath: entry.path, sendText }],
+    );
+    const cur = ta.value;
+    const nextVal = cur.slice(0, atQuery.start) + cur.slice(replaceEnd);
+    valueRef.current = nextVal;
+    setValue(nextVal);
+    setAtQuery(null);
+    requestAnimationFrame(() => {
+      ta.focus();
+      ta.setSelectionRange(atQuery.start, atQuery.start);
+      autoGrowTextarea(ta);
+    });
   }, [atQuery]);
 
   useEffect(() => {
@@ -1403,18 +1760,33 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
     });
   }, []);
 
-  const applySlashCommand = useCallback((command: SlashCommandPaletteItem) => {
-    const nextValue = `/${command.name} `;
-    setValue(nextValue);
+  const applySlashCommand = useCallback((command: SlashCommandPaletteItem, completeOnly = false) => {
+    const action = slashSelection(command, completeOnly);
+    const text = `/${command.name}`;
     closeSlashMenu();
-    requestAnimationFrame(() => {
-      const ta = textareaRef.current;
-      if (!ta) return;
-      ta.focus();
-      ta.setSelectionRange(nextValue.length, nextValue.length);
-      autoGrowTextarea(ta);
-    });
-  }, [closeSlashMenu]);
+    const next = action === "arguments" ? `${text} ` : "";
+    valueRef.current = next;
+    setValue(next);
+    setModeError("");
+    if (action === "mode") {
+      selectMode(command.name === "goal" ? "goal" : "plan");
+      return;
+    }
+    if (action === "arguments") {
+      if (goalMode !== "plan") selectMode();
+      requestAnimationFrame(() => {
+        const ta = textareaRef.current;
+        if (ta) ta.setSelectionRange(next.length, next.length);
+      });
+      return;
+    }
+    // Invoke the command alone. Never attach chips, references or images to it.
+    if (action === "builtin") {
+      void onBuiltinCommand?.(text);
+    } else if (!isStreaming) {
+      onSend(text);
+    }
+  }, [closeSlashMenu, goalMode, selectMode, onBuiltinCommand, isStreaming, onSend]);
 
   const sendToSideChat = useCallback(() => {
     const text = value.trim();
@@ -1424,7 +1796,8 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
   }, [value, attachedImages, onSideChat, clearInput]);
 
   const sendQueued = useCallback((mode: "steer" | "followup") => queueDraft(mode, {
-    value,
+    value: [goalMode === "plan" && !/^\s*[!/]/.test(value) && (value.trim() || inlineTokens.length || attachedImages.length || attachedReferencesRef.current.length)
+      ? "【计划】" : "", ...inlineTokens.map(token => token.sendText), value].filter(Boolean).join(" "),
     attachedImages,
     attachedReferencesRef,
     onAudioUnlock,
@@ -1435,7 +1808,30 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
     onPromptWithStreamingBehavior,
     onSteer,
     onFollowUp,
-  }), [value, attachedImages, onBuiltinCommand, onPromptWithStreamingBehavior, onSteer, onFollowUp, clearInput, onAudioUnlock, runBuiltinCommand, handleSend]);
+  }), [value, goalMode, inlineTokens, attachedImages, onBuiltinCommand, onPromptWithStreamingBehavior, onSteer, onFollowUp, clearInput, onAudioUnlock, runBuiltinCommand, handleSend]);
+
+  const stopButton = isStreaming && (
+    <button
+      type="button"
+      onClick={onAbort}
+      title={t("chat.stopAgent")}
+      aria-label={t("chat.stopAgent")}
+      className="uwork-stop-btn"
+    >
+      <svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true">
+        <rect x="1.5" y="1.5" width="7" height="7" rx="1.5" fill="currentColor" />
+      </svg>
+    </button>
+  );
+
+  const queueButton = canQueueStreamingMessage && (onFollowUp || onSteer) && (
+    <button type="button" className="uwork-send-btn is-ready" title={t("chat.followUpHint")} aria-label={t("chat.send")}
+      onClick={() => sendQueued(onFollowUp ? "followup" : "steer")}>
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="m5 12 7-7 7 7M12 19V5" />
+      </svg>
+    </button>
+  );
 
   const getNextSlashIndex = useCallback((direction: "up" | "down" | "left" | "right") => {
     const lastIndex = displayedSlashCommands.length - 1;
@@ -1568,11 +1964,15 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
           closeSlashMenu();
           return;
         case "applySlash":
-          applySlashCommand(displayedSlashCommands[slashActiveIndex]);
+          applySlashCommand(displayedSlashCommands[slashActiveIndex], e.key === "Tab");
           return;
         case "sendSlash":
-          closeSlashMenu();
-          void handleSend();
+          if (value.trim() === "/plan" && isGoalExtension(displayedSlashCommands[slashActiveIndex])) {
+            closeSlashMenu();
+            void handleSend();
+          } else {
+            applySlashCommand(displayedSlashCommands[slashActiveIndex]);
+          }
           return;
         case "selectAt":
           setAtActiveIndex(action.index);
@@ -1624,8 +2024,14 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
     updateHashQuery,
   }), [compact, processImageFiles, updateAtQuery, updateHashQuery]);
 
+  const availableGoalModes: GoalMode[] = !onLoadSlashCommands
+    ? []
+    : (["goal", "plan"] as const).filter((mode) =>
+        (slashCommands ?? []).some((c) => isGoalExtension(c) && c.name === mode),
+      );
+
   useEffect(() => {
-    if (slashQuery === null) {
+    if (slashQuery === null && skillQuery === null && !plusMenuOpen) {
       slashCommandsRequestedRef.current = false;
       return;
     }
@@ -1635,7 +2041,7 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
         slashCommandsRequestedRef.current = false;
       });
     }
-  }, [slashQuery, onLoadSlashCommands]);
+  }, [slashQuery, skillQuery, plusMenuOpen, onLoadSlashCommands]);
 
   // Lazy-load skill dormancy (disable-model-invocation) each time the slash
   // palette opens, so toggles made in the skills panel are reflected on the
@@ -1701,7 +2107,13 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
   // Build model options: prefer modelList (has provider info), fallback to modelNames
   const modelOptions: ModelSelectorOption[] = (() => {
     if (modelList && modelList.length > 0) {
-      return modelList.map((m) => ({ provider: m.provider, providerName: m.providerName, modelId: m.id, name: m.name }));
+      return modelList.map((m) => ({
+        provider: m.provider,
+        providerName: m.providerName,
+        modelId: m.id,
+        name: m.name,
+        supportsVision: m.input?.includes("image") ?? false,
+      }));
     }
     return Object.entries(modelNames ?? {}).map(([modelId, name]) => ({
       provider: model?.provider ?? "unknown",
@@ -1717,22 +2129,15 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
     ? `${compactResult.reason && compactResult.reason !== "manual" ? `${compactResult.reason[0].toUpperCase()}${compactResult.reason.slice(1)} ` : t("chat.compacted")} ${formatCompactCount(compactResult.tokensBefore)} -> ${formatCompactCount(compactResult.estimatedTokensAfter)} tokens (${t("chat.tokensSaved", { saved: formatCompactCount(compactSavedTokens) })})`
     : null;
   const resolvedThinkingLevel = thinkingLevel && thinkingLevel !== "auto" ? thinkingLevel : null;
-  const thinkingDisplayLabel = (() => {
-    const lvl = resolvedThinkingLevel ?? "auto";
-    if (lvl === "auto" || !thinkingLevelMap) return lvl;
-    return thinkingLevelMap[lvl] ?? lvl;
-  })();
-  const rawToolPresetLabel = Object.entries(TOOL_PRESET_MAP).find(([, v]) => v === (toolPreset ?? "configured"))?.[0] ?? "configured";
-  const toolPresetLabel = rawToolPresetLabel === "chat-only" ? t("chat.chatOnly") : rawToolPresetLabel;
-
+  const thinkingDisplayLabel = thinkingLabel(resolvedThinkingLevel ?? "auto", thinkingLevelMap);
   // Close dropdowns on outside click
   useEffect(() => {
     const handler = (e: MouseEvent) => {
-      if (toolDropdownRef.current && !toolDropdownRef.current.contains(e.target as Node)) {
-        setToolDropdownOpen(false);
-      }
       if (thinkingDropdownRef.current && !thinkingDropdownRef.current.contains(e.target as Node)) {
         setThinkingDropdownOpen(false);
+      }
+      if (plusMenuRef.current && !plusMenuRef.current.contains(e.target as Node)) {
+        setPlusMenuOpen(false);
       }
       if (controlsMenuRef.current && !controlsMenuRef.current.contains(e.target as Node)) {
         setControlsMenuOpen(false);
@@ -1744,19 +2149,6 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
     document.addEventListener("mousedown", handler);
     return () => document.removeEventListener("mousedown", handler);
   }, []);
-
-  useEffect(() => {
-    if (!isStreaming) return;
-    setToolDropdownOpen(false);
-  }, [isStreaming]);
-
-  // Set in the commit that swaps Stop for Compact, before any click can reach it.
-  const runEndedAtRef = useRef(Number.NEGATIVE_INFINITY);
-  useLayoutEffect(() => {
-    if (!isStreaming) return;
-    return () => { runEndedAtRef.current = performance.now(); };
-  }, [isStreaming]);
-  const isStrayClick = (e: React.MouseEvent) => isRunEndStrayClick(e.detail, performance.now() - runEndedAtRef.current);
 
   useEffect(() => {
     if (!isMobile) setControlsMenuOpen(false);
@@ -1776,10 +2168,8 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
         margin: 0,
         border: 0,
         background: "transparent",
-        padding: compact ? 0 : "0 16px 8px",
-        // The transcript's right side: its 16px padding, the ChatMinimap's 36px
-        // on a desktop, and its scrollbar's gutter, measured by ChatWindow (#1991).
-        paddingRight: compact ? 0 : `calc(${isMobile ? 16 : 52}px + var(--chat-scrollbar, 0px))`,
+        padding: compact ? 0 : `0 ${isMobile ? 16 : 48}px 8px`,
+        paddingRight: compact ? 0 : `calc(${isMobile ? 16 : 48}px + var(--chat-scrollbar, 0px))`,
         opacity: builtinCommandPending ? 0.5 : 1,
         transition: "opacity 0.15s",
       }}
@@ -1793,7 +2183,7 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
         style={{ display: "none" }}
         onChange={handleFilePick}
       />}
-      <div style={{ ...(compact ? undefined : { display: "flex", flexDirection: "column", minHeight: 0, width: "100%" }), maxWidth: "var(--chat-content-max-width, 820px)", margin: "0 auto" }}>
+      <div style={{ ...(compact ? undefined : { display: "flex", flexDirection: "column", minHeight: 0, width: "100%" }), maxWidth: !compact && centered ? 760 : "var(--chat-content-max-width, 1040px)", margin: "0 auto" }}>
         <MissingCwdBanner cwd={missingCwd} onFork={onForkMissingCwd} />
         <ModelErrorBanner error={modelError} />
         <ModelScopeWarningBanner warnings={modelScopeWarnings} />
@@ -1880,7 +2270,9 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
                 <QueuedMessageRow key={`steer-${i}`} kind="steer" text={text} />
               ))}
               {queuedMessages?.followUp.map((text, i) => (
-                <QueuedMessageRow key={`followup-${i}`} kind="follow-up" text={text} />
+                <QueuedMessageRow key={`followup-${i}`} kind="follow-up" text={text}
+                  onPromote={queuedMessages.queueRevision && onPromoteFollowUp
+                    ? () => onPromoteFollowUp(i, queuedMessages.queueRevision!) : undefined} />
               ))}
             </div>
           </div>
@@ -1935,47 +2327,7 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
             {onDismissCompactError && <DismissButton onClick={onDismissCompactError} title={t("chat.dismissCompactError")} />}
           </div>
         )}
-        {/* Quoted sessions: chips beside the attachments, removed with the × */}
-        {attachedReferences.length > 0 && (
-          <div style={{ display: "flex", gap: 6, marginBottom: 6, flexWrap: "wrap" }}>
-            {attachedReferences.map((reference) => (
-              <span
-                key={reference.id}
-                title={referenceTooltip(reference)}
-                style={{
-                  display: "flex", alignItems: "center", gap: 4,
-                  maxWidth: 260, padding: "3px 4px 3px 7px",
-                  border: "1px solid rgba(59,130,246,0.28)", borderRadius: 6,
-                  background: "color-mix(in srgb, var(--accent) 8%, var(--bg-panel))",
-                  color: "var(--text)", fontSize: 12,
-                }}
-              >
-                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0, color: "var(--accent)" }} aria-hidden="true">
-                  <path d="M8 8h8M8 12h8M8 16h5" /><rect x="4" y="4" width="16" height="16" rx="2" />
-                </svg>
-                <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                  {referenceTitle(reference)}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => removeSessionReference(reference.id)}
-                  aria-label={t("chat.removeReference")}
-                  title={t("chat.removeReference")}
-                  style={{
-                    display: "flex", alignItems: "center", justifyContent: "center",
-                    width: 16, height: 16, flexShrink: 0, padding: 0,
-                    border: "none", borderRadius: 4, background: "none",
-                    color: "var(--text-dim)", cursor: "pointer",
-                  }}
-                >
-                  <svg width="8" height="8" viewBox="0 0 8 8" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
-                    <line x1="1" y1="1" x2="7" y2="7" /><line x1="7" y1="1" x2="1" y2="7" />
-                  </svg>
-                </button>
-              </span>
-            ))}
-          </div>
-        )}
+        {/* Quoted sessions are rendered inline inside the composer (ZCode style), not above it */}
         {/* Image previews */}
         {attachedImages.length > 0 && (
           <div style={{ display: "flex", gap: 6, marginBottom: 6, flexWrap: "wrap" }}>
@@ -2120,170 +2472,106 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
           {slashMenuOpen && slashQuery !== null && !extensionUiOpen && (
             <div
               ref={slashMenuRef}
-              style={paletteShellStyle(slashMenuMaxHeight === null
-                ? "min(72.8vh, 598px)"
-                : `min(72.8vh, 598px, ${slashMenuMaxHeight}px)`)}
+              className="uwork-trigger-menu motion-open-up"
+              role="listbox"
+              aria-label="选择命令"
+              style={{
+                maxHeight: slashMenuMaxHeight === null
+                  ? "min(52vh, 420px)"
+                  : `min(52vh, 420px, ${slashMenuMaxHeight}px)`,
+              }}
             >
-              <div style={paletteHeaderStyle()}>
-                 <span>{slashCommandsLoading ? t("chat.loadingCommands") : t("chat.slashCommands", { label: slashCommandCountLabel })}</span>
-                 <span style={{ fontFamily: "var(--font-mono)" }}>{t("chat.tabEnter")}</span>
+              <div className="uwork-trigger-menu-heading">
+                命令{slashQuery ? ` · /${slashQuery}` : ""}
               </div>
-              <div style={{ flex: "1 1 auto", minHeight: 0, overflowY: "auto", padding: 10 }}>
-                {!slashCommandsLoading && filteredSlashCommands.length === 0 ? (
-                  <div style={{ padding: "2px 2px 4px", fontSize: 12, color: "var(--text-dim)" }}>
-                     {t("chat.noCommands")}
-                  </div>
+              <div className="uwork-trigger-menu-scroll scrollbar-subtle">
+                {slashCommandsLoading && filteredSlashCommands.length === 0 ? (
+                  <div className="uwork-plus-menu-empty">{t("chat.loadingCommands")}</div>
+                ) : filteredSlashCommands.length === 0 ? (
+                  <div className="uwork-plus-menu-empty">{t("chat.noCommands")}</div>
                 ) : (
                   groupedSlashCommands.map((group) => (
-                    <section key={group.source} style={{ marginBottom: 12 }}>
-                      <div
-                        style={{
-                          position: "sticky",
-                          top: -10,
-                          zIndex: 1,
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "space-between",
-                          gap: 8,
-                          padding: "4px 0 6px",
-                          background: "var(--bg)",
-                          color: "var(--text-dim)",
-                          fontSize: 10,
-                          fontWeight: 600,
-                          textTransform: "uppercase",
-                        }}
-                      >
-                           <span>{t(SLASH_SOURCE_GROUP_LABEL_KEYS[group.source])}</span>
-                        <span style={{ fontFamily: "var(--font-mono)", fontWeight: 500 }}>{group.items.length}</span>
-                      </div>
-                      <div
-                        style={{
-                          display: "grid",
-                          gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
-                          gap: 8,
-                        }}
-                      >
-                        {group.items.map(({ command, index }) => {
-                          const active = index === slashActiveIndex;
-                          const dormant = isDormantSkillCommand(command, skillDormancy);
-                          return (
-                            <button
-                              key={`${command.source}:${command.name}`}
-                              ref={(node) => {
-                                slashItemRefs.current[index] = node;
-                              }}
-                              type="button"
-                              onMouseDown={(e) => {
-                                e.preventDefault();
-                                applySlashCommand(command);
-                              }}
-                              onMouseEnter={() => setSlashActiveIndex(index)}
-                              style={{
-                                width: "100%",
-                                minWidth: 0,
-                                minHeight: 58,
-                                ...paletteCardStyle(active),
-                              }}
-                            >
-                              <span style={{
-                                fontSize: 13,
-                                fontFamily: "var(--font-mono)",
-                                overflowWrap: "anywhere",
-                                wordBreak: "break-word",
-                                color: dormant ? "var(--text-dim)" : undefined,
-                              }}>
-                                /{command.name}
-                                {dormant && (
-                                  <span style={{
-                                    marginLeft: 6,
-                                    padding: "0 4px",
-                                    border: "1px solid var(--border)",
-                                    borderRadius: 3,
-                                    fontSize: 9,
-                                    color: "var(--text-dim)",
-                                    whiteSpace: "nowrap",
-                                  }}>
-                                    {t("chat.dormant")}
-                                  </span>
-                                )}
-                              </span>
-                               {command.description && (
-                                <span style={{
-                                  display: "-webkit-box",
-                                  WebkitBoxOrient: "vertical",
-                                  WebkitLineClamp: 2,
-                                  overflow: "hidden",
-                                  fontSize: 11,
-                                  lineHeight: 1.35,
-                                  color: "var(--text-dim)",
-                                }}>
-                                   {getSlashDescription(command, t)}
-                                </span>
+                    <React.Fragment key={group.source}>
+                      {groupedSlashCommands.length > 1 && (
+                        <div className="uwork-trigger-menu-group-heading">
+                          {t(SLASH_SOURCE_GROUP_LABEL_KEYS[group.source])}
+                        </div>
+                      )}
+                      {group.items.map(({ command, index }) => {
+                        const active = index === slashActiveIndex;
+                        const isCompact = command.name === "compact";
+                        return (
+                          <button
+                            key={`${command.source}:${command.name}`}
+                            ref={(node) => {
+                              slashItemRefs.current[index] = node;
+                            }}
+                            type="button"
+                            role="option"
+                            aria-selected={active}
+                            className={`uwork-plus-menu-item${active ? " is-active" : ""}`}
+                            onMouseDown={e => e.preventDefault()}
+                            onClick={() => applySlashCommand(command)}
+                            onMouseEnter={() => setSlashActiveIndex(index)}
+                          >
+                            <span className="uwork-trigger-menu-icon is-command" aria-hidden="true">
+                              {isGoalExtension(command) ? (
+                                <GoalIcon mode={command.name === "goal" ? "goal" : "plan"} />
+                              ) : isCompact ? (
+                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                                  <path d="M15 12h-5" /><path d="M15 8h-5" />
+                                  <path d="M19 17V5a2 2 0 0 0-2-2H4" />
+                                  <path d="M8 21h12a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1H11a1 1 0 0 0-1 1v1a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v2a1 1 0 0 0 1 1h3" />
+                                </svg>
+                              ) : (
+                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                                  <rect width="18" height="18" x="3" y="3" rx="2" />
+                                  <line x1="9" x2="15" y1="15" y2="9" />
+                                </svg>
                               )}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </section>
+                            </span>
+                            <span className="uwork-plus-menu-name">/{command.name}</span>
+                            {command.description && (
+                              <span className="uwork-plus-menu-desc">{getSlashDescription(command, t)}</span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </React.Fragment>
                   ))
                 )}
+              </div>
+              <div className="uwork-trigger-menu-footer">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="12" r="10" /><path d="M12 16v-4" /><path d="M12 8h.01" />
+                </svg>
+                <span>输入内容以搜索命令</span>
               </div>
             </div>
           )}
           {atMenuOpen && atQuery !== null && !extensionUiOpen && (() => {
             const indexLoading = fileIndexLoading && (!fileIndex || fileIndex.cwd !== cwd);
-             const matchCountLabel = atMatches.length === 1 ? t("chat.match") : t("chat.matches", { count: atMatches.length });
-            // With a truncated index, local results are provisional — the
-            // debounced server search over the full listing replaces them.
-            const truncatedHint = fileIndex?.truncated && !serverResultInUse
-               ? (atQuery.query ? t("chat.searchingAll") : t("chat.indexTruncated"))
-              : "";
             return (
               <div
                 ref={atMenuRef}
+                className="uwork-trigger-menu motion-open-up"
+                role="listbox"
+                aria-label="选择文件"
                 style={{
-                  position: "absolute",
-                  left: 0,
-                  right: 0,
-                  bottom: "calc(100% + 8px)",
-                  zIndex: 120,
-                  background: "var(--bg)",
-                  border: "1px solid var(--border)",
-                  borderRadius: 8,
-                  boxShadow: "0 -6px 20px rgba(0,0,0,0.12)",
-                  overflow: "hidden",
-                  boxSizing: "border-box",
-                  display: "flex",
-                  flexDirection: "column",
                   maxHeight: atMenuMaxHeight === null
                     ? "min(48vh, 400px)"
                     : `min(48vh, 400px, ${atMenuMaxHeight}px)`,
                 }}
               >
-                <div
-                  style={{
-                    padding: "8px 10px",
-                    borderBottom: "1px solid var(--border)",
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    gap: 8,
-                    fontSize: 11,
-                    color: "var(--text-dim)",
-                    flexShrink: 0,
-                  }}
-                >
-                  <span>
-                    {indexLoading
-                       ? t("chat.loadingFiles")
-                       : t("chat.files", { label: matchCountLabel, hint: truncatedHint })}
-                  </span>
-                   <span style={{ fontFamily: "var(--font-mono)" }}>{t("chat.tabEnter")}</span>
+                <div className="uwork-trigger-menu-heading">
+                  文件{atQuery.query ? ` · ${atQuery.query}` : ""}
                 </div>
-                <div style={{ flex: "1 1 auto", minHeight: 0, overflowY: "auto", padding: 4 }}>
-                  {!indexLoading && atMatches.length === 0 ? (
-                    <div style={{ padding: "6px 8px", fontSize: 12, color: "var(--text-dim)" }}>
-                       {needsServerSearch && !serverResultInUse ? t("chat.searching") : t("chat.noMatchingFiles")}
+                <div className="uwork-trigger-menu-scroll scrollbar-subtle">
+                  {indexLoading ? (
+                    <div className="uwork-plus-menu-empty">{t("chat.loadingFiles")}</div>
+                  ) : atMatches.length === 0 ? (
+                    <div className="uwork-plus-menu-empty">
+                      {needsServerSearch && !serverResultInUse ? t("chat.searching") : t("chat.noMatchingFiles")}
                     </div>
                   ) : (
                     atMatches.map((entry, index) => {
@@ -2297,93 +2585,165 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
                             atItemRefs.current[index] = node;
                           }}
                           type="button"
+                          role="option"
+                          aria-selected={active}
+                          className={`uwork-plus-menu-item${active ? " is-active" : ""}`}
                           onMouseDown={(e) => {
                             e.preventDefault();
                             applyAtCompletion(entry);
                           }}
                           onMouseEnter={() => setAtActiveIndex(index)}
-                          style={{
-                            width: "100%",
-                            display: "flex",
-                            alignItems: "center",
-                            gap: 8,
-                            padding: "6px 8px",
-                            border: "none",
-                            borderRadius: 6,
-                            background: active ? "var(--bg-selected)" : "none",
-                            color: "var(--text)",
-                            cursor: "pointer",
-                            textAlign: "left",
-                            fontSize: 12.5,
-                            fontFamily: "var(--font-mono)",
-                          }}
                         >
-                          <span style={{ flexShrink: 0, display: "flex", alignItems: "center" }}>
-                            {entry.isDir ? <FolderIcon size={14} /> : getFileIcon(name, 14)}
+                          <span className="uwork-trigger-menu-icon" aria-hidden="true">
+                            {entry.isDir ? <FolderIcon size={16} /> : getFileIcon(name, 16)}
                           </span>
-                          <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                            {dirPrefix && <span style={{ color: "var(--text-dim)" }}>{dirPrefix}</span>}
-                            {name}
-                            {entry.isDir && <span style={{ color: "var(--text-dim)" }}>/</span>}
+                          <span className="uwork-plus-menu-name">
+                            {name}{entry.isDir ? "/" : ""}
                           </span>
+                          {dirPrefix && (
+                            <span className="uwork-plus-menu-desc" style={{ fontFamily: "var(--font-mono)" }}>
+                              {dirPrefix.replace(/\/$/, "")}
+                            </span>
+                          )}
                         </button>
                       );
                     })
                   )}
                 </div>
+                <div className="uwork-trigger-menu-footer">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <circle cx="12" cy="12" r="10" /><path d="M12 16v-4" /><path d="M12 8h.01" />
+                  </svg>
+                  <span>输入内容以搜索工作区文件</span>
+                </div>
               </div>
             );
           })()}
+          {pluginQuery !== null && !extensionUiOpen && (
+            <div className="uwork-trigger-menu motion-open-up" role="listbox" aria-label="选择插件" style={{ maxHeight: "min(48vh, 400px)" }}>
+              <div className="uwork-trigger-menu-heading">插件{pluginQuery.query ? ` · ${pluginQuery.query}` : ""}</div>
+              <div className="uwork-trigger-menu-scroll scrollbar-subtle">
+                {plusPluginsLoading && plusPlugins.length === 0 ? (
+                  <div className="uwork-plus-menu-empty">正在加载已启用插件…</div>
+                ) : pluginMenuMatches.length === 0 ? (
+                  <div className="uwork-plus-menu-empty">未找到匹配的已启用插件</div>
+                ) : (
+                  pluginMenuMatches.map((plugin, idx) => (
+                    <button
+                      key={plugin.id}
+                      type="button"
+                      role="option"
+                      aria-selected={idx === pluginMenuActiveIndex}
+                      className={`uwork-plus-menu-item uwork-plus-plugin-item${idx === pluginMenuActiveIndex ? " is-active" : ""}`}
+                      onMouseEnter={() => setPluginMenuActiveIndex(idx)}
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        applyPluginSelection(plugin, true);
+                      }}
+                    >
+                      <span className="uwork-plus-plugin-icon" aria-hidden="true">
+                        {plugin.icon ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={plugin.icon}
+                            alt=""
+                            width={18}
+                            height={18}
+                            referrerPolicy="no-referrer"
+                            style={{ borderRadius: 4, objectFit: "cover", display: "block" }}
+                          />
+                        ) : (
+                          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                            <path d="M12 22v-5" /><path d="M9 8V2" /><path d="M15 8V2" /><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z" />
+                          </svg>
+                        )}
+                      </span>
+                      <span className="uwork-plus-menu-name">{plugin.displayName}</span>
+                      {plugin.description && (
+                        <span className="uwork-plus-menu-desc">{plugin.description}</span>
+                      )}
+                    </button>
+                  ))
+                )}
+              </div>
+              <div className="uwork-trigger-menu-footer">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="12" r="10" /><path d="M12 16v-4" /><path d="M12 8h.01" />
+                </svg>
+                <span>输入内容以搜索已启用插件</span>
+              </div>
+            </div>
+          )}
+          {skillQuery !== null && !extensionUiOpen && (
+            <div className="uwork-trigger-menu motion-open-up" role="listbox" aria-label="选择技能" style={{ maxHeight: "min(48vh, 400px)" }}>
+              <div className="uwork-trigger-menu-heading">技能{skillQuery.query ? ` · ${skillQuery.query}` : ""}</div>
+              <div className="uwork-trigger-menu-scroll scrollbar-subtle">
+                {slashCommandsLoading && skillMenuMatches.length === 0 ? (
+                  <div className="uwork-plus-menu-empty">正在加载技能…</div>
+                ) : skillMenuMatches.length === 0 ? (
+                  <div className="uwork-plus-menu-empty">未找到匹配的技能</div>
+                ) : (
+                  skillMenuMatches.map((skill, idx) => {
+                    const cleanName = skill.name.replace(/^skill:/, "");
+                    const active = idx === skillMenuActiveIndex;
+                    return (
+                      <button
+                        key={`${skill.source}:${skill.name}`}
+                        type="button"
+                        role="option"
+                        aria-selected={active}
+                        className={`uwork-plus-menu-item${active ? " is-active" : ""}`}
+                        onMouseEnter={() => setSkillMenuActiveIndex(idx)}
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          applySkillSelection(skill);
+                        }}
+                      >
+                        <span className="uwork-trigger-menu-icon is-skill" aria-hidden="true">
+                          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                            <path d="m21.64 3.64-1.28-1.28a1.21 1.21 0 0 0-1.72 0L2.36 18.64a1.21 1.21 0 0 0 0 1.72l1.28 1.28a1.2 1.2 0 0 0 1.72 0L21.64 5.36a1.2 1.2 0 0 0 0-1.72" />
+                            <path d="m14 7 3 3" /><path d="M5 6v4" /><path d="M19 14v4" /><path d="M10 2v2" /><path d="M7 8H3" /><path d="M21 16h-4" /><path d="M11 3H9" />
+                          </svg>
+                        </span>
+                        <span className="uwork-plus-menu-name">{cleanName}</span>
+                        {skill.description && (
+                          <span className="uwork-plus-menu-desc">{getSlashDescription(skill, t)}</span>
+                        )}
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+              <div className="uwork-trigger-menu-footer">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="12" r="10" /><path d="M12 16v-4" /><path d="M12 8h.01" />
+                </svg>
+                <span>输入内容以搜索技能</span>
+              </div>
+            </div>
+          )}
           {hashMenuOpen && hashQuery !== null && !extensionUiOpen && (() => {
             const loading = hashLoading && hashSessions === null;
-            const matchCountLabel = hashMatches.length === 1 ? t("chat.match") : t("chat.matches", { count: hashMatches.length });
             return (
               <div
                 ref={hashMenuRef}
+                className="uwork-trigger-menu motion-open-up"
+                role="listbox"
+                aria-label="引用近期会话"
                 style={{
-                  position: "absolute",
-                  left: 0,
-                  right: 0,
-                  bottom: "calc(100% + 8px)",
-                  zIndex: 120,
-                  background: "var(--bg)",
-                  border: "1px solid var(--border)",
-                  borderRadius: 8,
-                  boxShadow: "0 -6px 20px rgba(0,0,0,0.12)",
-                  overflow: "hidden",
-                  boxSizing: "border-box",
-                  display: "flex",
-                  flexDirection: "column",
                   maxHeight: hashMenuMaxHeight === null
                     ? "min(48vh, 400px)"
                     : `min(48vh, 400px, ${hashMenuMaxHeight}px)`,
                 }}
               >
-                <div
-                  style={{
-                    padding: "8px 10px",
-                    borderBottom: "1px solid var(--border)",
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    gap: 8,
-                    fontSize: 11,
-                    color: "var(--text-dim)",
-                    flexShrink: 0,
-                  }}
-                >
-                  <span>
-                    {loading
-                      ? t("chat.loadingSessions")
-                      : t("chat.sessions", { label: matchCountLabel })}
-                  </span>
-                  <span style={{ fontFamily: "var(--font-mono)" }}>{t("chat.tabEnter")}</span>
+                <div className="uwork-trigger-menu-heading">
+                  任务{hashQuery.query ? ` · ${hashQuery.query}` : ""}
                 </div>
-                <div style={{ flex: "1 1 auto", minHeight: 0, overflowY: "auto", padding: 4 }}>
-                  {!loading && hashMatches.length === 0 ? (
-                    <div style={{ padding: "6px 8px", fontSize: 12, color: "var(--text-dim)" }}>
-                      {t("chat.noMatchingSessions")}
-                    </div>
+                <div className="uwork-trigger-menu-scroll scrollbar-subtle">
+                  {loading ? (
+                    <div className="uwork-plus-menu-empty">{t("chat.loadingSessions")}</div>
+                  ) : hashMatches.length === 0 ? (
+                    <div className="uwork-plus-menu-empty">{t("chat.noMatchingSessions")}</div>
                   ) : (
                     hashMatches.map((session, index) => {
                       const active = index === hashActiveIndex;
@@ -2396,38 +2756,23 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
                             hashItemRefs.current[index] = node;
                           }}
                           type="button"
+                          role="option"
+                          aria-selected={active}
+                          className={`uwork-plus-menu-item${active ? " is-active" : ""}`}
                           onMouseDown={(e) => {
                             e.preventDefault();
                             void applyHashCompletion(session);
                           }}
                           onMouseEnter={() => setHashActiveIndex(index)}
-                          style={{
-                            width: "100%",
-                            display: "flex",
-                            flexDirection: "column",
-                            gap: 2,
-                            padding: "6px 8px",
-                            border: "none",
-                            borderRadius: 6,
-                            background: active ? "var(--bg-selected)" : "none",
-                            color: "var(--text)",
-                            cursor: "pointer",
-                            textAlign: "left",
-                            fontSize: 12.5,
-                          }}
                         >
-                          <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                            {title}
+                          <span className="uwork-trigger-menu-icon" aria-hidden="true">
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                              <path d="M14 9a2 2 0 0 1-2 2H6l-4 4V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2z" />
+                              <path d="M18 9h2a2 2 0 0 1 2 2v11l-4-4h-6a2 2 0 0 1-2-2v-1" />
+                            </svg>
                           </span>
-                          <span style={{
-                            minWidth: 0,
-                            overflow: "hidden",
-                            textOverflow: "ellipsis",
-                            whiteSpace: "nowrap",
-                            fontSize: 11,
-                            color: "var(--text-dim)",
-                            fontFamily: "var(--font-mono)",
-                          }}>
+                          <span className="uwork-plus-menu-name">{title}</span>
+                          <span className="uwork-plus-menu-desc">
                             {cwdBase} · {formatShortRelativeTime(session.modified, locale)}
                           </span>
                         </button>
@@ -2435,27 +2780,163 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
                     })
                   )}
                 </div>
+                <div className="uwork-trigger-menu-footer">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <circle cx="12" cy="12" r="10" /><path d="M12 16v-4" /><path d="M12 8h.01" />
+                  </svg>
+                  <span>输入内容以搜索近期会话</span>
+                </div>
               </div>
             );
           })()}
+          <div className={!compact && contextHeader ? "uwork-composer-surface" : undefined}>
+          {!compact && contextHeader && (
+            <div className="uwork-composer-context-header">
+              {contextHeader}
+            </div>
+          )}
           <div
-            className={stackedComposer ? undefined : "chat-composer-row"}
+            className={compact ? (stackedComposer ? undefined : "chat-composer-row") : "uwork-composer-card"}
             style={{
               minWidth: 0,
               display: "flex",
-              flexDirection: stackedComposer ? "column" : "row",
-              gap: 8,
-              alignItems: stackedComposer ? "stretch" : "center",
-              background: "var(--bg)",
+              flexDirection: !compact ? "column" : stackedComposer ? "column" : "row",
+              gap: !compact ? 8 : 8,
+              alignItems: !compact ? "stretch" : stackedComposer ? "stretch" : "center",
+              background: "var(--input-bg, var(--bg))",
               border: compact ? "none" : `1px solid ${bashMode ? "var(--tool-bg)" : isStreaming && (onSteer || onFollowUp)
                 ? "rgba(234,179,8,0.4)"
-                : "color-mix(in srgb, var(--border) 70%, transparent)"}`,
-              borderRadius: compact ? 0 : 14,
-              padding: compact ? 0 : isMobile ? "6px 6px 6px 12px" : "10px 10px 10px 14px",
-              boxShadow: compact ? "none" : "0 1px 2px rgba(15,23,42,0.04), 0 8px 24px -12px rgba(15,23,42,0.10)",
+                : "color-mix(in srgb, var(--border) 82%, transparent)"}`,
+              borderRadius: compact ? 0 : 16,
+              padding: compact ? 0 : isMobile ? "10px 10px 8px" : "12px 12px 8px",
+              boxShadow: compact || contextHeader ? "none" : "0 1px 2px rgba(15,23,42,0.04), 0 8px 24px -12px rgba(15,23,42,0.08)",
               transition: "border-color 0.15s, background 0.15s, box-shadow 0.15s",
             } as React.CSSProperties}
           >
+          {!compact && editingMessageLabel && (
+            <div className="uwork-composer-edit-banner" role="status">
+              <span className="uwork-composer-edit-banner-left">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z" />
+                  <path d="m15 5 4 4" />
+                </svg>
+                <span>{editingMessageLabel}</span>
+              </span>
+              {onCancelEdit && (
+                <button
+                  type="button"
+                  className="uwork-composer-edit-banner-cancel"
+                  onClick={onCancelEdit}
+                >
+                  取消
+                </button>
+              )}
+            </div>
+          )}
+          <div className="uwork-composer-inline-wrap">
+            {totalInlineTokenCount > 0 && (
+              <div ref={pluginChipsRef} className="uwork-composer-plugin-chips" role="list" aria-label="已选上下文与能力">
+                {attachedReferences.map((reference) => {
+                  const title = referenceTitle(reference);
+                  return (
+                    <span
+                      key={`session:${reference.id}`}
+                      role="listitem"
+                      title={referenceTooltip(reference)}
+                      className={`uwork-composer-plugin-chip is-session${tokensSelected ? " is-selected" : ""}`}
+                    >
+                      <span className="uwork-composer-plugin-chip-icon" aria-hidden="true">
+                        {/* ZCode MessagesSquare icon for session mentions */}
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="M14 9a2 2 0 0 1-2 2H6l-4 4V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2z" />
+                          <path d="M18 9h2a2 2 0 0 1 2 2v10l-4-4h-6a2 2 0 0 1-2-2v-1" />
+                        </svg>
+                      </span>
+                      <span className="uwork-composer-plugin-chip-name">{title}</span>
+                      <button
+                        type="button"
+                        className="uwork-composer-plugin-chip-remove"
+                        title={t("chat.removeReference")}
+                        aria-label={t("chat.removeReference")}
+                        onClick={() => {
+                          removeSessionReference(reference.id);
+                          setTokensSelected(false);
+                          textareaRef.current?.focus();
+                        }}
+                      >
+                        ×
+                      </button>
+                    </span>
+                  );
+                })}
+                {goalMode && <GoalMarker mode={goalMode} selected={tokensSelected} onRemove={() => {
+                  setTokensSelected(false);
+                  selectMode();
+                }} />}
+                {inlineTokens.map((tok) => (
+                  <span
+                    key={tok.id}
+                    role="listitem"
+                    title={tok.filePath ?? tok.label}
+                    className={`uwork-composer-plugin-chip is-${tok.kind}${tok.kind === "plugin" && !tokensSelected ? ` ${mentionStyles.pluginChip}` : ""}${tokensSelected ? " is-selected" : ""}`}
+                  >
+                    <span className="uwork-composer-plugin-chip-icon" aria-hidden="true">
+                      {tok.kind === "file" ? (
+                        getFileIcon(tok.label, 15)
+                      ) : tok.kind === "plugin" && tok.icon ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={tok.icon}
+                          alt=""
+                          width={16}
+                          height={16}
+                          referrerPolicy="no-referrer"
+                          style={{ borderRadius: 4, objectFit: "cover", display: "block" }}
+                        />
+                      ) : tok.kind === "skill" ? (
+                        /* ZCode WandSparkles icon for skill mentions */
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="m21.64 3.64-1.28-1.28a1.21 1.21 0 0 0-1.72 0L2.36 18.64a1.21 1.21 0 0 0 0 1.72l1.28 1.28a1.21 1.21 0 0 0 1.72 0L21.64 5.36a1.21 1.21 0 0 0 0-1.72" />
+                          <path d="m14 7 3 3" /><path d="M5 6v4" /><path d="M19 14v4" /><path d="M10 2v2" /><path d="M7 8H3" /><path d="M21 16h-4" /><path d="M11 3H9" />
+                        </svg>
+                      ) : tok.kind === "command" ? (
+                        tok.label.toLowerCase() === "compact" ? (
+                          /* ZCode ScrollText icon for /compact */
+                          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                            <path d="M15 12h-5" /><path d="M15 8h-5" /><path d="M19 17V5a2 2 0 0 0-2-2H4" />
+                            <path d="M8 21h12a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1H11a1 1 0 0 0-1 1v1a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v2a1 1 0 0 0 1 1h3" />
+                          </svg>
+                        ) : (
+                          /* ZCode SquareSlash icon for command mentions */
+                          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                            <path d="M21 5v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2Z" />
+                            <path d="m9 15 6-6" />
+                          </svg>
+                        )
+                      ) : (
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="M12 22v-5" /><path d="M9 8V2" /><path d="M15 8V2" /><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z" />
+                        </svg>
+                      )}
+                    </span>
+                    <span className="uwork-composer-plugin-chip-name">{tok.label}</span>
+                    <button
+                      type="button"
+                      className="uwork-composer-plugin-chip-remove"
+                      title={`移除 ${tok.label}`}
+                      aria-label={`移除 ${tok.label}`}
+                      onClick={() => {
+                        setInlineTokens((prev) => prev.filter((item) => item.id !== tok.id));
+                        setTokensSelected(false);
+                        textareaRef.current?.focus();
+                      }}
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
           <textarea
             ref={textareaRef}
             className="chat-input-textarea"
@@ -2463,6 +2944,14 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
             aria-label={compact ? t("chat.askInSideChat") : undefined}
             value={value}
             onChange={(e) => {
+              if (tokensSelected) {
+                setInlineTokens([]);
+                setGoalMode(undefined);
+                attachedReferencesRef.current = [];
+                setAttachedReferences([]);
+                setTokensSelected(false);
+              }
+              if (modeError) setModeError("");
               valueRef.current = e.target.value;
               argumentCompletionSuppressedRef.current = null;
               invalidateArgumentCompletion();
@@ -2473,12 +2962,162 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
             }}
             onSelect={(e) => {
               const el = e.currentTarget;
+              if (tokensSelected && el.value.length > 0 && !(el.selectionStart === 0 && el.selectionEnd === el.value.length)) {
+                setTokensSelected(false);
+              }
               invalidateArgumentCompletion();
               updateAtQuery(el.value, el.selectionStart);
               updateHashQuery(el.value, el.selectionStart);
             }}
-            onKeyDown={handleKeyDown}
+            onBlur={() => {
+              if (tokensSelected) setTokensSelected(false);
+            }}
+            onKeyDown={(e) => {
+              // Cmd+A / Ctrl+A selects all inline mention tokens together with textarea text
+              if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "a" && totalInlineTokenCount > 0) {
+                setTokensSelected(true);
+                if (!e.currentTarget.value) {
+                  e.preventDefault();
+                }
+                return;
+              }
+              if (tokensSelected && totalInlineTokenCount > 0) {
+                const mod = e.metaKey || e.ctrlKey;
+                const keyLower = e.key.toLowerCase();
+                if (e.key === "Backspace" || e.key === "Delete") {
+                  e.preventDefault();
+                  setInlineTokens([]);
+                  setGoalMode(undefined);
+                  attachedReferencesRef.current = [];
+                  setAttachedReferences([]);
+                  valueRef.current = "";
+                  setValue("");
+                  setTokensSelected(false);
+                  requestAnimationFrame(() => {
+                    if (textareaRef.current) autoGrowTextarea(textareaRef.current);
+                  });
+                  return;
+                }
+                if (mod && !e.altKey && (keyLower === "c" || keyLower === "x")) {
+                  const parts = [
+                    ...attachedReferences.map((r) => referenceTitle(r)),
+                    ...(goalMode ? [`/${goalMode}`] : []),
+                    ...inlineTokens.map((tok) => tok.sendText),
+                    ...(value ? [value] : []),
+                  ];
+                  const copied = parts.join(" ").trim();
+                  if (copied && navigator.clipboard?.writeText) {
+                    void navigator.clipboard.writeText(copied).catch(() => {});
+                  }
+                  if (keyLower === "x") {
+                    e.preventDefault();
+                    setInlineTokens([]);
+                    setGoalMode(undefined);
+                    attachedReferencesRef.current = [];
+                    setAttachedReferences([]);
+                    valueRef.current = "";
+                    setValue("");
+                    setTokensSelected(false);
+                    requestAnimationFrame(() => {
+                      if (textareaRef.current) autoGrowTextarea(textareaRef.current);
+                    });
+                  }
+                  return;
+                }
+                if (
+                  e.key === "Escape" ||
+                  e.key === "ArrowLeft" ||
+                  e.key === "ArrowRight" ||
+                  e.key === "ArrowUp" ||
+                  e.key === "ArrowDown"
+                ) {
+                  setTokensSelected(false);
+                } else if (!mod && !e.altKey && e.key.length === 1) {
+                  // Typing directly replaces the selected tokens + text
+                  setInlineTokens([]);
+                  setGoalMode(undefined);
+                  attachedReferencesRef.current = [];
+                  setAttachedReferences([]);
+                  setTokensSelected(false);
+                }
+              }
+              if (skillQuery !== null && !extensionUiOpen) {
+                if (e.key === "Escape") {
+                  e.preventDefault();
+                  setSkillQuery(null);
+                  return;
+                }
+                if (skillMenuMatches.length > 0) {
+                  if (e.key === "ArrowDown") {
+                    e.preventDefault();
+                    setSkillMenuActiveIndex((i) => (i + 1) % skillMenuMatches.length);
+                    return;
+                  }
+                  if (e.key === "ArrowUp") {
+                    e.preventDefault();
+                    setSkillMenuActiveIndex((i) => (i - 1 + skillMenuMatches.length) % skillMenuMatches.length);
+                    return;
+                  }
+                  if (e.key === "Enter" || e.key === "Tab") {
+                    e.preventDefault();
+                    const picked = skillMenuMatches[skillMenuActiveIndex] ?? skillMenuMatches[0];
+                    if (picked) applySkillSelection(picked);
+                    return;
+                  }
+                }
+              }
+              if (pluginQuery !== null && !extensionUiOpen) {
+                if (e.key === "Escape") {
+                  e.preventDefault();
+                  setPluginQuery(null);
+                  return;
+                }
+                if (pluginMenuMatches.length > 0) {
+                  if (e.key === "ArrowDown") {
+                    e.preventDefault();
+                    setPluginMenuActiveIndex((i) => (i + 1) % pluginMenuMatches.length);
+                    return;
+                  }
+                  if (e.key === "ArrowUp") {
+                    e.preventDefault();
+                    setPluginMenuActiveIndex((i) => (i - 1 + pluginMenuMatches.length) % pluginMenuMatches.length);
+                    return;
+                  }
+                  if (e.key === "Enter" || e.key === "Tab") {
+                    e.preventDefault();
+                    const picked = pluginMenuMatches[pluginMenuActiveIndex] ?? pluginMenuMatches[0];
+                    if (picked) applyPluginSelection(picked, true);
+                    return;
+                  }
+                }
+              }
+              if (
+                e.key === "Backspace" &&
+                totalInlineTokenCount > 0 &&
+                e.currentTarget.selectionStart === 0 &&
+                e.currentTarget.selectionEnd === 0
+              ) {
+                e.preventDefault();
+                if (inlineTokens.length > 0) {
+                  setInlineTokens((prev) => prev.slice(0, -1));
+                } else if (goalMode) {
+                  selectMode();
+                } else if (attachedReferences.length > 0) {
+                  const lastRef = attachedReferences[attachedReferences.length - 1];
+                  if (lastRef) removeSessionReference(lastRef.id);
+                }
+                return;
+              }
+              handleKeyDown(e);
+            }}
             onCompositionStart={() => {
+              if (tokensSelected) {
+                setInlineTokens([]);
+                setGoalMode(undefined);
+                attachedReferencesRef.current = [];
+                setAttachedReferences([]);
+                setTokensSelected(false);
+              }
               isComposingRef.current = true;
               invalidateArgumentCompletion();
             }}
@@ -2493,13 +3132,25 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
               updateHashQuery(el.value, el.selectionStart);
             }}
             onInput={handleInput}
-            onPaste={handlePaste}
+            onPaste={(e) => {
+              if (tokensSelected) {
+                setInlineTokens([]);
+                setGoalMode(undefined);
+                attachedReferencesRef.current = [];
+                setAttachedReferences([]);
+                setTokensSelected(false);
+              }
+              handlePaste(e);
+            }}
             placeholder={
-              isCompacting
+              totalInlineTokenCount > 0
+                ? ""
+                : isCompacting
                 ? t("chat.compactingPlaceholder")
                 : isStreaming && (onSteer || onFollowUp)
                 ? t("chat.steerPlaceholder")
                 : isStreaming ? t("chat.agentPlaceholder")
+                : goalMode ? goalModes[goalMode].placeholder
                 : t("chat.messagePlaceholder")
             }
             rows={1}
@@ -2507,6 +3158,7 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
               flex: stackedComposer ? "none" : 1,
               minWidth: 0,
               width: "100%",
+              display: "block",
               background: "none",
               border: "none",
               outline: "none",
@@ -2515,13 +3167,16 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
               fontSize: "var(--chat-content-font-size, 14px)",
               lineHeight: 1.6,
               fontFamily: "inherit",
-              minHeight: compact ? 96 : 24,
+              paddingTop: pluginChipsIndent.topOffset > 0 ? pluginChipsIndent.topOffset : undefined,
+              textIndent: pluginChipsIndent.indent > 0 ? pluginChipsIndent.indent + 6 : undefined,
+              minHeight: compact ? 96 : centered ? 52 : 28,
               maxHeight: COMPOSER_MAX_HEIGHT,
               overflow: "auto",
             }}
           />
+          </div>
 
-          {isStreaming && !bashMode ? (
+          {compact && (isStreaming && !bashMode ? (
             <div style={{ display: "flex", alignItems: "stretch", gap: 6, flexShrink: 0, alignSelf: "flex-end" }}>
               {onSideChat && (
                 <button
@@ -2544,66 +3199,19 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
                   </svg>
                 </button>
               )}
-              {onSteer && (
-                <button
-                  onClick={() => sendQueued("steer")}
-                  disabled={!canQueueStreamingMessage}
-                  title={t("chat.steerHint")}
-                  aria-label={t("chat.steer")}
-                  style={{
-                    display: "flex", alignItems: "center", gap: 5,
-                    padding: "7px 12px",
-                    background: canQueueStreamingMessage ? "rgba(234,179,8,0.12)" : "none",
-                    border: "1px solid rgba(234,179,8,0.35)",
-                    borderRadius: 8,
-                    color: canQueueStreamingMessage ? "rgba(180,130,0,1)" : "var(--text-dim)",
-                    cursor: canQueueStreamingMessage ? "pointer" : "not-allowed",
-                    fontSize: 13, fontWeight: 600, letterSpacing: "-0.01em",
-                  }}
-                >
-                  <svg width="12" height="12" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M5 1 L9 5 L5 9" /><line x1="1" y1="5" x2="9" y2="5" />
-                  </svg>
-                  <span className="chat-composer-run-label">{t("chat.steer")}</span>
-                </button>
-              )}
-              {onFollowUp && (
-                <button
-                  onClick={() => sendQueued("followup")}
-                  disabled={!canQueueStreamingMessage}
-                  title={`${t("chat.followUpHint")} (${enterSendMode === "ctrlEnter" ? "Ctrl/Cmd+" : ""}Alt/Option+Enter)`}
-                  aria-label={t("chat.followUp")}
-                  aria-keyshortcuts={enterSendMode === "ctrlEnter" ? "Control+Alt+Enter Meta+Alt+Enter" : "Alt+Enter"}
-                  style={{
-                    display: "flex", alignItems: "center", gap: 5,
-                    padding: "7px 12px",
-                    background: canQueueStreamingMessage ? "rgba(129,140,248,0.12)" : "none",
-                    border: "1px solid rgba(129,140,248,0.35)",
-                    borderRadius: 8,
-                    color: canQueueStreamingMessage ? "rgba(99,102,241,1)" : "var(--text-dim)",
-                    cursor: canQueueStreamingMessage ? "pointer" : "not-allowed",
-                    fontSize: 13, fontWeight: 600, letterSpacing: "-0.01em",
-                  }}
-                >
-                  <svg width="12" height="12" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                    <line x1="5" y1="1" x2="5" y2="6" /><polyline points="2.5 3.5 5 1 7.5 3.5" />
-                    <line x1="2" y1="9" x2="8" y2="9" />
-                  </svg>
-                  <span className="chat-composer-run-label">{t("chat.followUp")}</span>
-                </button>
-              )}
+              {stopButton}
+              {queueButton}
             </div>
           ) : (
             <button
               onClick={handleSend}
-              disabled={!value.trim() && !attachedImages.length}
+              disabled={!value.trim() && !attachedImages.length && inlineTokens.length === 0}
               title={t("chat.send")}
               aria-label={t("chat.send")}
               style={{
                 flexShrink: 0,
                 alignSelf: "flex-end",
                 display: "flex", alignItems: "center", justifyContent: "center", gap: 6,
-                // Mobile: icon-only so the placeholder and draft keep the width.
                 ...(isMobile ? { width: 36, height: 36, padding: 0 } : { padding: "7px 14px" }),
                 background: (value.trim() || attachedImages.length) ? "var(--accent)" : "var(--bg-panel)",
                 border: "none",
@@ -2623,7 +3231,290 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
               </svg>
               {!isMobile && t("chat.send")}
             </button>
-          )}
+          ))}
+
+        {modeError && <div role="alert" style={{ color: "var(--warning)", fontSize: 12 }}>{modeError}</div>}
+        {/* Bottom bar inside the UWork composer card: left (+) | right (model+thinking & circular send) */}
+        {!compact && <div className="chat-input-controls" style={{
+          marginTop: 0,
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 8,
+        }}>
+
+          {/* LEFT: + menu (attach, compact, sound) */}
+          <div style={{ flex: "0 1 auto", minWidth: 0, display: "flex", alignItems: "center", gap: 4 }}>
+            <div ref={plusMenuRef} style={{ position: "relative", flexShrink: 0 }}>
+              <button
+                type="button"
+                className={`uwork-composer-plus-btn${plusMenuOpen ? " is-open" : ""}`}
+                onClick={() => setPlusMenuOpen((open) => !open)}
+                title={t("chat.attachFiles")}
+                aria-label={t("chat.attachFiles")}
+                aria-haspopup="menu"
+                aria-expanded={plusMenuOpen}
+              >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M12 5v14M5 12h14" />
+                </svg>
+              </button>
+              {plusMenuOpen && (
+                <div className="uwork-plus-menu motion-open-up" role="menu">
+                  <div className="uwork-plus-menu-scroll scrollbar-subtle">
+                    <div className="uwork-plus-menu-heading">添加</div>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="uwork-plus-menu-item"
+                      onClick={() => {
+                        setPlusMenuOpen(false);
+                        fileInputRef.current?.click();
+                      }}
+                    >
+                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48" />
+                      </svg>
+                      <span className="uwork-plus-menu-name">附件</span>
+                    </button>
+
+                    {!isStreaming && availableGoalModes.map(mode => (
+                      <button key={mode} type="button" role="menuitemradio" aria-checked={goalMode === mode}
+                        className="uwork-plus-menu-item" onClick={() => selectMode(goalMode === mode ? undefined : mode)}>
+                        <GoalIcon mode={mode} />
+                        <span className="uwork-plus-menu-name">{goalModes[mode].label}</span>
+                        {goalMode === mode && <span aria-hidden style={{ marginLeft: "auto" }}>✓</span>}
+                      </button>
+                    ))}
+                    <div className="uwork-plus-menu-heading">插件</div>
+                    {plusPluginsLoading && plusPlugins.length === 0 ? (
+                      <div className="uwork-plus-menu-empty">正在加载已启用插件…</div>
+                    ) : plusPlugins.length === 0 ? (
+                      <div className="uwork-plus-menu-empty">暂无已启用的插件，前往左侧「插件市场」安装后即可在此选择</div>
+                    ) : (
+                      plusPlugins.map((plugin) => (
+                        <button
+                          key={plugin.id}
+                          type="button"
+                          role="menuitem"
+                          className="uwork-plus-menu-item uwork-plus-plugin-item"
+                          onClick={() => {
+                            setPlusMenuOpen(false);
+                            applyPluginSelection(plugin, false);
+                          }}
+                        >
+                          <span className="uwork-plus-plugin-icon" aria-hidden="true">
+                            {plugin.icon ? (
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img
+                                src={plugin.icon}
+                                alt=""
+                                width={18}
+                                height={18}
+                                referrerPolicy="no-referrer"
+                                style={{ borderRadius: 4, objectFit: "cover", display: "block" }}
+                              />
+                            ) : (
+                              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                                <path d="M12 22v-5" />
+                                <path d="M9 8V2" />
+                                <path d="M15 8V2" />
+                                <path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z" />
+                              </svg>
+                            )}
+                          </span>
+                          <span className="uwork-plus-menu-name">{plugin.displayName}</span>
+                          {plugin.description && (
+                            <span className="uwork-plus-menu-desc">{plugin.description}</span>
+                          )}
+                        </button>
+                      ))
+                    )}
+
+                    {((!isStreaming || isCompacting) && onCompact) || onSoundToggle !== undefined ? (
+                      <>
+                        <div className="uwork-plus-menu-heading">工具</div>
+                        {(!isStreaming || isCompacting) && onCompact && (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="uwork-plus-menu-item"
+                            onClick={() => {
+                              setPlusMenuOpen(false);
+                              if (isCompacting) onAbortCompaction?.();
+                              else onCompact();
+                            }}
+                          >
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                              <polyline points="4 14 10 14 10 20" /><polyline points="20 10 14 10 14 4" />
+                              <line x1="10" y1="14" x2="3" y2="21" /><line x1="21" y1="3" x2="14" y2="10" />
+                            </svg>
+                            <span className="uwork-plus-menu-name">{isCompacting ? t("chat.stopCompaction") : t("chat.compactContext")}</span>
+                          </button>
+                        )}
+                        {onSoundToggle !== undefined && (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="uwork-plus-menu-item"
+                            onClick={() => {
+                              setPlusMenuOpen(false);
+                              onSoundToggle();
+                            }}
+                          >
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+                              {soundEnabled ? (
+                                <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+                              ) : (
+                                <><line x1="23" y1="9" x2="17" y2="15" /><line x1="17" y1="9" x2="23" y2="15" /></>
+                              )}
+                            </svg>
+                            <span className="uwork-plus-menu-name">{soundEnabled ? t("chat.disableSound") : t("chat.enableSound")}</span>
+                          </button>
+                        )}
+                      </>
+                    ) : null}
+                  </div>
+
+                  <div className="uwork-plus-menu-footer" aria-hidden="true">
+                    <span className="uwork-plus-hint"><kbd>@</kbd> 选择插件</span>
+                    <span className="uwork-plus-hint"><kbd>#</kbd> 引用会话</span>
+                    <span className="uwork-plus-hint"><kbd>$</kbd> 选择技能</span>
+                    <span className="uwork-plus-hint"><kbd>/</kbd> 选择命令</span>
+                    <span className="uwork-plus-hint"><kbd>!</kbd> 选择文件</span>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* RIGHT: Context ring + merged Model + Thinking selector + square Send / Stop (like iWork) */}
+          <div ref={controlsMenuRef} style={{
+            flex: "0 1 auto",
+            minWidth: 0,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "flex-end",
+            gap: 6,
+            position: "relative",
+          }}>
+            {contextUsage && contextUsage.contextWindow > 0 && (() => {
+              const pct = contextUsage.percent !== null ? Math.min(Math.max(contextUsage.percent, 0), 100) : 0;
+              const radius = 10;
+              const circumference = 2 * Math.PI * radius;
+              const dashOffset = circumference * (1 - pct / 100);
+              const toneClass = pct > 90 ? " is-danger" : pct > 70 ? " is-warning" : "";
+              const formatTok = (n: number) =>
+                n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M` : n >= 1_000 ? `${Math.round(n / 1_000)}K` : String(n);
+              const usedText = contextUsage.tokens !== null ? formatTok(contextUsage.tokens) : "?";
+              const maxText = formatTok(contextUsage.contextWindow);
+              const pctText = contextUsage.percent !== null ? `${contextUsage.percent.toFixed(1)}%` : "?";
+              return (
+                <div className={`uwork-context-ring-wrap${toneClass}`}>
+                  <button
+                    type="button"
+                    className="uwork-context-ring-btn"
+                    aria-label={`上下文容量 ${pctText} (${usedText} / ${maxText})`}
+                    title={`上下文容量 ${pctText} (${usedText} / ${maxText})`}
+                    onClick={() => onCompact && !isCompacting && onCompact()}
+                  >
+                    <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true">
+                      <circle cx="12" cy="12" r={radius} fill="none" opacity="0.24" stroke="currentColor" strokeWidth="4" />
+                      <circle
+                        cx="12"
+                        cy="12"
+                        r={radius}
+                        fill="none"
+                        opacity="0.85"
+                        stroke="currentColor"
+                        strokeWidth="4"
+                        strokeLinecap="round"
+                        strokeDasharray={`${circumference} ${circumference}`}
+                        strokeDashoffset={dashOffset}
+                        style={{ transform: "rotate(-90deg)", transformOrigin: "center" }}
+                      />
+                    </svg>
+                  </button>
+                  <div className="uwork-context-popover" role="tooltip">
+                    <div className="uwork-context-popover-row">
+                      <span className="uwork-context-popover-label">上下文容量</span>
+                      <span className="uwork-context-popover-val">{pctText}</span>
+                    </div>
+                    <div className="uwork-context-popover-bar">
+                      <div className="uwork-context-popover-fill" style={{ width: `${pct}%` }} />
+                    </div>
+                    <div className="uwork-context-popover-sub">
+                      <span>{usedText} / {maxText} tokens</span>
+                      {onCompact && <span>点击可压缩</span>}
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
+            <div className="uwork-model-thinking-group">
+              {(modelOptions.length > 0 || model || modelError) && onModelChange && (
+                <ModelSelector
+                  options={modelOptions}
+                  value={model}
+                  onChange={onModelChange}
+                  onManageModels={onOpenSettings && (() => onOpenSettings("models"))}
+                  onReselect={onModelChange}
+                  busy={modelSwitching}
+                  isAutoSelection={isAutoModelSelection}
+                  defaultValue={defaultModel}
+                  onSetDefault={onSetDefaultModel}
+                  allOptions={allModelList?.map((m) => ({
+                    provider: m.provider,
+                    providerName: m.providerName,
+                    modelId: m.id,
+                    name: m.name,
+                    supportsVision: m.input?.includes("image") ?? false,
+                  }))}
+                  onShowAll={onLoadAllModels}
+                  thinking={onThinkingLevelChange ? {
+                    levels: THINKING_LEVELS.filter((lvl) => {
+                      if (!availableThinkingLevels) return true;
+                      if (lvl === "auto") return true;
+                      return availableThinkingLevels.includes(lvl);
+                    }).map((lvl) => ({
+                      value: lvl,
+                      label: thinkingLabel(lvl, thinkingLevelMap),
+                      isOff: lvl === "off",
+                    })),
+                    value: isAutoThinkingSelection ? "auto" : (resolvedThinkingLevel ?? "auto"),
+                    displayLabel: thinkingDisplayLabel,
+                    onChange: (lvl) => {
+                      onThinkingLevelChange(lvl as typeof THINKING_LEVELS[number]);
+                    },
+                  } : undefined}
+                />
+              )}
+            </div>
+
+            {stopButton}
+
+            {isStreaming && !bashMode ? (
+              queueButton
+            ) : (
+              <button
+                type="button"
+                className={`uwork-send-btn${(value.trim() || attachedImages.length || inlineTokens.length > 0) ? " is-ready" : ""}`}
+                onClick={handleSend}
+                disabled={!value.trim() && !attachedImages.length && inlineTokens.length === 0}
+                title={t("chat.send")}
+                aria-label={t("chat.send")}
+              >
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="m5 12 7-7 7 7" />
+                  <path d="M12 19V5" />
+                </svg>
+              </button>
+            )}
+          </div>
+
+        </div>}
+          </div>
           </div>
         </div>
 
@@ -2633,470 +3524,6 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
              {t("chat.shell")} · {bashExcluded ? t("chat.outputLocal") : t("chat.outputModel")}
           </div>
         )}
-
-        {/* Bottom bar: left | center (context) | right */}
-        {!compact && <div className="chat-input-controls" style={{
-          marginTop: isMobile ? 4 : 8,
-          display: isMobile ? "grid" : "flex",
-          gridTemplateColumns: isMobile ? "minmax(0, 1fr) auto" : undefined,
-          alignItems: "center",
-          gap: 6,
-        }}>
-
-          {/* LEFT: attach + model selector (idle) or steer/followup toggle (streaming) */}
-          <div style={{ flex: isMobile ? "1 1 auto" : "0 0 auto", minWidth: 0, display: "flex", alignItems: "center", gap: 2 }}>
-            <button
-              onClick={() => fileInputRef.current?.click()}
-             title={t("chat.attachFiles")}
-              style={{
-                flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center",
-                width: controlSize, height: controlSize, padding: 0,
-                background: "none", border: "none",
-                borderRadius: 9,
-                color: attachedImages.length ? "var(--accent)" : "var(--text-muted)",
-                cursor: "pointer",
-                opacity: 1,
-              }}
-              onMouseEnter={(e) => {
-                e.currentTarget.style.background = "var(--bg-hover)";
-                e.currentTarget.style.color = attachedImages.length ? "var(--accent)" : "var(--text)";
-              }}
-              onMouseLeave={(e) => {
-                e.currentTarget.style.background = "none";
-                e.currentTarget.style.color = attachedImages.length ? "var(--accent)" : "var(--text-muted)";
-              }}
-            >
-              <svg width={isMobile ? 18 : 15} height={isMobile ? 18 : 15} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
-                <circle cx="8.5" cy="8.5" r="1.5" />
-                <polyline points="21 15 16 10 5 21" />
-              </svg>
-            </button>
-            {/* Model selector - visible always, busy while a switch is pending; a switch during a run applies from its next request */}
-            {(modelOptions.length > 0 || model || modelError) && onModelChange && (
-              <ModelSelector
-                options={modelOptions}
-                value={model}
-                onChange={onModelChange}
-                onReselect={onModelChange}
-                busy={modelSwitching}
-                isAutoSelection={isAutoModelSelection}
-                defaultValue={defaultModel}
-                onSetDefault={onSetDefaultModel}
-                allOptions={allModelList?.map((m) => ({ provider: m.provider, providerName: m.providerName, modelId: m.id, name: m.name }))}
-                onShowAll={onLoadAllModels}
-              />
-            )}
-          </div>
-
-          {/* spacer */}
-          {!isMobile && <div style={{ flex: 1 }} />}
-
-          {/* RIGHT: thinking + tools preset + compact + sound (idle) | Stop + sound (streaming) */}
-          <div ref={controlsMenuRef} style={{
-            flex: "0 0 auto",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "flex-end",
-            position: "relative",
-            marginLeft: isMobile ? 0 : "auto",
-          }}>
-            {isMobile && (
-              <button
-                type="button"
-                 title={controlsMenuOpen ? undefined : t("chat.moreControls")}
-                 aria-label={t("chat.moreControls")}
-                aria-expanded={controlsMenuOpen}
-                aria-hidden={controlsMenuOpen || undefined}
-                tabIndex={controlsMenuOpen ? -1 : undefined}
-                onClick={() => {
-                  setControlsMenuOpen(true);
-                }}
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  width: "100%",
-                  height: controlSize,
-                  padding: "8px 10px",
-                  background: "none",
-                  border: "none",
-                  borderRadius: 9,
-                  color: "var(--text-muted)",
-                  cursor: controlsMenuOpen ? "default" : "pointer",
-                  fontSize: 12,
-                  fontWeight: 500,
-                  visibility: controlsMenuOpen ? "hidden" : "visible",
-                  pointerEvents: controlsMenuOpen ? "none" : "auto",
-                }}
-                onMouseEnter={(e) => {
-                  if (controlsMenuOpen) return;
-                  e.currentTarget.style.background = "var(--bg-hover)";
-                  e.currentTarget.style.color = "var(--text)";
-                }}
-                onMouseLeave={(e) => {
-                  if (controlsMenuOpen) return;
-                  e.currentTarget.style.background = "none";
-                  e.currentTarget.style.color = "var(--text-muted)";
-                }}
-              >
-                {t("chat.moreControls")}
-              </button>
-            )}
-            <div style={{
-              display: isMobile ? (controlsMenuOpen ? "flex" : "none") : "flex",
-              alignItems: "center",
-              gap: isMobile ? 1 : 2,
-              ...(isMobile ? {
-                position: "absolute",
-                right: 0,
-                bottom: 0,
-                zIndex: 60,
-                padding: 1,
-                width: "max-content",
-                maxWidth: "calc(100vw - 32px)",
-                flexWrap: "nowrap",
-                justifyContent: "flex-end",
-                border: "1px solid color-mix(in srgb, var(--border) 72%, transparent)",
-                borderRadius: 10,
-                background: "color-mix(in srgb, var(--bg-panel) 92%, var(--bg))",
-                boxShadow: "0 8px 24px rgba(0,0,0,0.14)",
-                backdropFilter: "blur(10px)",
-              } : null),
-            }}>
-            {onThinkingLevelChange && (
-              <div ref={thinkingDropdownRef} style={{ position: "relative" }}>
-                <button
-                  onClick={() => setThinkingDropdownOpen((v) => !v)}
-                  title={isStreaming
-                    ? t("chat.currentReasoning", { level: thinkingDisplayLabel })
-                    : t("chat.changeReasoning", { level: thinkingDisplayLabel })}
-                  aria-label={t("chat.changeReasoningLabel")}
-                  style={{
-                    display: "flex", alignItems: "center", justifyContent: "center", gap: 5,
-                    padding: isMobile ? "0 10px" : "8px 12px",
-                    width: isMobile ? "auto" : undefined,
-                    height: controlSize,
-                    background: thinkingDropdownOpen ? "var(--bg-hover)" : "none",
-                    border: "none",
-                    borderRadius: 9,
-                    color: "var(--text-muted)",
-                    cursor: "pointer",
-                    fontSize: 12,
-                  }}
-                  onMouseEnter={(e) => {
-                    e.currentTarget.style.background = "var(--bg-hover)";
-                    e.currentTarget.style.color = "var(--text)";
-                  }}
-                  onMouseLeave={(e) => {
-                    e.currentTarget.style.background = thinkingDropdownOpen ? "var(--bg-hover)" : "none";
-                    e.currentTarget.style.color = "var(--text-muted)";
-                  }}
-                >
-                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M9.5 2A5.5 5.5 0 0 0 4 7.5c0 1.7.78 3.21 2 4.21V14a1 1 0 0 0 1 1h5a1 1 0 0 0 1-1v-2.29c1.22-1 2-2.51 2-4.21A5.5 5.5 0 0 0 9.5 2z" />
-                    <line x1="7" y1="18" x2="12" y2="18" />
-                    <line x1="8" y1="21" x2="11" y2="21" />
-                  </svg>
-                  {(!isMobile || controlsMenuOpen) && <span style={{ whiteSpace: "nowrap" }}>{thinkingDisplayLabel}</span>}
-                </button>
-                {thinkingDropdownOpen && (
-                  <div className="motion-open-up" style={{
-                    position: "absolute", bottom: "calc(100% + 6px)",
-                    ...(isMobile ? { left: 0 } : { right: 0 }),
-                    zIndex: 100, background: "var(--bg)", border: "1px solid var(--border)",
-                    borderRadius: 8, boxShadow: "0 -4px 16px rgba(0,0,0,0.10)",
-                    overflow: "hidden", minWidth: 180,
-                  }}>
-                    {THINKING_LEVELS.filter((lvl) => {
-                      if (!availableThinkingLevels) return true;
-                      if (lvl === "auto") return true;
-                      return availableThinkingLevels.includes(lvl);
-                    }).map((lvl) => {
-                      const isActive = lvl === "auto"
-                        ? isAutoThinkingSelection
-                        : !isAutoThinkingSelection && resolvedThinkingLevel === lvl;
-                      const desc = t(THINKING_LEVEL_DESC_KEYS[lvl]);
-                      const mappedVal = (lvl !== "auto" && thinkingLevelMap) ? thinkingLevelMap[lvl] : undefined;
-                      const displayLabel = (mappedVal != null && mappedVal !== lvl) ? mappedVal : lvl;
-                      const showOriginal = mappedVal != null && mappedVal !== lvl;
-                      return (
-                        <SelectorRow
-                          key={lvl}
-                          active={isActive}
-                          onSelect={() => {
-                            setThinkingDropdownOpen(false);
-                            if (lvl === "auto") {
-                              if (!isAutoThinkingSelection) onThinkingLevelChange("auto");
-                              return;
-                            }
-                            if (!isActive || isAutoThinkingSelection) onThinkingLevelChange(lvl);
-                          }}
-                          gutter={Boolean(onSetDefaultThinkingLevel)}
-                          star={onSetDefaultThinkingLevel && lvl !== "auto"
-                            ? {
-                                isDefault: savedDefaultThinkingLevel === lvl,
-                                saveLabel: t("chat.saveDefaultThinking"),
-                                defaultLabel: t("chat.defaultThinking"),
-                                onSave: () => {
-                                  setThinkingDropdownOpen(false);
-                                  onSetDefaultThinkingLevel(lvl);
-                                },
-                              }
-                            : undefined}
-                        >
-                          <span style={{ flex: 1 }}>
-                            {displayLabel}
-                            {showOriginal && <span style={{ fontSize: 10, color: "var(--text-dim)", fontFamily: "var(--font-mono)", marginLeft: 5 }}>({lvl})</span>}
-                          </span>
-                          <span style={{ fontSize: 11, color: "var(--text-dim)", marginLeft: 8 }}>{desc}</span>
-                        </SelectorRow>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            )}
-            {!isStreaming && onToolPresetChange && (
-              <div ref={toolDropdownRef} style={{
-                // On a phone the menu opens from the strip's right edge, not
-                // the button's: its preset descriptions are wider than the room
-                // right of the button, so it ran off the screen.
-                position: isMobile ? "static" : "relative",
-              }}>
-                <button
-                  onClick={(e) => { if (!isStreaming && !isStrayClick(e)) setToolDropdownOpen((v) => !v); }}
-                  disabled={isStreaming}
-                  title={t("chat.changeToolPreset") + `: ${toolPresetLabel}`}
-                  aria-label={t("chat.changeToolPreset")}
-                  style={{
-                    display: "flex", alignItems: "center", justifyContent: "center", gap: 5,
-                    padding: isMobile ? "0 10px" : "8px 12px",
-                    width: isMobile ? "auto" : undefined,
-                    height: controlSize,
-                    background: toolDropdownOpen ? "var(--bg-hover)" : "none",
-                    border: "none",
-                    borderRadius: 9,
-                    color: "var(--text-muted)",
-                    cursor: isStreaming ? "not-allowed" : "pointer",
-                    fontSize: 12,
-                    opacity: isStreaming ? 0.5 : 1,
-                  }}
-                  onMouseEnter={(e) => {
-                    if (isStreaming) return;
-                    e.currentTarget.style.background = "var(--bg-hover)";
-                    e.currentTarget.style.color = "var(--text)";
-                  }}
-                  onMouseLeave={(e) => {
-                    e.currentTarget.style.background = toolDropdownOpen ? "var(--bg-hover)" : "none";
-                    e.currentTarget.style.color = "var(--text-muted)";
-                  }}
-                >
-                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" />
-                  </svg>
-                  {(!isMobile || controlsMenuOpen) && <span style={{ whiteSpace: "nowrap" }}>{toolPresetLabel}</span>}
-                </button>
-                {toolDropdownOpen && (
-                  <div className="motion-open-up" style={{
-                    position: "absolute",
-                    bottom: "calc(100% + 6px)",
-                    right: 0,
-                    maxWidth: isMobile ? "calc(100vw - 16px)" : undefined,
-                    zIndex: 100, background: "var(--bg)", border: "1px solid var(--border)",
-                    borderRadius: 8, boxShadow: "0 -4px 16px rgba(0,0,0,0.10)",
-                    overflow: "hidden", minWidth: 120,
-                  }}>
-                    {TOOL_PRESETS.map((lvl) => {
-                      const preset = TOOL_PRESET_MAP[lvl];
-                      const isActive = (toolPreset ?? "configured") === preset;
-                      let desc: string;
-                      if (lvl === "configured") desc = t("chat.configuredTools");
-                      else if (lvl === "chat-only") desc = t("chat.chatOnly");
-                      else if (lvl === "read-only") desc = t("chat.readOnlyTools", { count: 4 });
-                      else if (lvl === "default") desc = t("chat.builtInTools", { count: 4 });
-                      else desc = t("chat.allBuiltInTools");
-                      return (
-                        <button
-                          key={lvl}
-                          onClick={() => { setToolDropdownOpen(false); if (!isActive) onToolPresetChange(preset); }}
-                          style={{
-                            display: "flex", alignItems: "center", gap: 8,
-                            width: "100%", padding: "7px 12px",
-                            background: isActive ? "var(--bg-selected)" : "none",
-                            border: "none",
-                            color: isActive ? "var(--text)" : "var(--text-muted)",
-                            cursor: "pointer", fontSize: 12, textAlign: "left",
-                            fontWeight: isActive ? 600 : 400,
-                            whiteSpace: "nowrap",
-                          }}
-                          onMouseEnter={(e) => { if (!isActive) e.currentTarget.style.background = "var(--bg-hover)"; }}
-                          onMouseLeave={(e) => { if (!isActive) e.currentTarget.style.background = "none"; }}
-                        >
-                          {isActive
-                            ? <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="var(--accent)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}><polyline points="1.5 5 4 7.5 8.5 2.5" /></svg>
-                            : <span style={{ width: 10, flexShrink: 0 }} />}
-                          <span style={{ flex: 1 }}>{lvl}</span>
-                          <span style={{ fontSize: 11, color: "var(--text-dim)", marginLeft: 8 }}>{desc}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            )}
-
-            {(!isStreaming || isCompacting) && onCompact && (
-              <div>
-                <button
-                  onClick={isCompacting ? onAbortCompaction : (e) => { if (!isStrayClick(e)) onCompact(); }}
-                  style={{
-                    display: "flex", alignItems: "center", justifyContent: "center", gap: 5,
-                    padding: isMobile ? "0 10px" : "8px 12px",
-                    width: isMobile ? "auto" : undefined,
-                    height: controlSize,
-                    background: isCompacting ? "rgba(239,68,68,0.08)" : "none",
-                    border: "none",
-                    borderRadius: 9,
-                    color: isCompacting ? "var(--danger)" : "var(--text-muted)",
-                    cursor: "pointer",
-                    fontSize: 12,
-                  }}
-                  onMouseEnter={(e) => {
-                    e.currentTarget.style.background = isCompacting ? "rgba(239,68,68,0.16)" : "var(--bg-hover)";
-                    e.currentTarget.style.color = isCompacting ? "var(--danger)" : "var(--text)";
-                  }}
-                  onMouseLeave={(e) => {
-                    e.currentTarget.style.background = isCompacting ? "rgba(239,68,68,0.08)" : "none";
-                    e.currentTarget.style.color = isCompacting ? "var(--danger)" : "var(--text-muted)";
-                  }}
-                   title={isCompacting ? t("chat.stopCompaction") : t("chat.compactContext")}
-                   aria-label={isCompacting ? t("chat.stopCompaction") : t("chat.compactContext")}
-                >
-                  {isCompacting ? (
-                    <><svg width="10" height="10" viewBox="0 0 10 10" fill="none"><rect x="2" y="2" width="6" height="6" rx="1" fill="currentColor" /></svg>{(!isMobile || controlsMenuOpen) && <span style={{ whiteSpace: "nowrap" }}>{t("chat.compacting")}</span>}</>
-                  ) : (
-                    <><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                      <polyline points="4 14 10 14 10 20" /><polyline points="20 10 14 10 14 4" />
-                      <line x1="10" y1="14" x2="3" y2="21" /><line x1="21" y1="3" x2="14" y2="10" />
-                    </svg>{(!isMobile || controlsMenuOpen) && <span style={{ whiteSpace: "nowrap" }}>{t("chat.compact")}</span>}</>
-                  )}
-                </button>
-              </div>
-            )}
-
-            {isStreaming && (
-              <button
-                onClick={onAbort}
-                 title={t("chat.stopAgent")}
-                style={{
-                  display: "flex", alignItems: "center", gap: 6,
-                  padding: "8px 14px",
-                  height: controlSize,
-                  background: "rgba(239,68,68,0.08)",
-                  border: "1px solid rgba(239,68,68,0.3)",
-                  borderRadius: 9,
-                  color: "var(--danger)",
-                  cursor: "pointer",
-                  fontSize: 12, fontWeight: 600,
-                  whiteSpace: "nowrap", letterSpacing: "-0.01em",
-                }}
-                onMouseEnter={(e) => { e.currentTarget.style.background = "rgba(239,68,68,0.16)"; }}
-                onMouseLeave={(e) => { e.currentTarget.style.background = "rgba(239,68,68,0.08)"; }}
-              >
-                <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
-                  <rect x="1.5" y="1.5" width="7" height="7" rx="1.5" fill="currentColor" />
-                </svg>
-                 {t("chat.stop")}
-              </button>
-            )}
-
-            {onSoundToggle !== undefined && (
-              <button
-                onClick={onSoundToggle}
-                 title={soundEnabled ? t("chat.disableSound") : t("chat.enableSound")}
-                 aria-label={soundEnabled ? t("chat.disableSound") : t("chat.enableSound")}
-                style={{
-                  display: "flex", alignItems: "center", justifyContent: "center", gap: 5,
-                  width: controlSize,
-                  height: controlSize,
-                  padding: 0,
-                  background: "none",
-                  border: "none",
-                  borderRadius: 9,
-                  color: soundEnabled ? "var(--text-muted)" : "var(--text-dim)",
-                  cursor: "pointer",
-                  opacity: soundEnabled ? 1 : 0.55,
-                }}
-                onMouseEnter={(e) => {
-                  e.currentTarget.style.background = "var(--bg-hover)";
-                  e.currentTarget.style.color = "var(--text)";
-                  e.currentTarget.style.opacity = "1";
-                }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.background = "none";
-                  e.currentTarget.style.color = soundEnabled ? "var(--text-muted)" : "var(--text-dim)";
-                  e.currentTarget.style.opacity = soundEnabled ? "1" : "0.55";
-                }}
-              >
-                {soundEnabled ? (
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
-                    <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
-                    <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
-                  </svg>
-                ) : (
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
-                    <line x1="23" y1="9" x2="17" y2="15" />
-                    <line x1="17" y1="9" x2="23" y2="15" />
-                  </svg>
-                )}
-              </button>
-            )}
-            {isMobile && controlsMenuOpen && (
-              <button
-                type="button"
-                 title={t("chat.collapseControls")}
-                 aria-label={t("chat.collapseControls")}
-                aria-expanded={true}
-                onClick={() => {
-                  setToolDropdownOpen(false);
-                  setThinkingDropdownOpen(false);
-                  setControlsMenuOpen(false);
-                }}
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  width: isMobile ? controlSize : 36,
-                  height: controlSize,
-                  padding: 0,
-                  marginLeft: 0,
-                  background: "var(--bg-hover)",
-                  border: "none",
-                  borderLeft: "1px solid color-mix(in srgb, var(--border) 72%, transparent)",
-                  borderRadius: "0 9px 9px 0",
-                  color: "var(--text)",
-                  cursor: "pointer",
-                }}
-                onMouseEnter={(e) => {
-                  e.currentTarget.style.background = "var(--bg-selected)";
-                }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.background = "var(--bg-hover)";
-                }}
-              >
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-                  <line x1="18" y1="6" x2="6" y2="18" />
-                  <line x1="6" y1="6" x2="18" y2="18" />
-                </svg>
-              </button>
-            )}
-            </div>
-          </div>
-
-        </div>}
       </div>
     </fieldset>
   );

@@ -40,7 +40,7 @@ function run({ openParent, catalog = sessions, hit = sessions[2], saved, handler
     handleSelectSession: (session) => calls.selected.push(session.id),
     setRefreshKey: (update) => { calls.refreshed += update(0); },
     setSessionCatalog: (update) => { calls.catalog = typeof update === "function" ? update(calls.catalog) : update; },
-    setSideChatPrompts() {},
+    setSideChatPrompts() {}, setAutomationsViewOpen() {}, setPluginMarketViewOpen() {},
     window: { sessionStorage: { getItem: (key) => store.get(key) ?? null, setItem: (key, value) => store.set(key, value) } },
   });
   vm.runInContext(`${handlers}\n${handler}`, context)(...args);

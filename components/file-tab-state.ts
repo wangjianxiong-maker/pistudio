@@ -192,6 +192,7 @@ export function retargetFileTabs(tabs: Tab[], from: string, to: string): Tab[] {
     const filePath = movedFilePath(tab.filePath, from, to);
     if (filePath === null) return tab;
     changed = true;
+    if (tab.id.startsWith("plan-detail:")) return { ...tab, id: `plan-detail:${filePath}`, filePath };
     const label = filePath.split(/[\\/]/).at(-1) || tab.label;
     return { ...tab, id: `file:${filePath}`, filePath, label };
   });
@@ -206,7 +207,8 @@ export function dropDeletedFileTabs(tabs: Tab[], deleted: string): Tab[] {
 
 /** A tab id after `from` moved to `to`, or the id unchanged. */
 export function retargetFileTabId(tabId: string, from: string, to: string): string {
-  if (!tabId.startsWith("file:")) return tabId;
-  const filePath = movedFilePath(tabId.slice("file:".length), from, to);
-  return filePath === null ? tabId : `file:${filePath}`;
+  const prefix = tabId.startsWith("plan-detail:") ? "plan-detail:" : "file:";
+  if (!tabId.startsWith(prefix)) return tabId;
+  const filePath = movedFilePath(tabId.slice(prefix.length), from, to);
+  return filePath === null ? tabId : prefix + filePath;
 }

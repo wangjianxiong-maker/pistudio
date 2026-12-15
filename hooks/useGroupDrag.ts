@@ -272,7 +272,9 @@ export function useGroupDrag(options: GroupDragOptions): GroupDragApi {
       const box = scroll.getBoundingClientRect();
       const delta = autoScrollDelta(drag.clientY, box.top, box.bottom, AUTO_SCROLL_EDGE[optionsRef.current.layout], AUTO_SCROLL_MAX_STEP);
       if (delta !== 0) {
-        const contentHeight = optionsRef.current.offsets[optionsRef.current.offsets.length - 1] ?? 0;
+        const inner = optionsRef.current.innerRef.current;
+        const start = inner ? inner.getBoundingClientRect().top - box.top + scroll.scrollTop : 0;
+        const contentHeight = start + (optionsRef.current.offsets[optionsRef.current.offsets.length - 1] ?? 0);
         const next = Math.min(Math.max(0, contentHeight - scroll.clientHeight), Math.max(0, scroll.scrollTop + delta));
         if (next !== scroll.scrollTop) {
           scroll.scrollTop = next;

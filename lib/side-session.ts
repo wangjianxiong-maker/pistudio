@@ -2,7 +2,7 @@
  * Side chats (ADR 0007): a focused detour beside the main chat. A side chat is
  * a normal session forked from a parent's active tip (`createSideSession()` in
  * `lib/session-fork.ts`) with three differences, all decided here: a
- * `pi-web:side` entry hides it in its parent's family, and a hidden message
+ * `pistudio:side` entry hides it in its parent's family, and a hidden message
  * marks where the inherited history ends. Its request sends the parent's
  * full tool list (so its prompt prefix matches the parent's and reuses the
  * parent's cache) but runs only the parent's read-mostly built-in tools,
@@ -15,7 +15,7 @@ import { getCurrentTools } from "@earendil-works/pi-ai";
 import { SIDE_BOUNDARY_MESSAGE_TYPE } from "./session-family";
 import type { SessionEntry } from "./types";
 
-export const SIDE_META_TYPE = "pi-web:side";
+export const SIDE_META_TYPE = "pistudio:side";
 
 /**
  * The tools a side chat may run of its parent's. Its request still names the
@@ -106,7 +106,7 @@ export function sideOwnEntries<T extends SessionEntry>(entries: readonly T[]): r
  * The tools a side chat's request names: the loadout pi recorded on the
  * branch, unchanged, so the request's tool list matches what the parent last
  * sent and the parent's prompt prefix, cache included, is reused. A pin is not
- * that list: pi-web carries extension tools beside a pin's coding tools, and a
+ * that list: pistudio carries extension tools beside a pin's coding tools, and a
  * pin set after the branch point never reached the branch. The pin is the
  * answer only when nothing was recorded; `undefined` when neither is there
  * (older transcripts): pi's default loadout then, which is what the parent ran.

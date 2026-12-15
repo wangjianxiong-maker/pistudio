@@ -13,7 +13,7 @@ const jiti = createJiti(import.meta.url, {
 // A refused command answers with a client status (400 for the request, 404 for the session,
 // 409 for the session's state), so a refusal reads apart from a server fault (500).
 test("a refused command answers with its refusal's status, not 500", async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), "pi-web-agent-command-"));
+  const dir = await mkdtemp(join(tmpdir(), "pistudio-agent-command-"));
   const previousDir = process.env.PI_CODING_AGENT_DIR;
   process.env.PI_CODING_AGENT_DIR = dir;
   let session;

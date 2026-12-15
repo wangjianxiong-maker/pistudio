@@ -1,7 +1,7 @@
 import type { DebugLivenessProvider } from "./debug-types";
 
 const SESSION_LIVENESS_PROTOCOL_VERSION = 1;
-export const SESSION_LIVENESS_REGISTRY_KEY = "@agegr/pi-web/session-liveness/v1";
+export const SESSION_LIVENESS_REGISTRY_KEY = "pistudio/session-liveness/v1";
 const LIVENESS_HOLDER_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 
 export interface SessionLivenessProvider {
@@ -29,7 +29,7 @@ interface SessionLivenessRegistry {
   register(provider: SessionLivenessProvider): () => void;
   hasActiveProvider(session: SessionIdentity): boolean;
   /**
-   * For pi-web's debug panel, not part of the extension contract. Optional: a registry made by
+   * For pistudio's debug panel, not part of the extension contract. Optional: a registry made by
    * older code survives a hot reload on globalThis without it.
    */
   list?(): ListedLivenessProvider[];
@@ -84,7 +84,7 @@ function createRegistry(): SessionLivenessRegistry {
           }
           if (active) return true;
         } catch (error) {
-          console.error(`[pi-web] Session liveness provider '${provider.name}' failed; preserving the session:`, error);
+          console.error(`[pistudio] Session liveness provider '${provider.name}' failed; preserving the session:`, error);
           return true;
         }
       }
@@ -174,7 +174,7 @@ export function listSessionLivenessProviders(
 }
 
 /**
- * Register session-scoped work that must survive pi-web's automatic idle eviction.
+ * Register session-scoped work that must survive pistudio's automatic idle eviction.
  * Explicit shutdown and runtime replacement still take precedence.
  */
 export function registerSessionLivenessProvider(provider: SessionLivenessProvider): () => void {

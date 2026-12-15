@@ -63,7 +63,7 @@ export async function checkFilePanel(page, filePath) {
   await panel.getByRole("button", { name: "Source", exact: true }).click();
   const source = await panel.locator(".file-viewer-content:visible").innerText();
   assert.ok(source.includes('localStorage.setItem("number", 42)'));
-  assert.ok(!source.includes("data-pi-web-polyfill"), "the source view must remain unchanged");
+  assert.ok(!source.includes("data-pistudio-polyfill"), "the source view must remain unchanged");
   await panel.getByRole("button", { name: "Preview", exact: true }).click();
   await iframe.waitFor();
   frame = await (await iframe.elementHandle()).contentFrame();

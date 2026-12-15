@@ -12,6 +12,7 @@ import { withoutMessageSignatures } from "./message-signatures";
 import { getThinkingPreview, getTurnAnchors, type TurnAnchorMessage } from "./message-display";
 import { projectIdentityKey } from "./project-identity";
 import { sessionPathKey } from "./session-path";
+import { pluginMessageTitle } from "./plugin-display-catalog";
 import { skillExpansionToCommand } from "./slash-display";
 import { sessionReferencesAsMentions } from "./session-reference-block";
 import { MAX_TOOL_RESULT_IMAGE_BYTES, TOOL_RESULT_IMAGE_MIMES } from "./tool-result-images";
@@ -236,8 +237,8 @@ function resolveScannedSessionRelation(
  */
 const CATALOG_FIRST_MESSAGE_MAX = 500;
 
-export function catalogFirstMessage(text: string): string {
-  const display = skillExpansionToCommand(text) ?? sessionReferencesAsMentions(text);
+export function catalogFirstMessage(text: string, cwd?: string | null): string {
+  const display = pluginMessageTitle(text, cwd) ?? skillExpansionToCommand(text) ?? sessionReferencesAsMentions(text);
   if (display.length <= CATALOG_FIRST_MESSAGE_MAX) return display;
   const last = display.charCodeAt(CATALOG_FIRST_MESSAGE_MAX - 1);
   return display.slice(0, last >= 0xd800 && last <= 0xdbff ? CATALOG_FIRST_MESSAGE_MAX - 1 : CATALOG_FIRST_MESSAGE_MAX);
@@ -262,7 +263,7 @@ function mapScannedSession(
     // real "(no messages)" session until the details arrive.
     firstMessage: detailsPending && !scanned.firstMessage
       ? ""
-      : catalogFirstMessage(scanned.firstMessage || "(no messages)"),
+      : catalogFirstMessage(scanned.firstMessage || "(no messages)", scanned.cwd),
     parentSessionId: originSessionId,
     ...(subagent
       ? { relation: { kind: "subagent" as const, parentSessionId: subagent.parentSessionId, profile: subagent.profile, description: subagent.description, status: subagent.status } }

@@ -1,13 +1,13 @@
 export const MOBILE_MAX_WIDTH = 640;
 export const SPLIT_PANEL_MIN_WIDTH = 960;
 
-export const SIDEBAR_DEFAULT_WIDTH = 260;
-export const SIDEBAR_MIN_WIDTH = 180;
+export const SIDEBAR_DEFAULT_WIDTH = 264;
+export const SIDEBAR_MIN_WIDTH = 240;
 export const SIDEBAR_MAX_WIDTH = 480;
 
-export const RIGHT_PANEL_FALLBACK_WIDTH = 560;
+export const RIGHT_PANEL_FALLBACK_WIDTH = 640;
 export const RIGHT_PANEL_MIN_WIDTH = 300;
-export const RIGHT_PANEL_MAX_WIDTH = 1200;
+export const RIGHT_PANEL_MAX_WIDTH = 1600;
 
 const COMPACT_CHAT_MIN_WIDTH = 320;
 const DESKTOP_CHAT_MIN_WIDTH = 420;
@@ -18,8 +18,9 @@ export function clampPanelWidth(width: number, minWidth: number, maxWidth: numbe
   return Math.round(Math.max(minWidth, Math.min(effectiveMax, finiteWidth)));
 }
 
-export function getDefaultRightPanelWidth(viewportWidth: number): number {
-  return clampPanelWidth(viewportWidth * 0.42, 360, 640);
+export function getDefaultRightPanelWidth(viewportWidth: number, sidebarWidth = 0): number {
+  const available = Math.max(RIGHT_PANEL_MIN_WIDTH, viewportWidth - sidebarWidth - 18);
+  return clampPanelWidth(Math.round(available / 2), RIGHT_PANEL_MIN_WIDTH, RIGHT_PANEL_MAX_WIDTH);
 }
 
 export function getSidebarMaxWidth(options: {

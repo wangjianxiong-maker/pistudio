@@ -108,10 +108,10 @@ export async function GET(
       return NextResponse.json({ error: "Session not found" }, { status: 404 });
     }
 
-    // Per-request private directory. A fixed /tmp/pi-web-export is created by
+    // Per-request private directory. A fixed /tmp/pistudio-export is created by
     // whichever OS user runs the first WebUI process; other users on the same
     // host then cannot write into it and history export fails.
-    const tempDir = mkdtempSync(join(tmpdir(), "pi-web-export-"));
+    const tempDir = mkdtempSync(join(tmpdir(), "pistudio-export-"));
     const sessionBase = basename(filePath, ".jsonl");
     const fileName = `pi-session-${sessionBase}.html`;
     const outputPath = join(tempDir, `${randomUUID()}.html`);

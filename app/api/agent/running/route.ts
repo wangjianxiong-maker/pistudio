@@ -7,6 +7,7 @@ import {
 } from "@/lib/rpc-manager";
 import { getSessionUiStateRevision } from "@/lib/session-ui-state";
 import { getSessionIdsWithUnsettledSubagentRuns } from "@/lib/subagent-runtime";
+import { ensureAutomationSchedulerStarted } from "@/lib/automations";
 
 export const dynamic = "force-dynamic";
 
@@ -18,6 +19,7 @@ export const dynamic = "force-dynamic";
 // serverNow: this server's clock, which stamps reads (`readAt`); a browser
 // dates its unread markers on it (lib/unread-markers.ts), never on its own.
 export async function GET() {
+  ensureAutomationSchedulerStarted();
   return NextResponse.json(
     {
       sessionListVersion: getSessionListVersion(),

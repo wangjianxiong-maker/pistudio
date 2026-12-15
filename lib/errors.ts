@@ -12,9 +12,9 @@ export function errorCode(error: unknown): string | undefined {
  * asked (a bad argument, an unknown command), 404 for a session that does not exist, and 409
  * for one the session's state refuses now (it is running, being copied, its folder is gone).
  */
-export type RefusalStatus = 400 | 404 | 409;
+export type RefusalStatus = 400 | 403 | 404 | 409;
 
-const REFUSAL_STATUSES: ReadonlySet<number> = new Set<RefusalStatus>([400, 404, 409]);
+const REFUSAL_STATUSES: ReadonlySet<number> = new Set<RefusalStatus>([400, 403, 404, 409]);
 
 /**
  * A request refused, which is no fault of the server: the route answers with `status` instead

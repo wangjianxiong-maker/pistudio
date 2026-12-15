@@ -3,6 +3,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type KeyboardEvent,
@@ -211,6 +212,11 @@ export function useResizablePanel(options: UseResizablePanelOptions) {
     commitWidth(nextDefault, { forcePersist: true });
   }, [commitWidth, defaultWidth, getDefaultWidth]);
 
+  const restoreWidth = useCallback((value: number) => {
+    if (!Number.isFinite(value) || value <= 0) return;
+    preferredRef.current = clampPanelWidth(value, minWidth, maxWidth);
+    commitWidth(preferredRef.current, { persist: false });
+  }, [minWidth, maxWidth, commitWidth]);
   const reclampWidth = fitWidth;
 
   const onKeyDown = useCallback((event: KeyboardEvent<HTMLDivElement>) => {
@@ -242,7 +248,9 @@ export function useResizablePanel(options: UseResizablePanelOptions) {
     }
   }, [axis, commitWidth, effectiveMaxWidth, growthDirection, minWidth, persistClamp, resetWidth, widthRef]);
 
-  useEffect(() => {
+  const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
+
+  useIsomorphicLayoutEffect(() => {
     if (restoredRef.current) return;
     restoredRef.current = true;
 
@@ -300,6 +308,8 @@ export function useResizablePanel(options: UseResizablePanelOptions) {
     isResizing,
     panelRef,
     reclampWidth,
+    restoreWidth,
+    preferredRef,
     resetWidth,
     separatorProps: {
       "aria-label": ariaLabel,

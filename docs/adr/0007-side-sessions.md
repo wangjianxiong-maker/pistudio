@@ -11,7 +11,7 @@ the parent's cache from token one (see the notes in those decisions).
 
 Codex's `/side` forks the current chat for a detour: its history stays available
 to the model, a hidden boundary says that history is not the current task, and
-nesting is refused. Pi Web needs the same during a long run, without steering the
+nesting is refused. PiStudio needs the same during a long run, without steering the
 task or losing the parent's context.
 
 - One session file has one live wrapper and one leaf, so a side chat beside a
@@ -27,7 +27,7 @@ task or losing the parent's context.
 1. **Storage: the sidebar's Fork.** `createSideSession()` and `forkSessionBranch()`
    share one copy (`lib/session-fork.ts`) and one route
    (`POST /api/sessions/[id]/fork`, `{ side: true }`). The copy carries one
-   `pi-web:side` custom entry (`version`, `parentSessionId`, `createdAt`) directly
+   `pistudio:side` custom entry (`version`, `parentSessionId`, `createdAt`) directly
    after the header, where the list's bounded head read finds it, with the first
    copied entry chained under it, and ends on a hidden boundary message.
 
@@ -58,7 +58,7 @@ task or losing the parent's context.
    from the whole file, so the copy of one branch gets the pin written again, or
    going back behind a pin would widen the tools. Extensions, skills and context
    files stay loaded, so extension and subagent tools register and are named
-   (and blocked); pi-web's built-in `codemode`, `tool-search` and `mcp` are not
+   (and blocked); pistudio's built-in `codemode`, `tool-search` and `mcp` are not
    created, so a parent whose loadout includes `codemode`, `tool_search` or MCP
    tools still sends their removal in the side chat. There is no snapshot:
    reopening reads the same answer from the transcript, and metadata that does not
@@ -86,7 +86,7 @@ task or losing the parent's context.
    mid-conversation updates fold into the head (`tools` and `system` both
    change) — the side chat's own turns cached afterwards, but the first one paid
    the whole inherited history. Remaining gap: a parent with `codemode`,
-   `tool_search` or MCP tools active still loses those in the side chat (pi-web's
+   `tool_search` or MCP tools active still loses those in the side chat (pistudio's
    built-ins are not created there), so on folding providers the head
    differs by exactly those removals; on models with native mid-conversation
    updates (Claude Opus 4.8, 5, 5.5, Sonnet 5.5, Haiku 5.5, Fable; GPT-5.4 and later

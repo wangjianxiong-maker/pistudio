@@ -1,5 +1,5 @@
 /**
- * The JSON answer of a Pi Web route. Throws the `error` the route answered
+ * The JSON answer of a PiStudio route. Throws the `error` the route answered
  * with, or `HTTP <status>` when the answer is not OK or not JSON (a proxy's
  * HTML error page, say), so a caller never shows a JSON parser's message.
  */

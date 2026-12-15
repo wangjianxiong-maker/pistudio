@@ -1,6 +1,6 @@
-// pi-ask-user: an ask_user tool written as Pi Web's ADR 0008 describes. The pi CLI loads this
-// file as it is and shows the TUI questionnaire; Pi Web draws web/ask-user.ts instead, and
-// the two pi-web/v1 messages below are the only part of it that knows about Pi Web.
+// pi-ask-user: an ask_user tool written as PiStudio's ADR 0008 describes. The pi CLI loads this
+// file as it is and shows the TUI questionnaire; PiStudio draws web/ask-user.ts instead, and
+// the two pistudio/v1 messages below are the only part of it that knows about PiStudio.
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
@@ -64,8 +64,8 @@ export default function askUser(pi: ExtensionAPI) {
       }
 
       const value = await ctx.ui.custom<Answer[] | undefined>((tui, theme, _keybindings, done) => {
-        // Pi Web: its web card answers this request. Sent before the factory's first await.
-        pi.events.emit("pi-web/v1/claim-ui", { toolCallId });
+        // PiStudio: its web card answers this request. Sent before the factory's first await.
+        pi.events.emit("pistudio/v1/claim-ui", { toolCallId });
         return new Questionnaire(questions, theme, () => tui.requestRender(), done);
       });
 
@@ -90,8 +90,8 @@ export default function askUser(pi: ExtensionAPI) {
 
   hintOnce(pi, "pi-ask-user", "ask_user is installed: run /ask-user-demo to have the agent ask you a few questions.");
 
-  // Pi Web: draw ask_user's calls with this card, resolved inside this package.
-  pi.events.emit("pi-web/v1/tool-card", { tool: "ask_user", entry: "./web/ask-user.ts" });
+  // PiStudio: draw ask_user's calls with this card, resolved inside this package.
+  pi.events.emit("pistudio/v1/tool-card", { tool: "ask_user", entry: "./web/ask-user.ts" });
 }
 
 const DEMO_PROMPT = [

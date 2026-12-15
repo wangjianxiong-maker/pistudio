@@ -11,6 +11,7 @@ export interface ChatDraftImage {
 }
 
 export interface ChatDraft {
+  goalMode?: import("./goal-mode").GoalMode;
   value: string;
   images: ChatDraftImage[];
   /** Quoted sessions, kept in memory only, like the images: a chip that comes
@@ -33,14 +34,14 @@ export function parkedNewSessionDraftKey(cwd: string): string {
 // truth while the page lives; localStorage is a write-through copy, read once
 // per key the first time this page asks for that key. Images are never stored.
 // One storage key per draft, so a write rewrites only the draft that changed.
-const STORAGE_PREFIX = "pi-web:draft:";
+const STORAGE_PREFIX = "pistudio:draft:";
 /** Stored drafts kept, the most recently written first. */
 export const MAX_STORED_DRAFTS = 50;
 /**
  * Longer text stays in memory only, and its older stored copy is removed: a cut
  * prompt would come back looking whole. 20,000 UTF-16 units is pages of typed
  * prompt; 50 such drafts stay near 1M units, about a fifth of the ~5M a browser
- * grants an origin, which pi-web's other stored preferences share.
+ * grants an origin, which pistudio's other stored preferences share.
  */
 export const MAX_STORED_DRAFT_LENGTH = 20_000;
 /** Changed drafts are written at most this often while typing goes on. */
@@ -77,8 +78,11 @@ function readStoredDraft(key: string): ChatDraft | null {
     if (!raw) return null;
     const parsed: unknown = JSON.parse(raw);
     const text = parsed && typeof parsed === "object" ? (parsed as { text?: unknown }).text : null;
-    if (typeof text !== "string" || !text || text.length > MAX_STORED_DRAFT_LENGTH) return null;
+    if (typeof text !== "string" || text.length > MAX_STORED_DRAFT_LENGTH) return null;
     const draft: ChatDraft = { value: text, images: [] };
+    const mode = (parsed as { goalMode?: unknown }).goalMode;
+    if (!text && mode !== "plan") return null;
+    if (mode === "goal" || mode === "plan") draft.goalMode = mode;
     drafts.set(key, draft);
     return draft;
   } catch {
@@ -116,14 +120,14 @@ function evictOldStoredDrafts(storage: DraftStorage): void {
 
 function writeStoredDraft(storage: DraftStorage, key: string): void {
   const storageKey = STORAGE_PREFIX + key;
-  const text = drafts.get(key)?.value ?? "";
+  const { value: text = "", goalMode } = drafts.get(key) ?? {};
   try {
-    if (!text || text.length > MAX_STORED_DRAFT_LENGTH) {
+    if ((!text && goalMode !== "plan") || text.length > MAX_STORED_DRAFT_LENGTH) {
       storage.removeItem(storageKey);
       return;
     }
     const added = storage.getItem(storageKey) === null;
-    storage.setItem(storageKey, JSON.stringify({ text, at: Date.now() }));
+    storage.setItem(storageKey, JSON.stringify({ text, at: Date.now(), goalMode }));
     if (added) evictOldStoredDrafts(storage);
   } catch {
     // Full or refused storage: an older copy must not come back instead.
@@ -194,7 +198,7 @@ export function holdStoredDraft(key: string): () => void {
       return;
     }
     storeHolds.delete(key);
-    if (drafts.get(key)?.value) scheduleStoredDraft(key);
+    if (drafts.get(key)?.value || drafts.get(key)?.goalMode === "plan") scheduleStoredDraft(key);
   };
 }
 
@@ -216,12 +220,13 @@ function cloneDraft(draft: ChatDraft): ChatDraft {
     images: draft.images.map((image) => ({ ...image })),
   };
   // Only when there are references: a draft's shape stays what callers wrote.
+  if (draft.goalMode) copy.goalMode = draft.goalMode;
   if (draft.references?.length) copy.references = draft.references.map((reference) => ({ ...reference }));
   return copy;
 }
 
 function isEmptyDraft(draft: ChatDraft): boolean {
-  return !draft.value && draft.images.length === 0 && !draft.references?.length;
+  return !draft.goalMode && !draft.value && draft.images.length === 0 && !draft.references?.length;
 }
 
 export function getDraft(key: string): ChatDraft | null {
@@ -237,8 +242,8 @@ export function setDraft(key: string, draft: ChatDraft): void {
   seededKeys.add(key);
   const previous = drafts.get(key);
   drafts.set(key, cloneDraft(draft));
-  if (!draft.value) removeStoredDraft(key);
-  else if (previous?.value !== draft.value) scheduleStoredDraft(key);
+  if (!draft.value && draft.goalMode !== "plan") removeStoredDraft(key);
+  else if (previous?.value !== draft.value || previous?.goalMode !== draft.goalMode) scheduleStoredDraft(key);
 }
 
 export function clearDraft(key: string): void {
@@ -282,6 +287,7 @@ export function restoreDraftSubmission(
     current.value,
     current.images,
   );
+  if (current.goalMode === "plan") restored.goalMode = "plan";
   setDraft(key, restored);
   return restored;
 }
@@ -304,6 +310,8 @@ export function rekeyDraft(
   const merged = next
     ? mergeRestoredSubmissionDraft(next.value, next.images, previous.value, previous.images)
     : previous;
+  const mode = previous.goalMode ?? next?.goalMode;
+  if (mode) merged.goalMode = mode;
   setDraft(nextKey, merged);
   return cloneDraft(merged);
 }

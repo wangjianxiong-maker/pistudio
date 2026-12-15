@@ -1,3 +1,4 @@
+import { mountPanelSwitch } from "./panel-switch-fixture.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { stripTypeScriptTypes } from "node:module";
@@ -253,28 +254,26 @@ test("New in another project adopts it up front and parks the composer's draft",
       context[state] = typeof value === "function" ? value(context[state]) : value;
     };
   }
-  context.changeFileWorkspace = () => {
-    context.fileTabs = [];
-    context.activeFileTabId = null;
-    context.rightPanelOpen = false;
-  };
+  const commitPanel = mountPanelSwitch(context);
   vm.runInContext(stripTypeScriptTypes(`${callbacks}
     globalThis.navigate = { handleCwdChange, handleSelectSession, handleNewSession };
   `), context);
   const draft = { value: "half-written in p1", images: [] };
   draftStore.setDraft("new:first:/p1", draft);
 
-  // Ctrl+Alt+N (no key) in the same cwd keeps the project and its file tabs.
+  // A new chat in the same project starts with its own empty panel.
   context.navigate.handleNewSession("kb-1", "/p1");
   assert.equal(context.activeProjectKeyRef.current, "/p1");
-  assert.deepEqual(context.fileTabs, [fileTab]);
-  assert.equal(context.rightPanelOpen, true);
+  commitPanel();
+  assert.equal(context.fileTabs.length, 0);
+  assert.equal(context.rightPanelOpen, false);
   draftStore.setDraft(context.activeNewSessionDraftKeyRef.current, draft);
 
   // A group's "+" in another project: adopted before the sidebar reports the cwd.
   const sessionKey = context.sessionKey;
   context.navigate.handleNewSession("p2-new", "/p2", "/p2-key");
   assert.equal(context.activeProjectKeyRef.current, "/p2-key");
+  commitPanel();
   assert.equal(context.fileTabs.length, 0);
   assert.equal(context.activeFileTabId, null);
   assert.equal(context.rightPanelOpen, false);
@@ -341,11 +340,7 @@ test("the composer's bar moves the fresh composer's draft and model picks instea
       context[state] = typeof value === "function" ? value(context[state]) : value;
     };
   }
-  context.changeFileWorkspace = () => {
-    context.fileTabs = [];
-    context.activeFileTabId = null;
-    context.rightPanelOpen = false;
-  };
+  const commitPanel = mountPanelSwitch(context);
   vm.runInContext(stripTypeScriptTypes(`${callbacks}
     globalThis.navigate = { handleCwdChange, handleNewSession };
   `), context);
@@ -364,6 +359,7 @@ test("the composer's bar moves the fresh composer's draft and model picks instea
   assert.equal(context.carriedNewSessionChoices, choices);
   assert.equal(context.activeNewSessionDraftKeyRef.current, "new:p2-new:/p2");
   assert.equal(context.activeProjectKeyRef.current, "/p2-key");
+  commitPanel();
   assert.equal(context.fileTabs.length, 0);
   assert.equal(context.newSessionCwd, "/p2");
   assert.equal(context.sessionKey, sessionKey + 1);

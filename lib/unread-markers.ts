@@ -11,7 +11,7 @@
 // clock, which may be off from another browser's by more than a run takes.
 // Client-safe.
 
-export const UNREAD_SESSIONS_STORAGE_KEY = "pi-web:unread-session-ids";
+export const UNREAD_SESSIONS_STORAGE_KEY = "pistudio:unread-session-ids";
 
 /** Session id → when the marker was set, in server epoch ms. */
 export type UnreadMarks = ReadonlyMap<string, number>;

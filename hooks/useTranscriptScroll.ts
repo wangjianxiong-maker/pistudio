@@ -105,8 +105,11 @@ export function useTranscriptScroll({
   }, [scrollToBottom]);
 
   const anchorPrompt = useCallback(() => {
+    // Scroll naturally to the newly sent prompt at the bottom of the transcript
+    // instead of pushing the entire history off-screen with a viewport-tall spacer.
     pendingScrollToUserRef.current = true;
-    setPromptAnchorActive(true);
+    isNearBottomRef.current = true;
+    setPromptAnchorActive(false);
   }, []);
 
   const scrollToMessage = useCallback((element: HTMLElement, viewportOffset = 16) => {
@@ -188,7 +191,8 @@ export function useTranscriptScroll({
       if (pendingScrollToUserRef.current) {
         pendingScrollToUserRef.current = false;
         initialScrollDoneRef.current = true;
-        scrollUserMsgToTop();
+        isNearBottomRef.current = true;
+        scrollToBottom("smooth");
       } else if (!initialScrollDoneRef.current) {
         initialScrollDoneRef.current = true;
         scrollToBottom("instant");
@@ -196,7 +200,7 @@ export function useTranscriptScroll({
         scrollToBottom("auto");
       }
     }
-  }, [messageCount, agentRunning, agentRunningRef, scrollToBottom, scrollUserMsgToTop]);
+  }, [messageCount, agentRunning, agentRunningRef, scrollToBottom]);
 
   // A follow still waiting for its frame when the chat closes.
   useEffect(() => cancelLiveFollow, [cancelLiveFollow]);

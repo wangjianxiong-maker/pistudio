@@ -29,7 +29,7 @@ export const MCP_STATUS_MAX_RECORDS = 500;
 // The shape changed from one record per entry, and a dev server keeps
 // globalThis across hot reloads: a new name, so the old map is never read as
 // the new one.
-const STORE_KEY: symbol = Symbol.for("pi-web:mcp-status:by-config");
+const STORE_KEY: symbol = Symbol.for("pistudio:mcp-status:by-config");
 
 /** Which entry a status is about: its scope, the file that defines it (as the panel names it), and its name. */
 export interface McpStatusEntry {
@@ -61,7 +61,7 @@ export function mcpStatusKey(entry: McpStatusEntry): string {
 // the tested entry again when they hold it as failed (`lib/mcp-host.ts`). On
 // globalThis like the records: the route that tests and the sessions may be
 // bundled apart.
-const TEST_CONNECTED_LISTENERS_KEY: symbol = Symbol.for("pi-web:mcp-test-connected-listeners");
+const TEST_CONNECTED_LISTENERS_KEY: symbol = Symbol.for("pistudio:mcp-test-connected-listeners");
 type McpTestConnectedListener = (entry: McpStatusEntry, configKey: string) => void;
 
 function testConnectedListeners(): Set<McpTestConnectedListener> {
@@ -217,7 +217,7 @@ export function clearMcpStatuses(): void {
 /** Sessions held at once; the least recently written goes first. */
 export const MCP_INACTIVE_HOSTS_MAX = 100;
 
-const INACTIVE_HOSTS_KEY: symbol = Symbol.for("pi-web:mcp-inactive-hosts");
+const INACTIVE_HOSTS_KEY: symbol = Symbol.for("pistudio:mcp-inactive-hosts");
 
 function inactiveHosts(): Map<string, McpHostInactiveInfo> {
   const store = globalThis as Record<symbol, Map<string, McpHostInactiveInfo> | undefined>;
@@ -225,7 +225,7 @@ function inactiveHosts(): Map<string, McpHostInactiveInfo> {
 }
 
 /**
- * Records that the session `sessionId` connects no server through Pi Web,
+ * Records that the session `sessionId` connects no server through PiStudio,
  * because its `/mcp` command is another extension's. Kept while the session
  * is open: its host forgets it when the session ends, or starts again with
  * Pi's own `/mcp`.

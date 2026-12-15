@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type MutableRefObject } from "react";
 import { agentStatusUrl, sendAgentCommand } from "@/lib/agent-client";
+import { getBrowserStorage } from "@/lib/browser-storage";
 import { missingCwdFromBody } from "@/lib/missing-cwd";
 import { clampThinkingLevel } from "@/lib/thinking-levels";
 import type { NoticeType } from "@/lib/notice-queue";
@@ -32,7 +33,30 @@ function asConcreteThinkingLevel(value?: string | null): ConcreteThinkingLevel |
 }
 
 export type SelectedModel = { provider: string; modelId: string };
-export type ModelEntry = { id: string; name: string; provider: string; providerName: string };
+
+const LAST_MODEL_KEY = "pi-last-model";
+
+function readLastModel(): SelectedModel | null {
+  try {
+    const value = JSON.parse(getBrowserStorage()?.getItem(LAST_MODEL_KEY) ?? "null");
+    if (typeof value?.provider === "string" && value.provider && typeof value.modelId === "string" && value.modelId) {
+      return { provider: value.provider, modelId: value.modelId };
+    }
+  } catch {
+    // Storage may be blocked or contain a malformed preference.
+  }
+  return null;
+}
+
+function rememberModel(model: SelectedModel) {
+  try {
+    getBrowserStorage()?.setItem(LAST_MODEL_KEY, JSON.stringify(model));
+  } catch {
+    // A storage failure must not prevent a model switch.
+  }
+}
+
+export type ModelEntry = { id: string; name: string; provider: string; providerName: string; input?: string[] };
 export type ModelsResponse = {
   models: Record<string, string>;
   modelList?: ModelEntry[];
@@ -107,6 +131,8 @@ export function useSessionModels(options: SessionModelsOptions) {
   const allModelsLoadRef = useRef<object | null>(null);
   const [modelThinkingLevels, setModelThinkingLevels] = useState<Record<string, string[]>>({});
   const [modelThinkingLevelMaps, setModelThinkingLevelMaps] = useState<Record<string, Record<string, string | null>>>({});
+  const [rememberedModel] = useState(() => isNew && !initialChoices?.model ? readLastModel() : null);
+  const modelPreferenceLoadRef = useRef<Promise<void> | null>(null);
   const [newSessionModel, setNewSessionModel] = useState<SelectedModel | null>(() => initialChoices?.model ?? null);
   const [newSessionDefaultModel, setNewSessionDefaultModel] = useState<SelectedModel | null>(null);
   const [newSessionThinkingLevel, setNewSessionThinkingLevel] = useState<ConcreteThinkingLevel | null>(() => initialChoices?.thinkingLevel ?? null);
@@ -131,8 +157,12 @@ export function useSessionModels(options: SessionModelsOptions) {
   const modelSwitchPendingRef = useRef(false);
 
   useEffect(() => {
-    if (isNew) onNewSessionChoicesChange?.({ model: newSessionModel, thinkingLevel: newSessionThinkingLevel });
-  }, [isNew, newSessionModel, newSessionThinkingLevel, onNewSessionChoicesChange]);
+    // A new folder must validate the browser preference against its own scope.
+    if (isNew) onNewSessionChoicesChange?.({
+      model: newSessionModel === rememberedModel ? null : newSessionModel,
+      thinkingLevel: newSessionThinkingLevel,
+    });
+  }, [isNew, newSessionModel, newSessionThinkingLevel, onNewSessionChoicesChange, rememberedModel]);
 
   const currentModel = currentModelOverride ?? liveModel ?? context?.model ?? pendingModel ?? null;
   const displayModel = isNew
@@ -207,7 +237,10 @@ export function useSessionModels(options: SessionModelsOptions) {
         asConcreteThinkingLevel(thinkingLevelPinsRef.current[`${provider}/${modelId}`]) ?? defaultThinkingLevelRef.current,
       );
       const sid = sessionIdRef.current ?? await ensuringNewSessionRef.current;
-      if (!sid) return;
+      if (!sid) {
+        rememberModel(selectedModel);
+        return;
+      }
       // A session already started behind the composer (a `/` menu, the System panel) runs the
       // level a start with these picks would: pi's set_model takes the new model's own level or
       // the default instead, while the composer still showed the pick (#1986).
@@ -215,6 +248,7 @@ export function useSessionModels(options: SessionModelsOptions) {
         && newSessionModelOverrideRef.current === selectedModel;
       try {
         await sendAgentCommand(sid, { type: "set_model", provider, modelId });
+        if (newSessionModelOverrideRef.current === selectedModel) rememberModel(selectedModel);
         if (!stillShown()) return;
         // Read once pi has switched: a level picked meanwhile may have reached it first.
         const startLevel = thinkingLevelOverrideRef.current
@@ -252,7 +286,9 @@ export function useSessionModels(options: SessionModelsOptions) {
     };
     try {
       const selected = await sendAgentCommand<{ provider: string; id: string }>(sid, { type: "set_model", provider, modelId });
-      setLiveModel({ provider: selected.provider, modelId: selected.id });
+      const confirmed = { provider: selected.provider, modelId: selected.id };
+      rememberModel(confirmed);
+      setLiveModel(confirmed);
       modelSwitchPendingRef.current = false;
       if (midRun) {
         setCurrentModelOverride(null);
@@ -338,18 +374,21 @@ export function useSessionModels(options: SessionModelsOptions) {
       // An empty list offers nothing to compare with (a failed load answers
       // with one): the pick stays. An active scope does not wipe out an
       // intentionally selected unscoped model.
-      const picked = newSessionModelOverrideRef.current;
-      const kept = picked && (nextModelList.length === 0
-        || Boolean(d.isScoped)
-        || nextModelList.some((m) => m.provider === picked.provider && m.id === picked.modelId));
-      if (picked && !kept) {
-        newSessionModelOverrideRef.current = null;
-        setNewSessionModel(null);
+      // Only a deliberate pick may bypass enabledModels via the "all" list.
+      const current = newSessionModelOverrideRef.current;
+      const candidate = current ?? rememberedModel;
+      const picked = candidate && (
+        (current && current !== rememberedModel && (nextModelList.length === 0 || d.isScoped))
+        || nextModelList.some((m) => m.provider === candidate.provider && m.id === candidate.modelId)
+      ) ? candidate : null;
+      if (picked !== current) {
+        newSessionModelOverrideRef.current = picked;
+        setNewSessionModel(picked);
       }
       // The first listed model is not necessarily the runtime's automatic choice.
       // An `enabledModels` pattern may pin a thinking level (`anthropic/*:high`).
       // Like pi, apply it to the model a new session starts with.
-      const startModel = kept ? picked : displayDefaultModel && { provider: displayDefaultModel.provider, modelId: displayDefaultModel.id };
+      const startModel = picked ?? (displayDefaultModel && { provider: displayDefaultModel.provider, modelId: displayDefaultModel.id });
       const pinned = startModel && d.thinkingLevelPins?.[`${startModel.provider}/${startModel.modelId}`];
       if (thinkingLevelOverrideRef.current === null) {
         setDefaultThinkingLevel(
@@ -357,7 +396,7 @@ export function useSessionModels(options: SessionModelsOptions) {
         );
       }
     }
-  }, [isNew, newSessionCwd, session?.cwd, sessionIdRef, setDefaultThinkingLevel]);
+  }, [isNew, newSessionCwd, rememberedModel, session?.cwd, sessionIdRef, setDefaultThinkingLevel]);
 
   // pi's /model "all" scope: names and reasoning levels of models outside
   // `enabledModels` join the maps, so a picked unscoped model shows them too.
@@ -389,9 +428,7 @@ export function useSessionModels(options: SessionModelsOptions) {
     loadAllModels();
   }, [allModelList, displayModel, isModelScopeActive, loadAllModels, modelList]);
 
-  // Picking a model or reasoning level is session-scoped, as in the TUI. The
-  // selectors' star is the explicit Ctrl+S equivalent: it saves the global
-  // default new sessions start with and also selects it for this chat.
+  // Only the star writes pi settings (Ctrl+S in the TUI).
   const saveDefaultPreferences = useCallback(async (
     edit: { provider: string; modelId: string } | { thinkingLevel: ConcreteThinkingLevel },
   ) => {
@@ -424,6 +461,7 @@ export function useSessionModels(options: SessionModelsOptions) {
       addNotice({ type: "error", message: `Failed to save default model: ${e instanceof Error ? e.message : String(e)}` });
       return;
     }
+    rememberModel({ provider, modelId });
     addNotice({ type: "success", message: `Default model: ${provider}/${modelId}` });
     setNewSessionDefaultModel({ provider, modelId });
     if (displayModel?.provider !== provider || displayModel?.modelId !== modelId) {
@@ -487,7 +525,9 @@ export function useSessionModels(options: SessionModelsOptions) {
     (async () => {
       for (let attempt = 0; ; attempt++) {
         try {
-          await loadModels(controller.signal);
+          const loading = loadModels(controller.signal);
+          if (rememberedModel) modelPreferenceLoadRef.current = loading.catch(() => {});
+          await loading;
           return;
         } catch (e) {
           if (controller.signal.aborted) return;
@@ -499,13 +539,13 @@ export function useSessionModels(options: SessionModelsOptions) {
       }
     })();
     return () => controller.abort();
-  }, [loadModels, modelsRefreshKey]);
+  }, [loadModels, modelsRefreshKey, rememberedModel]);
 
   return {
     modelNames, modelList, modelError, modelsMissingCwd, modelScopeWarnings, isModelScopeActive, allModelList,
     modelThinkingLevels, modelThinkingLevelMaps, newSessionModel, newSessionThinkingLevel,
     newSessionDefaultModel, savedDefaultThinkingLevel, currentModel, displayModel, displayThinkingLevel, modelSwitching,
-    newSessionModelOverrideRef, thinkingLevelOverrideRef,
+    newSessionModelOverrideRef, thinkingLevelOverrideRef, modelPreferenceLoadRef,
     setPendingModel, syncLiveModel, applySessionRead, applyNewSessionStartState,
     loadModels, loadAllModels, handleModelChange, handleSetDefaultModel, handleThinkingLevelChange, handleSetDefaultThinkingLevel,
   };

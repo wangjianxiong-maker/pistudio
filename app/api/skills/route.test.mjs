@@ -5,7 +5,7 @@ import { join } from "node:path";
 import test, { after } from "node:test";
 import { createJiti } from "jiti";
 
-const root = await mkdtemp(join(tmpdir(), "pi-web-skills-route-"));
+const root = await mkdtemp(join(tmpdir(), "pistudio-skills-route-"));
 const agentDir = join(root, "agent");
 const skillsDir = join(agentDir, "skills");
 const home = join(root, "home");

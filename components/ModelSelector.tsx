@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { useI18n } from "@/hooks/useI18n";
 import { useIsMobile } from "@/hooks/useIsMobile";
-import { SelectorRow } from "./SelectorRow";
+import { ProviderIcon } from "./ProviderIcon";
 
 export interface ModelSelectorOption {
   provider: string;
@@ -11,12 +11,27 @@ export interface ModelSelectorOption {
   providerName?: string;
   modelId: string;
   name: string;
+  /** Whether the model accepts image / vision inputs. */
+  supportsVision?: boolean;
 }
 
 export interface ModelSelectorGroup {
   provider: string;
   providerName: string;
   options: ModelSelectorOption[];
+}
+
+export interface ModelSelectorThinkingOption {
+  value: string;
+  label: string;
+  isOff?: boolean;
+}
+
+export interface ModelSelectorThinkingConfig {
+  levels: readonly ModelSelectorThinkingOption[];
+  value: string;
+  displayLabel: string;
+  onChange: (value: string) => void;
 }
 
 interface ModelSelectorProps {
@@ -42,6 +57,9 @@ interface ModelSelectorProps {
   allOptions?: ModelSelectorOption[] | null;
   /** Set only while `enabledModels` narrows `options`: shows pi's `/model` "scoped | all" row and loads `allOptions`. */
   onShowAll?: () => void;
+  onManageModels?: () => void;
+  /** When set (toolbar variant), renders iWork-style three-section menu: Provider -> Models -> Thinking effort slider. */
+  thinking?: ModelSelectorThinkingConfig;
 }
 
 const MODEL_FILTER_THRESHOLD = 8;
@@ -111,10 +129,10 @@ export function ModelSelector({
   ariaLabel,
   variant = "toolbar",
   placement = "up",
-  defaultValue,
-  onSetDefault,
   allOptions,
   onShowAll,
+  onManageModels,
+  thinking,
 }: ModelSelectorProps) {
   const { t } = useI18n();
   const isMobile = useIsMobile();
@@ -125,10 +143,22 @@ export function ModelSelector({
   const [filter, setFilter] = useState("");
   // pi's /model starts on the scope; Tab on the filter or a tap switches.
   const [showAll, setShowAll] = useState(false);
+  // Browsing a channel leaves the live model unchanged until a model is picked.
+  const providerTrigger = useRef<HTMLButtonElement>(null);
+  const channelCloseTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(channelCloseTimer.current), []);
+  const [providerMenuOpen, setProviderMenuOpen] = useState(false);
+  const [browsedProvider, setBrowsedProvider] = useState<string | null>(null);
   const locked = disabled || busy;
   const listed = showAll ? allOptions : options;
   // Options arrive in pi's /model order (orderSelectorModels()); never re-sort
   // them, or a models.json provider loses the order its file gives (#783).
+  const allGroups = groupModelOptions(listed ?? []);
+  const activeGroup =
+    allGroups.find((g) => g.provider === browsedProvider) ??
+    (value ? allGroups.find((g) => g.provider === value.provider) : undefined) ??
+    allGroups[0] ??
+    null;
   const filteredOptions = filterModelOptions(listed ?? [], filter);
   const showFilter = Boolean(onShowAll) || options.length > MODEL_FILTER_THRESHOLD;
   const isListed = (list: ModelSelectorOption[] | null | undefined, ref: { provider: string; modelId: string }) => (
@@ -139,6 +169,7 @@ export function ModelSelector({
     setShowAll(!showAll);
   };
   const modelsByProvider = groupModelOptions(filteredOptions);
+  const isUWorkCombined = variant === "toolbar";
 
   const currentName = selectedLabel ?? (value
     ? (isListed(options, value) ?? isListed(allOptions, value))?.name ?? value.modelId
@@ -152,6 +183,8 @@ export function ModelSelector({
       ) {
         setOpen(false);
         setFilter("");
+        setProviderMenuOpen(false);
+        setBrowsedProvider(null);
       }
     };
     document.addEventListener("mousedown", handleOutsideClick);
@@ -187,6 +220,8 @@ export function ModelSelector({
     if (!locked) return;
     setOpen(false);
     setFilter("");
+    setProviderMenuOpen(false);
+    setBrowsedProvider(null);
   }, [locked]);
 
   const buttonStyle: CSSProperties = variant === "field"
@@ -227,14 +262,12 @@ export function ModelSelector({
         opacity: locked ? 0.5 : 1,
       };
 
-  const choose = (option: ModelSelectorOption) => chooseModelOption(option, {
-    value, isAutoSelection, setOpen, setFilter, onChange, onReselect,
-  });
-
-  const saveDefault = (option: ModelSelectorOption) => {
-    setOpen(false);
-    setFilter("");
-    onSetDefault?.(option.provider, option.modelId);
+  const choose = (option: ModelSelectorOption) => {
+    setProviderMenuOpen(false);
+    setBrowsedProvider(null);
+    chooseModelOption(option, {
+      value, isAutoSelection, setOpen, setFilter, onChange, onReselect,
+    });
   };
 
   return (
@@ -246,7 +279,13 @@ export function ModelSelector({
         if (event.key !== "Escape" || !open) return;
         event.preventDefault();
         event.stopPropagation();
+        if (providerMenuOpen) {
+          setProviderMenuOpen(false);
+          providerTrigger.current?.focus();
+          return;
+        }
         setFilter("");
+        setBrowsedProvider(null);
         setOpen(false);
       }}
     >
@@ -263,8 +302,15 @@ export function ModelSelector({
           const rect = event.currentTarget.getBoundingClientRect();
           setAnchorRect({ top: rect.top, right: rect.right, bottom: rect.bottom, left: rect.left, width: rect.width });
           setOpen((current) => {
-            if (current) setFilter("");
-            else setShowAll(false);
+            if (current) {
+              setFilter("");
+              setProviderMenuOpen(false);
+              setBrowsedProvider(null);
+            } else {
+              setShowAll(false);
+              setProviderMenuOpen(false);
+              setBrowsedProvider(null);
+            }
             return !current;
           });
         }}
@@ -287,6 +333,8 @@ export function ModelSelector({
           <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" style={{ animation: "spin 0.8s linear infinite", flexShrink: 0 }} aria-hidden="true">
             <path d="M21 12a9 9 0 1 1-2.64-6.36" />
           </svg>
+        ) : value?.provider ? (
+          <ProviderIcon id={value.provider} modelId={value.modelId} size={14} />
         ) : (
           <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0 }}>
             <rect x="4" y="4" width="16" height="16" rx="2" />
@@ -298,11 +346,14 @@ export function ModelSelector({
           </svg>
         )}
         <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{currentName}</span>
-        {variant === "field" && (
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0, color: "var(--text-dim)" }}>
-            <polyline points="6 9 12 15 18 9" />
-          </svg>
+        {isUWorkCombined && thinking && (
+          <span className="uwork-model-trigger-thinking" style={{ flexShrink: 0, color: "var(--text-dim)", fontSize: 12, whiteSpace: "nowrap" }}>
+            {thinking.displayLabel}
+          </span>
         )}
+        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0, color: "var(--text-dim)" }}>
+          <polyline points="6 9 12 15 18 9" />
+        </svg>
       </button>
 
       {open && anchorRect && (() => {
@@ -318,13 +369,255 @@ export function ModelSelector({
         const spaceAbove = aboveEnd - viewportTop - 8;
         const spaceBelow = viewportTop + viewportHeight - anchorRect.bottom - 6 - 8;
         const openAbove = placement === "up" || spaceAbove > spaceBelow;
-        const maxHeight = Math.max(120, Math.min(openAbove ? spaceAbove : spaceBelow, viewportHeight * 0.6));
+        const maxHeight = Math.max(160, Math.min(openAbove ? spaceAbove : spaceBelow, viewportHeight * 0.68));
         const verticalPosition: CSSProperties = openAbove
           ? { top: aboveEnd, transform: "translateY(-100%)" }
           : { top: anchorRect.bottom + 6 };
+        const panelWidth = 296;
+        const panelLeft = Math.max(8, Math.min(anchorRect.right, viewportWidth - 8) - panelWidth);
         const horizontalPosition: CSSProperties = isMobile
           ? { left: 8, right: 8, maxWidth: "calc(100vw - 16px)" }
-          : { left: anchorRect.left, width: "max-content", minWidth: anchorRect.width, maxWidth: Math.max(anchorRect.width, viewportWidth - anchorRect.left - 8) };
+          : isUWorkCombined
+            ? { left: panelLeft, width: panelWidth }
+            : { left: anchorRect.left, width: "max-content", minWidth: anchorRect.width, maxWidth: Math.max(anchorRect.width, viewportWidth - anchorRect.left - 8) };
+
+        if (isUWorkCombined) {
+          const activeGroupOptions = activeGroup ? filterModelOptions(activeGroup.options, filter) : [];
+          const sideWidth = 176;
+          const roomLeft = panelLeft - 14;
+          const roomRight = viewportWidth - panelLeft - panelWidth - 14;
+          const side = !isMobile && roomLeft >= sideWidth ? "left"
+            : !isMobile && roomRight >= sideWidth ? "right" : null;
+          const levels = thinking?.levels ?? [];
+          const currentLevelIdx = thinking
+            ? Math.max(0, levels.findIndex((l) => l.value === thinking.value))
+            : 0;
+          const currentLevel = levels[currentLevelIdx];
+          const effortLabel = thinking?.value === "auto" && currentLevel && currentLevel.label !== thinking.displayLabel
+            ? `${currentLevel.label}（${thinking.displayLabel}）` : thinking?.displayLabel;
+          const sliderProgress = levels.length > 1 ? (currentLevelIdx / (levels.length - 1)) * 100 : 100;
+          const sliderFilled = Boolean(currentLevel && !currentLevel.isOff && levels.length > 1 && currentLevelIdx > 0);
+          const isMaxLevel = Boolean(sliderFilled && currentLevelIdx === levels.length - 1);
+
+          return (
+            <div
+              ref={panelRef}
+              role="listbox"
+              className={`uwork-model-popover ${openAbove ? "motion-open-up" : "motion-open-down"}`}
+              aria-label={ariaLabel}
+              style={{
+                position: "fixed",
+                ...verticalPosition,
+                ...horizontalPosition,
+                zIndex: 500,
+                maxHeight,
+              }}
+            >
+              <div
+                className="uwork-model-channel"
+                onPointerEnter={() => window.clearTimeout(channelCloseTimer.current)}
+                onPointerLeave={(event) => {
+                  // Allow a diagonal move from the trigger to a lower channel row.
+                  if (side && event.pointerType === "mouse") {
+                    channelCloseTimer.current = window.setTimeout(() => setProviderMenuOpen(false), 250);
+                  }
+                }}
+              >
+                <button
+                  ref={providerTrigger}
+                  type="button"
+                  className="uwork-model-provider-trigger"
+                  aria-expanded={providerMenuOpen}
+                  onPointerEnter={(event) => {
+                    if (side && event.pointerType === "mouse") setProviderMenuOpen(true);
+                  }}
+                  onClick={(event) => setProviderMenuOpen(side && event.detail > 0 ? true : !providerMenuOpen)}
+                >
+                  {activeGroup && <ProviderIcon id={activeGroup.provider} size={15} />}
+                  <span className="uwork-model-provider-name">{activeGroup?.providerName ?? "默认渠道"}</span>
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <polyline points="9 18 15 12 9 6" />
+                  </svg>
+                </button>
+                {providerMenuOpen && (
+                  <div
+                    role="group"
+                    aria-label="渠道"
+                    className="uwork-model-provider-view"
+                    data-side={side ?? "inline"}
+                    style={side ? {
+                      width: sideWidth,
+                      maxHeight: openAbove ? `calc(100% + ${viewportTop + viewportHeight - aboveEnd - 10}px)` : maxHeight,
+                    } : undefined}
+                  >
+                    <div className="uwork-model-list-scroll">
+                      {allGroups.map((group) => {
+                        const isSelectedProvider = activeGroup?.provider === group.provider;
+                        return (
+                          <button
+                            key={group.provider}
+                            aria-pressed={isSelectedProvider}
+                            type="button"
+                            className={`uwork-model-provider-option${isSelectedProvider ? " is-active" : ""}`}
+                            onClick={() => {
+                              // Selecting a provider switches the model list below and stays open
+                              // so the user can choose a specific model under this provider.
+                              setBrowsedProvider(group.provider);
+                              setFilter("");
+                              setProviderMenuOpen(false);
+                              providerTrigger.current?.focus();
+                            }}
+                          >
+                            <ProviderIcon id={group.provider} size={15} />
+                            <span className="uwork-model-provider-name">{group.providerName}</span>
+                            <span className="uwork-model-check-slot" aria-hidden="true">
+                              {isSelectedProvider && <CheckIcon />}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {onManageModels && (
+                      <>
+                        <div className="uwork-model-sep" />
+                        <button type="button" className="uwork-model-provider-option" onClick={() => {
+                          setOpen(false);
+                          setProviderMenuOpen(false);
+                          setFilter("");
+                          onManageModels();
+                        }}>管理模型</button>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+              {(!providerMenuOpen || side) && (
+                <>
+                  <div className="uwork-model-sep" />
+                  <div className="uwork-model-section-head" onFocus={() => setProviderMenuOpen(false)}>
+                    <span className="uwork-model-section-label">模型</span>
+                    <label className="uwork-model-search">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                        <circle cx="10" cy="10" r="7" /><path d="m15 15 6 6" />
+                      </svg>
+                      <input
+                        value={filter}
+                        onChange={(event) => setFilter(event.target.value)}
+                        placeholder="搜索模型…"
+                        aria-label={t("chat.filterModels")}
+                        autoComplete="off"
+                        spellCheck={false}
+                        className="uwork-model-filter-input"
+                      />
+                    </label>
+                    {onShowAll && (
+                      <div className="uwork-model-scope-pills">
+                        {[false, true].map((all) => (
+                          <button
+                            key={String(all)}
+                            type="button"
+                            aria-pressed={showAll === all}
+                            className={`uwork-model-scope-pill${showAll === all ? " is-active" : ""}`}
+                            onClick={() => { if (showAll !== all) switchScope(); }}
+                          >
+                            {t(all ? "chat.modelScopeAll" : "chat.modelScopeScoped")}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                  <div className="uwork-model-list-scroll" key={activeGroup?.provider}>
+                    {activeGroupOptions.length === 0 ? (
+                      <div className="uwork-model-empty">
+                        {!listed ? t("agents.modelsLoading") : filter.trim() ? t("chat.noMatchingModels") : t("chat.noAvailableModels")}
+                      </div>
+                    ) : activeGroupOptions.map((option) => {
+                      const active = option.modelId === value?.modelId && option.provider === value?.provider;
+                      return (
+                        <button
+                          key={`${option.provider}:${option.modelId}`}
+                          type="button"
+                          role="option"
+                          aria-selected={active}
+                          className={`uwork-model-option-row${active ? " is-active" : ""}`}
+                          onClick={() => choose(option)}
+                        >
+                          <ProviderIcon id={option.provider} modelId={option.modelId} size={15} />
+                          <OptionLabel label={option.name} />
+                          <span className="uwork-model-option-trailing">
+                            {option.supportsVision && <VisionIcon />}
+                            <span className="uwork-model-check-slot" aria-hidden="true">
+                              {active && <CheckIcon />}
+                            </span>
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* 3. 最下面：思考强度 */}
+                  {thinking && levels.length > 0 && (
+                    <>
+                      <div className="uwork-model-sep" />
+                      <div className="uwork-model-effort-section">
+                        <div className="uwork-model-effort-head">
+                          <span className="uwork-model-section-label">思考强度</span>
+                          <span className="uwork-model-effort-value">{effortLabel}</span>
+                        </div>
+                        {levels.length > 1 && (
+                          <div className="uwork-thought-slider">
+                            <div className="uwork-thought-track" aria-hidden="true">
+                              <div className="uwork-thought-track-border" />
+                              <div
+                                className="uwork-thought-fill"
+                                data-max={isMaxLevel}
+                                style={{
+                                  width: sliderFilled
+                                    ? `calc(14px + (100% - 28px) * ${sliderProgress / 100})`
+                                    : "0px",
+                                }}
+                              />
+                            </div>
+                            <div className="uwork-thought-stops" aria-hidden="true">
+                              {levels.map((lvl, idx) => (
+                                <span
+                                  key={lvl.value}
+                                  className="uwork-thought-stop"
+                                  data-filled={sliderFilled && idx <= currentLevelIdx}
+                                />
+                              ))}
+                            </div>
+                            <div
+                              className="uwork-thought-thumb"
+                              aria-hidden="true"
+                              style={{ left: `calc((100% - 28px) * ${sliderProgress / 100})` }}
+                            />
+                            <input
+                              type="range"
+                              min={0}
+                              max={levels.length - 1}
+                              step={1}
+                              value={currentLevelIdx}
+                              aria-label="思考强度"
+                              aria-valuetext={effortLabel}
+                              className="uwork-thought-range"
+                              onChange={(event) => {
+                                const next = levels[Number(event.currentTarget.value)];
+                                if (next && next.value !== thinking.value) {
+                                  thinking.onChange(next.value);
+                                }
+                              }}
+                            />
+                          </div>
+                        )}
+                      </div>
+                    </>
+                  )}
+                </>
+              )}
+            </div>
+          );
+        }
 
         return (
           <div
@@ -408,13 +701,24 @@ export function ModelSelector({
             )}
             <div style={{ minHeight: 0, overflowY: "auto" }}>
               {onClear && !filter.trim() && (
-                <SelectorRow active={!value} gutter={Boolean(onSetDefault)} onSelect={() => {
-                  setOpen(false);
-                  setFilter("");
-                  onClear();
-                }}>
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={!value}
+                  className={`uwork-model-option-row is-field${!value ? " is-active" : ""}`}
+                  onClick={() => {
+                    setOpen(false);
+                    setFilter("");
+                    onClear();
+                  }}
+                >
                   <OptionLabel label={emptyLabel ?? t("i18n.default")} />
-                </SelectorRow>
+                  <span className="uwork-model-option-trailing">
+                    <span className="uwork-model-check-slot" aria-hidden="true">
+                      {!value && <CheckIcon />}
+                    </span>
+                  </span>
+                </button>
               )}
               {modelsByProvider.length === 0 ? (
                 <div style={{ padding: "8px 12px", color: "var(--text-dim)", fontSize: 12, whiteSpace: "nowrap" }}>
@@ -425,27 +729,32 @@ export function ModelSelector({
                   {modelsByProvider.length > 1 && (
                     <div
                       title={group.providerName === group.provider ? undefined : group.provider}
-                      style={{ padding: "6px 12px 4px", borderTop: index > 0 || onClear ? "1px solid var(--border)" : "none", color: "var(--text-dim)", fontSize: 10, fontWeight: 600, letterSpacing: 0, textTransform: group.providerName === group.provider ? "uppercase" : "none" }}
+                      style={{ display: "flex", alignItems: "center", gap: 6, padding: "6px 12px 4px", borderTop: index > 0 || onClear ? "1px solid var(--border)" : "none", color: "var(--text-dim)", fontSize: 10, fontWeight: 600, letterSpacing: 0, textTransform: group.providerName === group.provider ? "uppercase" : "none" }}
                     >
-                      {group.providerName}
+                      <ProviderIcon id={group.provider} size={13} />
+                      <span>{group.providerName}</span>
                     </div>
                   )}
                   {group.options.map((option) => {
+                    const active = option.modelId === value?.modelId && option.provider === value?.provider;
                     return (
-                      <SelectorRow
+                      <button
                         key={`${option.provider}:${option.modelId}`}
-                        active={option.modelId === value?.modelId && option.provider === value?.provider}
-                        onSelect={() => choose(option)}
-                        // The default is saved only from the scope: PUT /api/models/default refuses others.
-                        star={onSetDefault && (!showAll || isListed(options, option)) ? {
-                          isDefault: option.modelId === defaultValue?.modelId && option.provider === defaultValue?.provider,
-                          saveLabel: t("chat.saveDefaultModel"),
-                          defaultLabel: t("chat.defaultModel"),
-                          onSave: () => saveDefault(option),
-                        } : undefined}
+                        type="button"
+                        role="option"
+                        aria-selected={active}
+                        className={`uwork-model-option-row is-field${active ? " is-active" : ""}`}
+                        onClick={() => choose(option)}
                       >
+                        <ProviderIcon id={option.provider} modelId={option.modelId} size={14} />
                         <OptionLabel label={option.name} />
-                      </SelectorRow>
+                        <span className="uwork-model-option-trailing">
+                          {option.supportsVision && <VisionIcon />}
+                          <span className="uwork-model-check-slot" aria-hidden="true">
+                            {active && <CheckIcon />}
+                          </span>
+                        </span>
+                      </button>
                     );
                   })}
                 </div>
@@ -459,5 +768,24 @@ export function ModelSelector({
 }
 
 function OptionLabel({ label }: { label: string }) {
-  return <span title={label} style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>{label}</span>;
+  return <span title={label} className="uwork-model-option-name">{label}</span>;
+}
+
+function VisionIcon() {
+  return (
+    <span className="uwork-model-vision-icon" title="支持视觉输入" aria-label="支持视觉输入">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0" />
+        <circle cx="12" cy="12" r="3" />
+      </svg>
+    </span>
+  );
+}
+
+function CheckIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <polyline points="20 6 9 17 4 12" />
+    </svg>
+  );
 }

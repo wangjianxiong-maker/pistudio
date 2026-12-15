@@ -252,3 +252,15 @@ test("updateKeptFileTabIds keeps at most MAX_KEPT_FILE_TABS in MRU order and dro
   kept = updateKeptFileTabIds(kept, [otherWorkspaceTab], otherWorkspaceTab.id);
   assert.deepEqual(kept, [otherWorkspaceTab.id]);
 });
+
+test('a plan detail and its Markdown file stay distinct through reopen, move and delete', () => {
+  const filePath = '/work/plan.md';
+  const plan = { tabId: `plan-detail:${filePath}`, filePath, fileName: '计划' };
+  const tabs = openFileTab(openFileTab([], plan), { tabId: `file:${filePath}`, filePath, fileName: 'plan.md' });
+  assert.equal(openFileTab(tabs, plan), tabs);
+  const moved = retargetFileTabs(tabs, '/work', '/next');
+  assert.deepEqual(moved.map(t => t.id), ['plan-detail:/next/plan.md', 'file:/next/plan.md']);
+  assert.equal(moved[0].label, '计划');
+  assert.equal(retargetFileTabId(plan.tabId, '/work', '/next'), moved[0].id);
+  assert.deepEqual(dropDeletedFileTabs(moved, '/next'), []);
+});

@@ -43,6 +43,31 @@ export function extractAtQuery(textBeforeCursor: string): AtQueryMatch | null {
   return null;
 }
 
+/**
+ * Detect a `!` or `！` file picker token immediately before the cursor.
+ * Supports both English `!` and Chinese IME `！`, plus quoted `!"..."` for
+ * paths containing spaces.
+ */
+export function extractBangFileQuery(textBeforeCursor: string): AtQueryMatch | null {
+  const quoted = /(?:^|\s)[!！]"([^"\n]*)$/.exec(textBeforeCursor);
+  if (quoted) {
+    return {
+      start: textBeforeCursor.length - (quoted[1].length + 2),
+      query: quoted[1],
+      quoted: true,
+    };
+  }
+  const plain = /(?:^|\s)[!！]([^\s"]*)$/.exec(textBeforeCursor);
+  if (plain) {
+    return {
+      start: textBeforeCursor.length - (plain[1].length + 1),
+      query: plain[1],
+      quoted: false,
+    };
+  }
+  return null;
+}
+
 function pathDepth(p: string): number {
   let depth = 0;
   for (let i = 0; i < p.length; i++) {
@@ -159,6 +184,22 @@ export function buildAtInsertText(entryPath: string, isDir: boolean, forceQuotes
   const needsQuotes = forceQuotes || p.includes(" ");
   if (isDir) {
     const text = needsQuotes ? `@"${p}"` : `@${p}`;
+    return { text, cursorOffset: needsQuotes ? text.length - 1 : text.length };
+  }
+  const text = needsQuotes ? `@"${p}" ` : `@${p} `;
+  return { text, cursorOffset: text.length };
+}
+
+/**
+ * Replacement for the `!` file picker token:
+ * - Directories keep `!dir/` open for drill-down without triggering `@` plugins.
+ * - Files insert standard `@path ` so Pi resolves the file reference cleanly.
+ */
+export function buildBangInsertText(entryPath: string, isDir: boolean, forceQuotes = false): AtInsertion {
+  const p = isDir ? `${entryPath}/` : entryPath;
+  const needsQuotes = forceQuotes || p.includes(" ");
+  if (isDir) {
+    const text = needsQuotes ? `!"${p}"` : `!${p}`;
     return { text, cursorOffset: needsQuotes ? text.length - 1 : text.length };
   }
   const text = needsQuotes ? `@"${p}" ` : `@${p} `;

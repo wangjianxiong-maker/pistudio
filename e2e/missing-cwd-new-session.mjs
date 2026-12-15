@@ -36,7 +36,7 @@ export function createMissingCwdNewSessionFixtures({ agentDir, sessionDir, times
   writeFileSync(gitConfig, "");
   const git = (...args) => execFileSync("git", [
     "-C", repo, "-c", `core.hooksPath=${hooks}`, "-c", "commit.gpgsign=false",
-    "-c", "user.name=Pi Web E2E", "-c", "user.email=pi-web-test@example.invalid", ...args,
+    "-c", "user.name=PiStudio E2E", "-c", "user.email=pistudio-test@example.invalid", ...args,
   ], { env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: gitConfig }, timeout: 10_000, stdio: "pipe" });
   git("init", "-q", "-b", "main");
   git("commit", "--allow-empty", "-qm", "fixture");

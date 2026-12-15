@@ -26,7 +26,7 @@ Object.defineProperty(window, "localStorage", { configurable: true, get: () => s
 
 const json = (body) => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
 const settle = async () => { for (let index = 0; index < 10; index++) await new Promise((resolve) => setImmediate(resolve)); };
-const storedText = () => JSON.parse(values.get("pi-web:draft:E") ?? "null")?.text ?? null;
+const storedText = () => JSON.parse(values.get("pistudio:draft:E") ?? "null")?.text ?? null;
 
 test("a pending history edit keeps the session's draft out of storage until it is cancelled", async () => {
   globalThis.EventSource = class {

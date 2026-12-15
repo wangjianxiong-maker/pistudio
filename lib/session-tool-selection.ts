@@ -3,7 +3,7 @@ import { PRESET_FULL } from "./tool-presets";
 import type { SessionEntry } from "./types";
 import { refusal } from "./errors";
 
-export const TOOL_SELECTION_TYPE = "pi-web:tool-selection";
+export const TOOL_SELECTION_TYPE = "pistudio:tool-selection";
 
 export interface SessionToolSelectionData {
   version: 1;

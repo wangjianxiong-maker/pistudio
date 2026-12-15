@@ -31,7 +31,7 @@ export async function deleteFileEntry(source: string): Promise<void> {
  * tells it from a file or text from another app: its path, and the @ mention
  * the composer inserts when it lands there.
  */
-export const FILE_ENTRY_DRAG_MIME = "application/x-pi-web-file";
+export const FILE_ENTRY_DRAG_MIME = "application/x-pistudio-file";
 
 export function fileEntryDragData(path: string, mention: string): string {
   return JSON.stringify({ path, mention });

@@ -1,7 +1,7 @@
 // pi-tic-tac-toe: a board a command opens and keeps open while the agent plays, written as
-// Pi Web's ADR 0008 describes for a command's web card. The pi CLI loads this file as it is
-// and shows the TUI board; Pi Web draws web/board.ts in a right-panel tab instead, and the
-// pi-web/v1 message below is the only part of it that knows about Pi Web.
+// PiStudio's ADR 0008 describes for a command's web card. The pi CLI loads this file as it is
+// and shows the TUI board; PiStudio draws web/board.ts in a right-panel tab instead, and the
+// pistudio/v1 message below is the only part of it that knows about PiStudio.
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
@@ -68,9 +68,9 @@ export default function ticTacToe(pi: ExtensionAPI) {
       }
       await ctx.ui.custom<void>((tui, theme, _keybindings, done) => {
         redraw = () => tui.requestRender();
-        // Pi Web: draw this request with web/board.ts, in a right-panel tab, from the game's state.
+        // PiStudio: draw this request with web/board.ts, in a right-panel tab, from the game's state.
         // Sent before the factory's first await.
-        pi.events.emit("pi-web/v1/claim-ui", {
+        pi.events.emit("pistudio/v1/claim-ui", {
           entry: "./web/board.ts",
           placement: "panel",
           props: state,

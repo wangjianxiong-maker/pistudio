@@ -6,7 +6,7 @@
 import { isRecord } from "./is-record";
 import type { SessionReferenceTarget } from "./session-reference-target";
 
-export const SESSION_DRAG_MIME = "application/x-pi-web-session";
+export const SESSION_DRAG_MIME = "application/x-pistudio-session";
 
 /** The drag payload for a row: what the chip needs, nothing that could go stale. */
 export function sessionDragData(target: SessionReferenceTarget): string {

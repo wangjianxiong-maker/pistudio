@@ -110,8 +110,7 @@ export async function sendDraft(composer: SendComposer): Promise<void> {
   onAudioUnlock?.();
   const builtinAllowed = !isStreaming || offersBuiltinSlashCommandWhileStreaming(msg);
   if (builtinAllowed && await runBuiltinCommand(msg)) return;
-  // A `!` command runs beside the run, as in pi's TUI; anything else queues.
-  if (isStreaming && !(msg.startsWith("!") && !attachedImages.length)) return;
+  if (isStreaming) return;
   clearInput();
   // The chips become `[title](#session:id)` tokens at the end of the message,
   // the one form the server expands (lib/session-reference.ts).
@@ -137,11 +136,6 @@ export function queueDraft(mode: "steer" | "followup", composer: QueueComposer):
   // A steer or follow-up carries the chips too: clearInput() drops them.
   const msg = withSessionReferences(text, attachedReferencesRef.current);
   if (!msg && !attachedImages.length) return;
-  if (text.startsWith("!") && !attachedImages.length) {
-    // A shell command is never steered into the run as text.
-    void handleSend();
-    return;
-  }
   onAudioUnlock?.();
   const images = attachedImages.length ? attachedImages : undefined;
   const queue = () => {

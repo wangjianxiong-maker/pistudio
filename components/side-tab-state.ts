@@ -12,7 +12,7 @@ export interface SideTabsState {
   open: boolean;
 }
 
-export const sideTabsKey = (rootSessionId: string) => `pi-web:side-tabs:${rootSessionId}`;
+export const sideTabsKey = (rootSessionId: string) => `pistudio:side-tabs:${rootSessionId}`;
 
 /** A saved state with one more side tab, active and shown: what returning to its main session restores. */
 export function appendSideTab(raw: string | null, sessionId: string, label: string): string {

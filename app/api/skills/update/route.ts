@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { runNpx } from "@/lib/npx";
 import type { SkillInstallScope } from "@/lib/api-types";
 import { buildSkillUpdateArgs } from "@/lib/skill-updates";
-import { loadSkillsWithInstallInfo } from "@/lib/skills-service";
+import { loadGlobalSkillsWithInstallInfo, loadSkillsWithInstallInfo } from "@/lib/skills-service";
 import { getAllowedFileRoots, isExistingFilePathAllowed } from "@/lib/file-access";
 
 export const dynamic = "force-dynamic";
@@ -19,15 +19,20 @@ export async function POST(req: Request) {
     const scope = body.scope === "global" || body.scope === "project"
       ? body.scope as SkillInstallScope
       : undefined;
-    if (!cwd || !pkg || !scope) {
+    const isUserGlobalOnly = scope === "global" && !cwd;
+    if ((!isUserGlobalOnly && !cwd) || !pkg || !scope) {
       return NextResponse.json({ error: "cwd, package, and scope are required" }, { status: 400 });
     }
-    const allowedRoots = await getAllowedFileRoots();
-    if (!isExistingFilePathAllowed(cwd, allowedRoots)) {
-      return NextResponse.json({ error: "Access denied" }, { status: 403 });
+    if (!isUserGlobalOnly) {
+      const allowedRoots = await getAllowedFileRoots();
+      if (!isExistingFilePathAllowed(cwd, allowedRoots)) {
+        return NextResponse.json({ error: "Access denied" }, { status: 403 });
+      }
     }
 
-    const { skills } = await loadSkillsWithInstallInfo(cwd);
+    const { skills } = isUserGlobalOnly
+      ? await loadGlobalSkillsWithInstallInfo()
+      : await loadSkillsWithInstallInfo(cwd);
     const skill = skills.find(
       (item) => item.install?.package === pkg && item.install.scope === scope,
     );
@@ -43,7 +48,9 @@ export async function POST(req: Request) {
       cwd: scope === "project" ? cwd : undefined,
     });
 
-    const refreshed = await loadSkillsWithInstallInfo(cwd);
+    const refreshed = isUserGlobalOnly
+      ? await loadGlobalSkillsWithInstallInfo()
+      : await loadSkillsWithInstallInfo(cwd);
     const updatedSkill = refreshed.skills.find(
       (item) => item.install?.package === pkg && item.install.scope === scope,
     );

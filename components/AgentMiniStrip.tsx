@@ -25,7 +25,7 @@ interface Props {
 const LOCK_FOCUS_KEY = "\0lock";
 
 /**
- * One row under the chat toolbar while the main chat shows a subagent or a side chat (#1658):
+ * One row above the composer while the main chat shows a subagent or a side chat (#1658):
  * the way back to the main agent and every other member, so typing into a child never looks
  * like talking to the parent. The Agents button swaps it for the full switcher and back. The
  * lock at its right end (the minimap's padlock) keeps it on the main agent as well.
@@ -72,8 +72,8 @@ export function AgentMiniStrip({ rootSession, members, selectedSessionId, runnin
         height: 34,
         // The right padding sits outside the scroller, so the current chip kept in view never touches the edge.
         padding: "0 8px",
-        background: "var(--bg-panel)",
-        borderBottom: "1px solid var(--border)",
+        width: "100%",
+        minWidth: 0,
         flexShrink: 0,
       }}
     >

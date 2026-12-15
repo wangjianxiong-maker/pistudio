@@ -1,8 +1,8 @@
 import type { Metadata, Viewport } from "next";
-import { Noto_Sans_Mono } from "next/font/google";
 import { PwaRegistration } from "@/components/PwaRegistration";
 import { THEME_INIT_SCRIPT } from "@/lib/theme";
 import "katex/dist/katex.min.css";
+import "@fontsource-variable/noto-sans-mono";
 import "./globals.css";
 import "./settings.css";
 import "./sidebar.css";
@@ -10,19 +10,18 @@ import "./sidebar-menu.css";
 import "./debug-panel.css";
 import "./system-panels.css";
 import "./session-info.css";
-
-const notoSansMono = Noto_Sans_Mono({
-  subsets: ["latin", "cyrillic"],
-  variable: "--font-noto-mono",
-  display: "swap",
-});
+import "./model-selector.css";
 
 export const metadata: Metadata = {
-  title: "Pi Web",
-  description: "Pi Web interface for the pi coding agent",
-  applicationName: "Pi Web",
+  title: "PiStudio",
+  description: "PiStudio — Web workspace for the pi coding agent",
+  applicationName: "PiStudio",
   icons: {
     icon: [
+      {
+        url: "/icons/icon.svg",
+        type: "image/svg+xml",
+      },
       {
         url: "/icons/icon-192.png",
         sizes: "192x192",
@@ -40,7 +39,7 @@ export const metadata: Metadata = {
   appleWebApp: {
     capable: true,
     statusBarStyle: "black-translucent",
-    title: "Pi Web",
+    title: "PiStudio",
   },
   formatDetection: {
     telephone: false,
@@ -64,7 +63,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en" translate="no" className={`${notoSansMono.variable} notranslate`} suppressHydrationWarning>
+    <html lang="en" translate="no" className="notranslate" suppressHydrationWarning>
       <head>
         <link rel="manifest" href="/manifest.webmanifest" crossOrigin="use-credentials" />
         <meta name="google" content="notranslate" />

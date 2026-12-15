@@ -1,6 +1,6 @@
 "use client";
 
-import type { AgentWireEvent } from "@/lib/agent-events";
+import type { AgentWireEvent, McpAppOpenEvent } from "@/lib/agent-events";
 import { useExtensionUi, type ExtensionUiDialogRequest } from "./useExtensionUi";
 import { useNoticeQueue } from "./useNoticeQueue";
 import { useSessionEventStream, type EventStreamGraceCheck } from "./useSessionEventStream";
@@ -31,7 +31,6 @@ import {
 } from "@/lib/session-view-cache";
 import { sessionViewReadUrl, snapshotOfSessionRead } from "@/lib/session-view-prefetch";
 import { clearDraft, getDraft, holdStoredDraft, parkedNewSessionDraftKey, rekeyDraft, restoreDraftSubmission, setDraft, type ChatDraft } from "@/lib/draft-store";
-import { getPreferredToolPreset, setPreferredToolPreset } from "@/lib/tool-preset-preference";
 import { CONFIGURED_TOOL_PRESET, getPresetFromToolNames, getToolNamesForPreset, type ToolEntry, type ToolPreset } from "@/lib/tool-presets";
 import type { SessionStatsInfo } from "@/lib/pi-types";
 import { mergeSessionStats, type SessionFileStats } from "@/lib/session-stats";
@@ -106,10 +105,11 @@ type AgentStateResponse = {
   autoCompactionEnabled?: boolean;
   extensionStatuses?: ExtensionStatusItem[];
   extensionWidgets?: ExtensionWidgetItem[];
-  queuedMessages?: { steering?: string[]; followUp?: string[] } | null;
+  queuedMessages?: Partial<QueuedMessages> | null;
 };
 
 export interface QueuedMessages {
+  queueRevision?: string;
   steering: string[];
   followUp: string[];
 }
@@ -126,8 +126,8 @@ function countUserMessages(messages: readonly AgentMessage[], key: string): numb
   ), 0);
 }
 
-function normalizeQueuedMessages(q?: { steering?: string[]; followUp?: string[] } | null): QueuedMessages {
-  return { steering: q?.steering ?? [], followUp: q?.followUp ?? [] };
+function normalizeQueuedMessages(q?: Partial<QueuedMessages> | null): QueuedMessages {
+  return { steering: q?.steering ?? [], followUp: q?.followUp ?? [], queueRevision: q?.queueRevision };
 }
 
 export type AgentPhase =
@@ -194,6 +194,9 @@ export interface UseAgentSessionOptions {
   onAgentEnd?: (end: AgentEndInfo) => void;
   /** An extension's `ctx.shutdown()` ended this session's runtime, as pi quits. Its file may remain. */
   onSessionEnded?: (sessionId: string) => void;
+  onMcpAppOpen?: (sessionId: string, event: McpAppOpenEvent) => void;
+  getActivePanel?: (sessionId: string) => { server: string; path?: string } | undefined;
+  getActiveDiagram?: (sessionId: string) => string | undefined;
   /** A top-level tool call finished; the files it touched may have changed. */
   onToolEnd?: (toolName: string) => void;
   onAttentionNeeded?: (request: BlockingExtensionUiRequest) => void;
@@ -269,7 +272,8 @@ export interface ChatInputHandle {
   setText: (text: string) => void;
   pasteText: (text: string) => void;
   insertIfEmpty: (content: string) => void;
-  replaceMessage: (message: UserMessage) => void;
+  replaceMessage: (message: UserMessage, options?: { force?: boolean }) => void;
+  clear?: () => void;
   prependText: (text: string) => void;
   addImages: (files: File[]) => void;
   rekeyDraft: (previousKey: string, nextKey: string) => void;
@@ -326,7 +330,7 @@ type SessionLoad =
 
 export function useAgentSession(opts: UseAgentSessionOptions) {
   const {
-    session, newSessionCwd, newSessionDraftKey, onAgentEnd, onSessionEnded, onToolEnd, onAttentionNeeded, onSessionCreated, onSessionForked, onSideSession,
+    session, newSessionCwd, newSessionDraftKey, onAgentEnd, onSessionEnded, onToolEnd, onMcpAppOpen, getActivePanel, getActiveDiagram, onAttentionNeeded, onSessionCreated, onSessionForked, onSideSession,
     modelsRefreshKey, onBranchDataChange, onSystemPromptChange, onSystemToolsChange, onSystemInfoLoaderChange, onSessionStatsPanelOpen,
     onOpenSettings, onDebugSnapshotReaderChange, onPromptSent, onStreamOutput,
   } = opts;
@@ -407,6 +411,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   /** The session read under way when a `!` result was held for the run's end (`PendingBash`). */
   const deferredBashReadSeqRef = useRef(0);
   const bashRecoveryIdRef = useRef(0);
+  const seenMcpAppCalls = useRef(new Set<string>());
   const handleAgentEventRef = useRef<((event: AgentWireEvent) => void) | null>(null);
   const executeBashRef = useRef<(command: string, excludeFromContext: boolean) => Promise<void> | undefined>(undefined);
   const handleNavigateRef = useRef<((entryId: string) => Promise<boolean>) | undefined>(undefined);
@@ -447,7 +452,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     modelNames, modelList, modelError, modelsMissingCwd, modelScopeWarnings, isModelScopeActive, allModelList,
     modelThinkingLevels, modelThinkingLevelMaps, newSessionModel, newSessionThinkingLevel,
     newSessionDefaultModel, savedDefaultThinkingLevel, currentModel, displayModel, displayThinkingLevel, modelSwitching,
-    newSessionModelOverrideRef, thinkingLevelOverrideRef,
+    newSessionModelOverrideRef, thinkingLevelOverrideRef, modelPreferenceLoadRef,
     setPendingModel, syncLiveModel, applySessionRead, applyNewSessionStartState,
     loadModels, loadAllModels, handleModelChange, handleSetDefaultModel, handleThinkingLevelChange, handleSetDefaultThinkingLevel,
   } = useSessionModels({
@@ -542,13 +547,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   });
 
   const setToolPresetState = opts.setToolPreset ?? setToolPreset;
-  const existingSessionId = session?.id;
-
-  useLayoutEffect(() => {
-    if (!existingSessionId && (!isNew || sessionIdRef.current)) return;
-    setToolPresetState(getPreferredToolPreset());
-  }, [existingSessionId, isNew, setToolPresetState]);
-
   const composerDraftKey = session?.id ?? newSessionDraftKey ?? undefined;
 
   const resolveComposerDraftKey = useCallback((key: string | undefined) => {
@@ -598,10 +596,13 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   }, [session?.id]);
   const handleEditContent = useCallback((message: UserMessage, entryId: string) => {
     if (!session?.id) return;
-    opts.chatInputRef?.current?.replaceMessage(message);
+    opts.chatInputRef?.current?.replaceMessage(message, { force: true });
     setEdit(entryId);
   }, [opts.chatInputRef, session?.id, setEdit]);
-  const cancelEdit = useCallback(() => setEdit(null), [setEdit]);
+  const cancelEdit = useCallback(() => {
+    setEdit(null);
+    opts.chatInputRef?.current?.clear?.();
+  }, [opts.chatInputRef, setEdit]);
 
   const sessionStats = useMemo(() => {
     // Active time is a monotone sum over the session's entries, so of the two
@@ -908,22 +909,22 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     if (ensuringNewSessionRef.current) return ensuringNewSessionRef.current;
 
     const promise = (async () => {
+      // A quick first send must also use the browser pick once the folder confirms it.
+      if (!newSessionModelOverrideRef.current && modelPreferenceLoadRef.current) await modelPreferenceLoadRef.current;
       // Only send explicit user overrides. The server resolves the current
       // enabledModels scope atomically with AgentSession construction.
       const selectedModel = newSessionModelOverrideRef.current;
       const selectedThinkingLevel = thinkingLevelOverrideRef.current;
       if (selectedModel) setPendingModel(selectedModel);
-      // Undefined means the user never overrode the loadout: omit the field entirely
-      // so pi resolves settings.json defaultTools instead of being pinned to ours (#700).
-      const toolNames = getToolNamesForPreset(toolPreset);
-      sessionToolsPinnedRef.current = toolNames !== undefined;
+      // Leave toolNames absent so the server resolves defaultTools, even for a
+      // browser that still has a legacy composer preset in local storage.
+      sessionToolsPinnedRef.current = false;
       const res = await fetch("/api/agent/new", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           cwd: newSessionCwd,
           type: "ensure_session",
-          ...(toolNames !== undefined ? { toolNames } : {}),
           ...(selectedModel ? { provider: selectedModel.provider, modelId: selectedModel.modelId } : {}),
           ...(selectedThinkingLevel
             ? { thinkingLevel: selectedThinkingLevel }
@@ -956,7 +957,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     } finally {
       ensuringNewSessionRef.current = null;
     }
-  }, [applyNewSessionStartState, isNew, newSessionCwd, toolPreset, newSessionModelOverrideRef, setPendingModel, thinkingLevelOverrideRef]);
+  }, [applyNewSessionStartState, isNew, modelPreferenceLoadRef, newSessionCwd, newSessionModelOverrideRef, setPendingModel, thinkingLevelOverrideRef]);
 
   // Opening the System or Tools panel may initialize an otherwise dormant
   // session. This is deliberately a non-prompt command: it creates no message
@@ -1697,6 +1698,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       case "queue_update":
         markPromptLanded();
         setQueuedMessages({
+          queueRevision: event.queueRevision,
           steering: [...event.steering],
           followUp: [...event.followUp],
         });
@@ -1745,6 +1747,12 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         ));
         break;
       }
+      case "mcp_app_open":
+        if (sessionIdRef.current && !seenMcpAppCalls.current.has(event.toolCallId)) {
+          seenMcpAppCalls.current.add(event.toolCallId);
+          onMcpAppOpen?.(sessionIdRef.current, event);
+        }
+        break;
       case "editor_paste":
         if (typeof event.text === "string") opts.chatInputRef?.current?.pasteText(stripAnsi(event.text));
         break;
@@ -1755,13 +1763,15 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         removeExtensionDialog(event.id);
         break;
     }
-  }, [addNotice, applyExtensionDisplays, applyLiveUsage, cancelEventStreamGrace, closeEvents, dispatch, extensionUiConnected, handleExtensionUiRequest, loadSession, markPromptLanded, notifyPromptStage, onAgentEnd, onSessionEnded, onToolEnd, opts.chatInputRef, onStreamOutput, refreshContextUsage, removeExtensionDialog, scheduleEventStreamClose, settleUiStage, syncLiveModel]);
+  }, [addNotice, applyExtensionDisplays, applyLiveUsage, cancelEventStreamGrace, closeEvents, dispatch, extensionUiConnected, handleExtensionUiRequest, loadSession, markPromptLanded, notifyPromptStage, onAgentEnd, onSessionEnded, onToolEnd, onMcpAppOpen, opts.chatInputRef, onStreamOutput, refreshContextUsage, removeExtensionDialog, scheduleEventStreamClose, settleUiStage, syncLiveModel]);
   handleAgentEventRef.current = handleAgentEvent;
 
   const handleSend = useCallback(async (message: string, images?: AttachedImage[]) => {
     const trimmedMessage = message.trim();
     if (!trimmedMessage && !images?.length) return;
-    const isBashCommand = !images?.length && trimmedMessage.startsWith("!");
+    const activePanel = sessionIdRef.current ? getActivePanel?.(sessionIdRef.current) : undefined;
+    const activeDiagramId = sessionIdRef.current ? getActiveDiagram?.(sessionIdRef.current) : undefined;
+    const isBashCommand = false;
     // A `!` command may run beside a run, as in pi's TUI; one at a time.
     if (bashRunningRef.current || (agentRunningRef.current && !isBashCommand)) {
       // pi's TUI says why a second command waits.
@@ -1811,9 +1821,13 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     const savedViewIds = entryIdsRef.current;
     const lastEntryIdAtSend = savedViewIds.at(-1) ?? null;
     const sameTextAfterSend = countUserMessages(messagesRef.current.slice(savedViewIds.length), userKey);
-    setMessages((prev) => [...prev, userMsg]);
-    optimisticUserMessageKeyRef.current = userKey;
-    optimisticUserMessageRef.current = userMsg;
+    // Registered extension commands run through pi's prompt dispatcher. Their
+    // own output is the UI. Only a real message gets an optimistic bubble.
+    const extensionCommand = isSlashCommandPrompt && slashCommandsRef.current.some(c =>
+      c.source === "extension" && trimmedMessage.split(/\s/, 1)[0] === `/${c.name}`);
+    if (!extensionCommand) setMessages((prev) => [...prev, userMsg]);
+    optimisticUserMessageKeyRef.current = extensionCommand ? null : userKey;
+    optimisticUserMessageRef.current = extensionCommand ? null : userMsg;
     promptRunIdRef.current = promptRunId;
     agentRunningRef.current = true;
     setAgentRunning(true);
@@ -1861,6 +1875,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         const queuedAck = await sendAgentCommand<{ queued?: boolean }>(sid, {
           type: "prompt",
           message,
+          ...(activePanel ? { activePanel } : {}),
+          ...(activeDiagramId ? { activeDiagramId } : {}),
           ...(piImages?.length ? { images: piImages } : {}),
         });
         if (queuedAck?.queued) dropOptimisticUserMessage();
@@ -1872,6 +1888,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         const queuedAck = await sendAgentCommand<{ queued?: boolean }>(session.id, {
           type: "prompt",
           message,
+          ...(activePanel ? { activePanel } : {}),
+          ...(activeDiagramId ? { activeDiagramId } : {}),
           ...(piImages?.length ? { images: piImages } : {}),
         });
         if (queuedAck?.queued) dropOptimisticUserMessage();
@@ -1931,7 +1949,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       setAgentPhase(null);
       dispatch({ type: "end" });
     }
-  }, [isNew, newSessionCwd, newSessionModel, session, ensureNewSession, ensureEventsConnected, promoteNewSession, waitForPromptSettlement, addNotice, releaseUnconfirmedSend, cancelEventStreamGrace, closeEvents, composerDraftKey, dispatch, reconcileAgentState, restoreSubmission, editEntryId, setEdit, translate, setPendingModel, onPromptSent]);
+  }, [isNew, newSessionCwd, newSessionModel, session, ensureNewSession, ensureEventsConnected, promoteNewSession, waitForPromptSettlement, addNotice, releaseUnconfirmedSend, cancelEventStreamGrace, closeEvents, composerDraftKey, dispatch, reconcileAgentState, restoreSubmission, editEntryId, setEdit, translate, setPendingModel, onPromptSent, getActivePanel, getActiveDiagram]);
 
   const executeBash = useCallback(async (command: string, excludeFromContext: boolean) => {
     if (bashRunningRef.current) return;
@@ -2389,6 +2407,16 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     }
   }, []);
 
+  const handlePromoteFollowUp = useCallback(async (index: number, queueRevision: string) => {
+    const sid = sessionIdRef.current;
+    if (!sid) return;
+    try {
+      await sendAgentCommand(sid, { type: "promote_follow_up", index, queueRevision });
+    } catch (error) {
+      if (sessionIdRef.current === sid) addNotice({ type: "error", message: error instanceof Error ? error.message : "无法引导这条消息" });
+    }
+  }, [addNotice]);
+
   const handleRecallQueue = useCallback(async () => {
     const sid = sessionIdRef.current;
     if (!sid) return;
@@ -2406,7 +2434,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
 
   const handleToolPresetChange = useCallback(async (preset: ToolPreset) => {
     const toolNames = getToolNamesForPreset(preset);
-    setPreferredToolPreset(preset);
     setToolPresetState(preset);
     const sid = sessionIdRef.current ?? await ensuringNewSessionRef.current;
     if (!sid) {
@@ -2650,7 +2677,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     handleSend, handleAbort, startSideChat, handleFork, forkIntoCwd, handleNavigate, handleModelChange,
     handleCompact, handleSteer, handleFollowUp, handlePromptWithStreamingBehavior, handleAbortCompaction,
     dismissCompactError,
-    handleRecallQueue,
+    handleRecallQueue, handlePromoteFollowUp,
     handleBuiltinSlashCommand,
     handleEditContent,
     // Present only while a history edit is pending.
@@ -2658,7 +2685,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     addNotice,
     setNoticePaused,
     handleToolPresetChange, handleThinkingLevelChange, handleSetDefaultModel, handleSetDefaultThinkingLevel, loadTools, loadSlashCommands, requestArgumentCompletions, loadAllModels, setActiveLeafId, setData, setMessages, loadContext,
-    dispatch, setAgentRunning, setForkingEntryId,
+    dispatch, setAgentRunning, setForkingEntryId, ensureNewSession,
     bashRunning, pendingBash,
     // Subscriptions
     handleAgentEventRef,

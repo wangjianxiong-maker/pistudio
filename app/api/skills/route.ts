@@ -1,21 +1,25 @@
 import { NextResponse } from "next/server";
 import { existsSync, readFileSync, writeFileSync } from "fs";
 import type { SkillInfo, SkillToggleResult } from "@/lib/api-types";
-import { loadSkillsWithInstallInfo } from "@/lib/skills-service";
+import { loadGlobalSkillsWithInstallInfo, loadSkillsWithInstallInfo } from "@/lib/skills-service";
 import { setDisableModelInvocation } from "@/lib/skill-frontmatter";
 import { cwdAccessRefusal } from "@/lib/file-access";
 import { errorCode, errorMessage } from "@/lib/errors";
 
 export const dynamic = "force-dynamic";
 
-// GET /api/skills?cwd=<path>
+// GET /api/skills?cwd=<path> or GET /api/skills?scope=user
 // Uses DefaultResourceLoader (same logic as AgentSession startup) so settings.json
 // skill paths, package skills, and .agents/skills directories are all included.
 export async function GET(req: Request) {
   const { searchParams } = new URL(req.url);
+  const scope = searchParams.get("scope");
   const cwd = searchParams.get("cwd") ?? "";
 
   try {
+    if (scope === "user" && !cwd) {
+      return NextResponse.json(await loadGlobalSkillsWithInstallInfo());
+    }
     const refused = await cwdAccessRefusal(cwd);
     if (refused) return refused;
     return NextResponse.json(await loadSkillsWithInstallInfo(cwd));
@@ -66,25 +70,33 @@ export async function PATCH(req: Request) {
   try {
     const body = await req.json() as {
       cwd?: unknown;
+      scope?: unknown;
       filePath?: unknown;
       filePaths?: unknown;
       disableModelInvocation?: unknown;
     };
-    const { cwd, filePath, filePaths, disableModelInvocation } = body;
-    if (cwd !== undefined && typeof cwd !== "string") {
+    const { cwd, scope, filePath, filePaths, disableModelInvocation } = body;
+    const isUserOnly = scope === "user" && (cwd === undefined || cwd === null || cwd === "");
+    if (!isUserOnly && cwd !== undefined && typeof cwd !== "string") {
       return NextResponse.json({ error: "cwd must be a path" }, { status: 400 });
     }
     if (typeof disableModelInvocation !== "boolean") {
       return NextResponse.json({ error: "disableModelInvocation must be a boolean" }, { status: 400 });
     }
 
+    const loadAllowedSkills = async () => {
+      if (isUserOnly) return { refused: null as NextResponse | null, skills: (await loadGlobalSkillsWithInstallInfo()).skills };
+      const refusedCwd = await cwdAccessRefusal(cwd as string | undefined);
+      if (refusedCwd) return { refused: refusedCwd, skills: [] as SkillInfo[] };
+      return { refused: null as NextResponse | null, skills: (await loadSkillsWithInstallInfo(cwd as string)).skills };
+    };
+
     if (filePaths !== undefined) {
       if (!Array.isArray(filePaths) || !filePaths.every((item) => typeof item === "string" && item)) {
         return NextResponse.json({ error: "filePaths must be a list of paths" }, { status: 400 });
       }
-      const refusedCwd = await cwdAccessRefusal(cwd);
+      const { refused: refusedCwd, skills } = await loadAllowedSkills();
       if (refusedCwd) return refusedCwd;
-      const { skills } = await loadSkillsWithInstallInfo(cwd!);
       const results: SkillToggleResult[] = [];
       for (const target of new Set(filePaths as string[])) {
         try {
@@ -100,9 +112,8 @@ export async function PATCH(req: Request) {
     }
 
     if (typeof filePath !== "string" || !filePath) return NextResponse.json({ error: "filePath required" }, { status: 400 });
-    const refusedCwd = await cwdAccessRefusal(cwd);
+    const { refused: refusedCwd, skills } = await loadAllowedSkills();
     if (refusedCwd) return refusedCwd;
-    const { skills } = await loadSkillsWithInstallInfo(cwd!);
     const refused = toggleSkillFile(filePath, disableModelInvocation, skills);
     if (refused) {
       const { status, ...answer } = refused;

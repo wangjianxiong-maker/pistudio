@@ -11,7 +11,7 @@ The file viewer is read-only, and CONTRIBUTING.md lists "editing file
 contents" as out of scope: "Editing is left to the agent or to your own
 editor." The request keeps coming back regardless: issues #206, #1142 and
 #1571, pull requests #464, #801 (Markdown only), #899 (file management with
-editing) and #1096 (CodeMirror). Each was declined as turning Pi Web into an
+editing) and #1096 (CodeMirror). Each was declined as turning PiStudio into an
 IDE.
 
 The reasoning behind the rule was that a stronger agent makes manual editing
@@ -25,7 +25,7 @@ small corrections there are. A stronger model does not shrink this cost.
 
 The two answers the rule gives cover the desk, not the rest:
 
-- **Your own editor** needs the machine in front of you. Pi Web's reason to
+- **Your own editor** needs the machine in front of you. PiStudio's reason to
   exist next to the TUI is the other case: LAN access with a password, a phone
   or tablet, the PWA. There, no editor is at hand.
 - **The built-in terminal** runs `vim` or `nano`, which work at a keyboard and
@@ -39,7 +39,7 @@ Two facts make a narrow editor cheap to admit:
   kind of write through the same checks, so the security boundary does not
   move.
 - pi serializes its own `edit` and `write` tools per file with
-  `withFileMutationQueue()`, which the SDK exports. Pi Web runs AgentSessions
+  `withFileMutationQueue()`, which the SDK exports. PiStudio runs AgentSessions
   in-process, so a save can queue behind, or ahead of, an agent's write to the
   same file instead of interleaving with it.
 
@@ -171,7 +171,7 @@ becomes: "an editor beyond in-place text editing (ADR 0009)".
 ## Alternatives considered
 
 - **Keep the viewer read-only; the agent or the terminal edits.** Rejected for
-  the reason above: it leaves the remote and mobile case, which is Pi Web's own,
+  the reason above: it leaves the remote and mobile case, which is PiStudio's own,
   with no usable path for a one-line change.
 - **CodeMirror (#1096).** A better desktop editor, but a heavy dependency, a
   second input model on phones, and an open door to the features this ADR

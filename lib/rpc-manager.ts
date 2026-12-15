@@ -2,6 +2,7 @@ import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { createAgentSessionFromServices, createAgentSessionServices, createEventBus, getAgentDir, initTheme, SessionManager, SettingsManager, type ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { randomUUID } from "crypto";
 import { existsSync } from "fs";
+import { goalInstructions } from "./goal-instructions";
 import { llamaCppExtension } from "./pi-sdk-internals";
 import { resolveVisibleModels, selectInitialModelScope } from "./model-scope";
 import { findDeferredModel, findDeferredStartupModel, rememberProviderModels } from "./deferred-provider-models";
@@ -14,6 +15,12 @@ import {
 import { cacheSessionPath, catalogFirstMessage, getLatestModelChange, invalidateSessionListCache, invalidateSessionPathCache, resolveSessionPath } from "./session-reader";
 import { realPathOrResolved } from "./paths";
 import { getProjectTrustStatus, projectTrustReloadOptions } from "./project-trust";
+import {
+  createClaudePluginResourceOverrides,
+  getWorkspaceAdditionalPluginResourcePaths,
+  type ClaudePluginConfigScope,
+  type ClaudePluginScope,
+} from "./claude-plugins";
 import { notifySessionComplete } from "./web-push";
 import type {
   SessionEntry,
@@ -24,7 +31,7 @@ import type {
 import { WebPluginHost } from "./web-plugins";
 import {
   createSubagentExtension,
-  preferPiWebSubagentExtension,
+  preferPiStudioSubagentExtension,
 } from "./subagent-extension";
 import {
   listSubagentProfiles,
@@ -49,7 +56,7 @@ import { isBuiltInSubagentsEnabled } from "./subagent-settings";
 import { resolveShellTools } from "./powershell-settings";
 import { CHAT_ONLY_RESOURCE_LOADER_OPTIONS, contextFilesSystemPrompt } from "./chat-only";
 import { createExactSystemPromptExtension } from "./exact-system-prompt";
-import { createPiWebBuiltinExtensions, createSubagentCodemodeExtension, createSubagentMcpExtensions } from "./builtin-extensions";
+import { createPiStudioBuiltinExtensions, createSubagentCodemodeExtension, createSubagentMcpExtensions } from "./builtin-extensions";
 import type { DebugMcpHost, DebugSessionLifecycle, DebugWrapperSnapshot } from "./debug-types";
 import { createReadOnlyMcpPolicyExtension, createSubagentMcpPolicyExtension } from "./mcp-read-only-policy";
 import { createSubagentSkillsBinding } from "./subagent-skills";
@@ -213,7 +220,7 @@ function closingRpcSessionWait(sessionId: string): Promise<void> | null {
     // shutdown() bounds the binding wait and then the session_shutdown hooks, each by the deadline.
     entry.promise = closing.waitUntilDisposed(2 * SESSION_SHUTDOWN_DEADLINE_MS + CLOSING_SESSION_WAIT_MARGIN_MS)
       .then((disposed) => {
-        if (!disposed) console.warn(`[pi-web] session ${sessionId} is still shutting down; starting it again anyway`);
+        if (!disposed) console.warn(`[pistudio] session ${sessionId} is still shutting down; starting it again anyway`);
       })
       .finally(() => { entry.done = true; });
     closingSessionWaits.set(closing, entry);
@@ -479,7 +486,10 @@ export function getRpcSessionInfos(options: { includeTransient?: boolean } = {})
       created,
       modified: new Date(lastActivityMs).toISOString(),
       messageCount: messages.length,
-      firstMessage: catalogFirstMessage(firstUserMessage ? runtimeMessageText(firstUserMessage) || "(no messages)" : "(no messages)"),
+      firstMessage: catalogFirstMessage(
+        firstUserMessage ? runtimeMessageText(firstUserMessage) || "(no messages)" : "(no messages)",
+        header?.cwd ?? session.cwd,
+      ),
       ...(subagent ? {
         parentSessionId: subagent.parentSessionId,
         relation: {
@@ -514,6 +524,65 @@ export async function destroyRpcSessionsForCwd(cwd: string): Promise<number> {
   );
   await Promise.all(sessions.map((session) => session.shutdown()));
   return sessions.length;
+}
+
+export interface SessionPluginReloadSummary {
+  reloadedIds: string[];
+  deferredIds: string[];
+  failed: Array<{ sessionId: string; error: string }>;
+}
+
+export async function reloadRpcSessionsForPluginScope(
+  scope: ClaudePluginScope | ClaudePluginConfigScope,
+  cwd?: string | null,
+): Promise<SessionPluginReloadSummary> {
+  const isWorkspace = scope === "project" || scope === "workspace";
+  const targetCwd = isWorkspace && cwd ? realPathOrResolved(cwd) : null;
+  const targets = Array.from(getRegistry().values()).filter((session) => {
+    if (typeof session.isAlive !== "function" || !session.isAlive()) return false;
+    if (isWorkspace) {
+      if (!targetCwd) return false;
+      return realPathOrResolved(session.cwd) === targetCwd;
+    }
+    return true;
+  });
+
+  const reloadedIds: string[] = [];
+  const deferredIds: string[] = [];
+  const failed: Array<{ sessionId: string; error: string }> = [];
+
+  await Promise.all(targets.map(async (session) => {
+    if (typeof session.scheduleResourceReload !== "function") return;
+    const outcome = await session.scheduleResourceReload();
+    if (outcome.status === "reloaded") reloadedIds.push(session.sessionId);
+    else if (outcome.status === "deferred") deferredIds.push(session.sessionId);
+    else if (outcome.status === "failed") {
+      failed.push({ sessionId: session.sessionId, error: outcome.error ?? "重载失败" });
+    }
+  }));
+
+  return { reloadedIds, deferredIds, failed };
+}
+
+export async function retryReloadRpcSessions(sessionIds: readonly string[]): Promise<SessionPluginReloadSummary> {
+  const reloadedIds: string[] = [];
+  const deferredIds: string[] = [];
+  const failed: Array<{ sessionId: string; error: string }> = [];
+  const registry = getRegistry();
+
+  await Promise.all([...new Set(sessionIds)].map(async (sessionId) => {
+    const session = registry.get(sessionId);
+    if (!session || typeof session.isAlive !== "function" || !session.isAlive()) return;
+    if (typeof session.scheduleResourceReload !== "function") return;
+    const outcome = await session.scheduleResourceReload();
+    if (outcome.status === "reloaded") reloadedIds.push(session.sessionId);
+    else if (outcome.status === "deferred") deferredIds.push(session.sessionId);
+    else if (outcome.status === "failed") {
+      failed.push({ sessionId: session.sessionId, error: outcome.error ?? "重载失败" });
+    }
+  }));
+
+  return { reloadedIds, deferredIds, failed };
 }
 
 export function getRunningRpcSessionIds(): string[] {
@@ -778,7 +847,7 @@ export async function startRpcSession(
       // Otherwise DO NOT pass a builtin-only allow-list: passing CODING_TOOL_NAMES
       // set allowedToolNames to coding builtins only, which filtered every
       // extension/package-provided tool (e.g. subagents, web access) out of the
-      // tool registry — so they were unavailable in Pi Web sessions even though the
+      // tool registry — so they were unavailable in PiStudio sessions even though the
       // `pi` CLI keeps them. Leaving the allow-list unset lets the SDK register all
       // tools (and activate extension tools); we narrow the ACTIVE set below.
       toolsOption = selectedToolNames.length === 0 ? [] : undefined;
@@ -819,7 +888,7 @@ export async function startRpcSession(
     // which MCP servers the session connects (ADR 0006).
     const builtins = subagentResources || chatOnly || sideChatTools
       ? undefined
-      : await createPiWebBuiltinExtensions({ agentDir });
+      : await createPiStudioBuiltinExtensions({ agentDir });
     const subagentCodemode = subagentResources?.codemode
       ? await createSubagentCodemodeExtension({
           agentDir,
@@ -855,6 +924,8 @@ export async function startRpcSession(
     ];
     const eventBus = createEventBus();
     const webPlugins = new WebPluginHost(eventBus);
+    const claudePluginOverrides = createClaudePluginResourceOverrides(sessionCwd, agentDir);
+    const workspaceAdditionalResources = getWorkspaceAdditionalPluginResourcePaths(sessionCwd, agentDir);
     const services = await createAgentSessionServices({
       cwd: sessionCwd,
       agentDir,
@@ -876,10 +947,12 @@ export async function startRpcSession(
         : chatOnly
           ? { ...CHAT_ONLY_RESOURCE_LOADER_OPTIONS, extensionFactories: [exactSystemPromptExtension] }
         : {
+            ...workspaceAdditionalResources,
             extensionFactories: [
               llamaCppExtension,
               ...(builtins?.extensions ?? []),
               createReadOnlyMcpPolicyExtension(),
+              ...(!sideChatTools ? [goalInstructions] : []),
               ...(sideChatTools
                 ? [createSideChatToolPolicyExtension(resolveShellTools(
                     sideExecutableToolNames(pinnedToolNames, sideSystemMessages),
@@ -897,9 +970,14 @@ export async function startRpcSession(
                 isBuiltInSubagentsEnabled,
               ),
             ],
-            extensionsOverride: (base) => preferUserPowerShellExtension(
-              preferUserBashExtension(preferPiWebSubagentExtension(base)),
+            extensionsOverride: (base) => claudePluginOverrides.filterExtensions(
+              preferUserPowerShellExtension(
+                preferUserBashExtension(preferPiStudioSubagentExtension(base)),
+              ),
             ),
+            skillsOverride: claudePluginOverrides.skillsOverride,
+            promptsOverride: claudePluginOverrides.promptsOverride,
+            themesOverride: claudePluginOverrides.themesOverride,
           }),
       },
       ...(trustReloadOptions ? { resourceLoaderReloadOptions: trustReloadOptions } : {}),
@@ -1005,7 +1083,7 @@ export async function startRpcSession(
     // A pinned selection replaces only the coding tools of the SDK's initial loadout, which
     // already holds the extension tools pi activates on registration and whatever
     // `defaultTools` names (such as `+codemode`), so installed extensions stay usable in
-    // Pi Web just like in the `pi` CLI.
+    // PiStudio just like in the `pi` CLI.
     if (!subagentResources && !chatOnly) {
       const initialToolNames = inner.getActiveToolNames();
       inner.setActiveToolsByName(
@@ -1026,7 +1104,7 @@ export async function startRpcSession(
       modelsJsonError: services.modelRuntime.getError(),
       extensions: services.resourceLoader.getExtensions(),
     });
-    for (const issue of startupIssues) console.warn(`[pi-web] session ${inner.sessionId}: ${issue.message}`);
+    for (const issue of startupIssues) console.warn(`[pistudio] session ${inner.sessionId}: ${issue.message}`);
     // pi's "Could not restore model X. Using Y" holds unless the deferred switch below reaches X.
     // Without any model (pi's placeholder) its text sends to /login, a TUI command, and the model
     // picker already says "No models".
@@ -1036,7 +1114,7 @@ export async function startRpcSession(
     const reportRestoreFallback = () => {
       if (!restoreFallback || restoreFallbackReported) return;
       restoreFallbackReported = true;
-      console.warn(`[pi-web] session ${inner.sessionId}: ${restoreFallback}`);
+      console.warn(`[pistudio] session ${inner.sessionId}: ${restoreFallback}`);
       wrapper.addStartupIssue({ type: "warning", message: restoreFallback });
     };
     // Inside the binding, not after it: a session_start dialog may hold the binding until the page
@@ -1052,7 +1130,7 @@ export async function startRpcSession(
           restored = true;
           if (target.thinkingLevel) await wrapper.send({ type: "set_thinking_level", level: target.thinkingLevel });
         } catch (error) {
-          console.error(`[pi-web] could not switch to ${target.provider}/${target.id}:`, error instanceof Error ? error.message : error);
+          console.error(`[pistudio] could not switch to ${target.provider}/${target.id}:`, error instanceof Error ? error.message : error);
         }
         if (!restored) reportRestoreFallback();
       }
@@ -1064,7 +1142,7 @@ export async function startRpcSession(
       chatOnly,
       onAgentRunComplete: (completedSessionId, sessionName) => {
         void notifySessionComplete(completedSessionId, sessionName).catch((error) => {
-          console.error("[pi-web] failed to send completion push:", error instanceof Error ? error.message : error);
+          console.error("[pistudio] failed to send completion push:", error instanceof Error ? error.message : error);
         });
       },
       suppressCompletionNotifications: Boolean(subagentResources) || isSideChat,

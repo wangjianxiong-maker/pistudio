@@ -16,18 +16,18 @@ const MINUTE = 60_000;
 // resets the session's one idle countdown, and the reply says what is under way there, so a
 // hidden page lets go of an idle stream and opens it again on activity (#1283).
 test("a lease renewal resets the idle countdown and reports what is under way, without starting a wrapper", async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), "pi-web-agent-lease-"));
+  const dir = await mkdtemp(join(tmpdir(), "pistudio-agent-lease-"));
   const previousDir = process.env.PI_CODING_AGENT_DIR;
-  const previousTimeout = process.env.PI_WEB_IDLE_TIMEOUT_MS;
+  const previousTimeout = process.env.PI_STUDIO_IDLE_TIMEOUT_MS;
   process.env.PI_CODING_AGENT_DIR = dir;
-  delete process.env.PI_WEB_IDLE_TIMEOUT_MS;
+  delete process.env.PI_STUDIO_IDLE_TIMEOUT_MS;
   let session;
   t.after(async () => {
     await session?.shutdown();
     if (previousDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
     else process.env.PI_CODING_AGENT_DIR = previousDir;
-    if (previousTimeout === undefined) delete process.env.PI_WEB_IDLE_TIMEOUT_MS;
-    else process.env.PI_WEB_IDLE_TIMEOUT_MS = previousTimeout;
+    if (previousTimeout === undefined) delete process.env.PI_STUDIO_IDLE_TIMEOUT_MS;
+    else process.env.PI_STUDIO_IDLE_TIMEOUT_MS = previousTimeout;
     await rm(dir, { recursive: true, force: true });
   });
   const cwd = join(dir, "project");
@@ -69,7 +69,7 @@ test("a lease renewal resets the idle countdown and reports what is under way, w
   );
   assert.ok(idle().nextCheckAt > armed.nextCheckAt);
   assert.deepEqual(session.getDebugSnapshot().lastCommand, commandBefore, "a renewal is not a command");
-  assert.equal(hasActiveSessionLivenessProvider({ sessionId: id }), false, "pi-web keeps no lease of its own");
+  assert.equal(hasActiveSessionLivenessProvider({ sessionId: id }), false, "pistudio keeps no lease of its own");
   assert.deepEqual(listRegisteredSessionLivenessProviders(), providersBefore);
 
   const unknown = "00000000-0000-4000-8000-000000000000";

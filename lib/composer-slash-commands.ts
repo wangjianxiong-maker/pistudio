@@ -1,8 +1,9 @@
 import type { MessageKey, Translate } from "@/lib/i18n/types";
 import type { SlashCommandInfo } from "@/hooks/useAgentSession";
+import { isGoalExtension } from "./goal-mode";
 import { isBareMcpCommand, isBuiltinMcpCommand } from "@/lib/mcp-command";
 
-// The composer's slash commands: pi-web's built-ins and when they run, and the
+// The composer's slash commands: pistudio's built-ins and when they run, and the
 // palette's filtering, grouping and ordering of every command it offers.
 
 export const TEXT_COLLATOR = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
@@ -53,6 +54,16 @@ export function offersBuiltinSlashCommandWhileStreaming(message: string): boolea
   return canRunBuiltinSlashCommandWhileStreaming(message) || isBareMcpCommand(message);
 }
 
+// Menu picks and keyboard activation share the same action. Tab always
+// completes text so commands with optional arguments remain accessible.
+export function slashSelection(command: SlashCommandPaletteItem, completeOnly = false) {
+  if (completeOnly) return "arguments";
+  if (isGoalExtension(command)) return "mode";
+  if (command.source === "builtin") return command.name === "name" ? "arguments" : "builtin";
+  if (isBuiltinMcpCommand(command)) return "builtin";
+  return command.source === "extension" ? "extension" : "arguments";
+}
+
 export function isExactSlashCommand(message: string, command: SlashCommandPaletteItem): boolean {
   return command.source === "builtin" && message.trim() === `/${command.name}`;
 }
@@ -62,12 +73,13 @@ export function isExactSlashCommand(message: string, command: SlashCommandPalett
  * than completing it to "/name ": a built-in typed in full (while a run
  * streams, only one that may run then), or a bare `/mcp` on pi's built-in
  * `/mcp`, which opens Settings › MCP at once, as it does before the command
- * list has loaded. Every other extension command still takes a second Enter.
+ * list has loaded. The installed pi-plan command also enters its mode on Enter.
  */
 export function submitsSlashCommandOnEnter(message: string, command: SlashCommandPaletteItem, isStreaming: boolean): boolean {
   if (command.source === "builtin") {
     return isExactSlashCommand(message, command) && (!isStreaming || command.availableWhileStreaming === true);
   }
+  if (!isStreaming && message.trim() === "/plan" && command.name === "plan" && isGoalExtension(command)) return true;
   return isBuiltinMcpCommand(command) && isBareMcpCommand(message);
 }
 
