@@ -98,7 +98,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-14
+          - os: macos-latest
             runtime: darwin-arm64
             bundles: dmg
           - os: windows-latest
@@ -143,17 +143,17 @@ jobs:
           cp "$RUNNER_TEMP/${name}/LICENSE" packaging/desktop/resources/MacOS/NODE_LICENSE
           chmod +x packaging/desktop/resources/MacOS/node
 
+      # Git Bash on the Windows runners carries no unzip; PowerShell has Expand-Archive.
       - name: Bundle the Node runtime (Windows)
         if: runner.os == 'Windows'
-        shell: bash
+        shell: pwsh
         run: |
-          set -euo pipefail
-          version=$(node -v)
-          name="node-${version}-win-x64"
-          curl -fsSL "https://nodejs.org/dist/${version}/${name}.zip" -o "$RUNNER_TEMP/node.zip"
-          unzip -oq "$RUNNER_TEMP/node.zip" -d "$RUNNER_TEMP"
-          cp "$RUNNER_TEMP/${name}/node.exe" packaging/desktop/resources/Windows/node.exe
-          cp "$RUNNER_TEMP/${name}/LICENSE" packaging/desktop/resources/Windows/NODE_LICENSE
+          $version = node -v
+          $name = "node-$version-win-x64"
+          Invoke-WebRequest -Uri "https://nodejs.org/dist/$version/$name.zip" -OutFile "$env:RUNNER_TEMP/node.zip"
+          Expand-Archive -Path "$env:RUNNER_TEMP/node.zip" -DestinationPath "$env:RUNNER_TEMP" -Force
+          Copy-Item "$env:RUNNER_TEMP\$name\node.exe" "packaging/desktop/resources/Windows/node.exe" -Force
+          Copy-Item "$env:RUNNER_TEMP\$name\LICENSE" "packaging/desktop/resources/Windows/NODE_LICENSE" -Force
 
       - name: Build the server runtime (macOS)
         if: runner.os == 'macOS'
