@@ -96,7 +96,7 @@ pistudio -p 8080 -H 0.0.0.0 --no-open
 绑定到非回环地址等于把这个能执行高权限操作的智能体暴露到网络上。在可信局域网里也请设一个长随机密码：
 
 ```bash
-PI_STUDIO_PASSWORD='a-long-random-password' pistudio --hostname 0.0.0.0
+PI_STUDIO_PASSWORD='your-long-random-password' pistudio --hostname 0.0.0.0
 ```
 
 密码认证不加密连接。不要把 PiStudio 以明文 HTTP 暴露到公网，走 HTTPS 反向代理或可信 VPN。反向代理传入外部主机名时，把该主机名原样加入 `PI_STUDIO_ALLOWED_HOSTS`；这个白名单不改变监听地址。
