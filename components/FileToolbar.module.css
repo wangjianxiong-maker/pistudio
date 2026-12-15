@@ -1,0 +1,279 @@
+.bar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  padding: 5px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+  flex-shrink: 0;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
+.path {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.crumbs {
+  max-width: 100%;
+  padding: 5px 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: help;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.crumbDir {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+  flex-shrink: 2;
+  color: var(--text-muted);
+}
+
+.crumbFile {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+  font-weight: 550;
+}
+
+.right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.extra {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.editing {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.split {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  overflow: visible;
+}
+
+.open {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-weight: 550;
+  cursor: pointer;
+  border-radius: 8px 0 0 8px;
+}
+
+.open:disabled {
+  cursor: progress;
+}
+
+.open:hover {
+  background: var(--bg-hover);
+}
+
+.chevron {
+  display: flex;
+  align-items: center;
+  padding: 0 7px;
+  border: 0;
+  border-left: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  border-radius: 0 8px 8px 0;
+}
+
+.chevron:hover {
+  background: var(--bg-hover);
+}
+
+.menu,
+.submenu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 140;
+  width: min(260px, calc(100vw - 32px));
+  padding: 5px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.14);
+  display: flex;
+  flex-direction: column;
+}
+
+.item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.item:hover {
+  background: var(--bg-hover);
+}
+
+.itemIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  flex-shrink: 0;
+  color: var(--text-muted);
+}
+
+.itemLabel {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.itemCheck {
+  width: 14px;
+  flex-shrink: 0;
+  color: var(--text-muted);
+}
+
+.sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--border);
+}
+
+.section {
+  padding: 4px 8px 2px;
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+.details {
+  position: absolute;
+  top: calc(100% - 5px);
+  left: 10px;
+  z-index: 140;
+  width: min(320px, 100% - 20px);
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  align-items: start;
+  gap: 5px 9px;
+  padding: 13px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg);
+  box-shadow: 0 4px 14px rgb(0 0 0 / 14%);
+  color: var(--text);
+  line-height: 18px;
+  overflow-wrap: anywhere;
+  visibility: hidden;
+  transition: visibility 0s 120ms;
+}
+
+.details[hidden] {
+  display: none;
+}
+
+.crumbs:hover + .details,
+.crumbs:focus + .details,
+.details:hover {
+  visibility: visible;
+  transition-delay: 250ms;
+}
+
+.crumbs:focus + .details,
+.details:hover {
+  transition-delay: 0s;
+}
+
+.name {
+  font-weight: 550;
+}
+
+.fullPath {
+  grid-column: 2;
+  color: var(--text-muted);
+  margin-bottom: 5px;
+}
+
+.more {
+  position: relative;
+}
+
+.submenu {
+  top: -5px;
+  right: 100%;
+  display: none;
+  max-height: min(380px, 50dvh);
+  overflow-y: auto;
+}
+
+.more:hover > .submenu,
+.more:focus-within > .submenu {
+  display: flex;
+}
+
+.more:is(:hover, :focus-within) > button {
+  background: var(--bg-hover);
+}
+
+
+.crumbs > svg {
+  flex-shrink: 0;
+}
+
+@media (max-width: 600px), (max-height: 640px) {
+  .menu {
+    max-height: calc(100dvh - 110px);
+    overflow-y: auto;
+  }
+  .submenu {
+    position: static;
+    width: 100%;
+    box-shadow: none;
+    border: none;
+    padding-left: 14px;
+  }
+}

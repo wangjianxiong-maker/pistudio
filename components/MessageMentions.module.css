@@ -1,0 +1,18 @@
+.inlineChips {
+  display: inline-flex;
+  max-width: 100%;
+  vertical-align: middle;
+  margin-inline-end: 0.4em;
+}
+.inlineChips + p {
+  display: inline;
+}
+.inlineChips + p + p {
+  margin-top: 12px;
+}
+
+.pluginChip:global(.is-plugin),
+.pluginChip:global(.is-plugin):hover {
+  box-shadow: none;
+  background: transparent;
+}

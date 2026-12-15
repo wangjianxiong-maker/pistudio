@@ -1,0 +1,153 @@
+/*
+ * From Uiverse.io by kerolos23 - https://uiverse.io/kerolos23/smooth-wombat-54
+ * MIT License, Copyright (c) kerolos23 (Kerolos-Amiel)
+ */
+
+.loader {
+  position: relative;
+  display: inline-block;
+  flex: none;
+  transform: rotateZ(45deg);
+  perspective: 1000px;
+  border-radius: 50%;
+  width: var(--working-loader-size, 18px);
+  height: var(--working-loader-size, 18px);
+  font-size: calc(var(--working-loader-size, 18px) * 0.45);
+  color: #f42f25;
+}
+
+.loader::before,
+.loader::after {
+  content: "";
+  display: block;
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: inherit;
+  height: inherit;
+  border-radius: 50%;
+  transform: rotateX(70deg);
+  animation:
+    1.6s smoothWombatSpin linear infinite,
+    6.4s smoothWombatColorA ease-in-out infinite;
+}
+
+.loader::after {
+  color: #255ff4;
+  transform: rotateY(70deg);
+  animation:
+    1.6s smoothWombatSpin linear infinite 0.55s,
+    6.4s smoothWombatColorB ease-in-out infinite;
+}
+
+@keyframes smoothWombatColorA {
+  0%, 100% {
+    color: #f42f25;
+  }
+  25% {
+    color: #f49725;
+  }
+  50% {
+    color: #255ff4;
+  }
+  75% {
+    color: #f42582;
+  }
+}
+
+@keyframes smoothWombatColorB {
+  0%, 100% {
+    color: #255ff4;
+  }
+  25% {
+    color: #f42582;
+  }
+  50% {
+    color: #f42f25;
+  }
+  75% {
+    color: #f49725;
+  }
+}
+
+@keyframes smoothWombatSpin {
+  0%,
+  100% {
+    box-shadow: 0.2em 0px 0 0px currentcolor;
+  }
+
+  12% {
+    box-shadow: 0.2em 0.2em 0 0 currentcolor;
+  }
+
+  25% {
+    box-shadow: 0 0.2em 0 0px currentcolor;
+  }
+
+  37% {
+    box-shadow: -0.2em 0.2em 0 0 currentcolor;
+  }
+
+  50% {
+    box-shadow: -0.2em 0 0 0 currentcolor;
+  }
+
+  62% {
+    box-shadow: -0.2em -0.2em 0 0 currentcolor;
+  }
+
+  75% {
+    box-shadow: 0px -0.2em 0 0 currentcolor;
+  }
+
+  87% {
+    box-shadow: 0.2em -0.2em 0 0 currentcolor;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .loader::before,
+  .loader::after {
+    animation-duration: 4s;
+  }
+}
+
+.statusText {
+  display: inline-block;
+  font-weight: 500;
+  background-image: linear-gradient(
+    90deg,
+    #f42f25 0%,
+    #f49725 25%,
+    #255ff4 50%,
+    #f42582 75%,
+    #f42f25 100%
+  );
+  background-size: 200% 100%;
+  background-repeat: repeat;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  color: transparent;
+  animation:
+    smoothWombatTextFlow 3.2s linear infinite,
+    smoothWombatTextBreathe 1.8s ease-in-out infinite;
+}
+
+@keyframes smoothWombatTextFlow {
+  0% {
+    background-position: 0% 50%;
+  }
+  100% {
+    background-position: 200% 50%;
+  }
+}
+
+@keyframes smoothWombatTextBreathe {
+  0%, 100% {
+    opacity: 0.48;
+  }
+  50% {
+    opacity: 1;
+  }
+}

@@ -1,0 +1,7 @@
+# Build outputs: the runtime archive and the bundled Node binaries.
+resources/*.tar
+resources/runtime.sha256
+resources/MacOS/
+resources/Windows/
+target/
+gen/

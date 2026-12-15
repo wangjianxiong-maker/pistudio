@@ -1,0 +1,475 @@
+/* ModelSelector rows (right-aligned checkmark + vision badge, no favorites) */
+.uwork-model-option-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 32px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 400;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.12s ease;
+}
+
+.uwork-model-option-row:hover {
+  background: var(--bg-hover);
+}
+
+.uwork-model-option-row.is-active {
+  background: var(--bg-selected);
+  font-weight: 500;
+}
+
+.uwork-model-option-row.is-field {
+  border-radius: 0;
+  min-height: 30px;
+  padding: 6px 10px;
+  font-size: 12px;
+}
+
+.uwork-model-option-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.uwork-model-option-trailing {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  margin-left: auto;
+}
+
+.uwork-model-vision-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  color: var(--text-dim);
+  flex: none;
+}
+
+.uwork-model-option-row:hover .uwork-model-vision-icon,
+.uwork-model-option-row.is-active .uwork-model-vision-icon {
+  color: var(--text-muted);
+}
+
+.uwork-model-check-slot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  color: var(--text);
+  flex: none;
+}
+
+/* ProviderIconPicker (Settings > Models > Custom Provider) */
+.uwork-provider-icon-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.uwork-provider-icon-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.uwork-provider-icon-preview {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  flex: none;
+}
+
+.uwork-provider-icon-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.uwork-provider-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg-panel);
+  color: var(--text-muted);
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+
+.uwork-provider-icon-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.uwork-provider-icon-btn.is-active {
+  border-color: var(--accent);
+  color: var(--text);
+  background: var(--bg-selected);
+}
+
+.uwork-provider-icon-url-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.uwork-provider-icon-url-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 12px;
+  font-family: var(--font-mono);
+  outline: none;
+}
+
+.uwork-provider-icon-url-input:focus {
+  border-color: var(--accent);
+}
+
+.uwork-provider-icon-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(76px, 1fr));
+  gap: 6px;
+  padding: 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg-panel);
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.uwork-provider-icon-preset {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 8px 4px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: var(--bg);
+  color: var(--text-muted);
+  font-size: 10.5px;
+  cursor: pointer;
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.uwork-provider-icon-preset:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+  border-color: var(--border);
+}
+
+.uwork-provider-icon-preset.is-active {
+  border-color: var(--accent);
+  background: var(--bg-selected);
+  color: var(--text);
+  font-weight: 500;
+}
+
+.uwork-provider-icon-preset-label {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.uwork-provider-icon-error {
+  font-size: 11px;
+  color: var(--danger);
+}
+
+/* Chat model selector */
+.uwork-model-popover {
+  display: flex;
+  flex-direction: column;
+  overflow: visible;
+  padding: 5px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.14);
+}
+
+.uwork-model-section-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 4px 8px 3px;
+}
+
+.uwork-model-section-label {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-dim);
+}
+
+.uwork-model-provider-trigger,
+.uwork-model-provider-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 32px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.12s ease;
+}
+
+.uwork-model-provider-trigger:hover:not(:disabled),
+.uwork-model-provider-option:hover,
+.uwork-model-provider-trigger[aria-expanded="true"] {
+  background: var(--bg-hover);
+}
+
+.uwork-model-channel,
+.uwork-model-provider-view {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.uwork-model-provider-view:not([data-side="inline"]) {
+  position: absolute;
+  top: -1px;
+  z-index: 1;
+  padding: 5px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.1);
+}
+
+.uwork-model-provider-view[data-side="left"] { right: calc(100% + 6px); }
+.uwork-model-provider-view[data-side="right"] { left: calc(100% + 6px); }
+
+/* Keep the gap traversable from the channel row to its submenu. */
+.uwork-model-provider-view:not([data-side="inline"])::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 14px;
+}
+
+.uwork-model-provider-view[data-side="left"]::before { left: 100%; }
+.uwork-model-provider-view[data-side="right"]::before { right: 100%; }
+
+.uwork-model-provider-option.is-active {
+  background: var(--bg-selected);
+  font-weight: 500;
+}
+
+.uwork-model-provider-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.uwork-model-sep {
+  height: 1px;
+  margin: 5px 4px;
+  background: color-mix(in srgb, var(--border) 70%, transparent);
+  flex: none;
+}
+
+.uwork-model-scope-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.uwork-model-scope-pill {
+  padding: 1px 6px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.uwork-model-scope-pill.is-active {
+  border-color: var(--border);
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.uwork-model-search {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  gap: 6px;
+  color: var(--text-dim);
+}
+
+.uwork-model-filter-input {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 0;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 12px;
+  outline: none;
+}
+
+.uwork-model-search:focus-within { color: var(--accent); }
+
+.uwork-model-list-scroll {
+  min-height: 0;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.uwork-model-empty {
+  padding: 8px 10px;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.uwork-model-effort-section {
+  padding: 4px 8px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.uwork-model-effort-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.uwork-model-effort-value {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.uwork-thought-slider {
+  position: relative;
+  height: 32px;
+  width: 100%;
+  border-radius: 999px;
+}
+
+.uwork-thought-track {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 4px;
+  height: 24px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+  pointer-events: none;
+}
+
+.uwork-thought-track-border {
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--text) 10%, transparent);
+}
+
+.uwork-thought-fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  border-radius: 999px;
+  background: var(--success);
+  transition: width 120ms ease-out;
+}
+
+.uwork-thought-fill[data-max="true"] {
+  background: linear-gradient(90deg, var(--success) 0%, var(--accent) 100%);
+}
+
+.uwork-thought-stops {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  top: 4px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  pointer-events: none;
+}
+
+.uwork-thought-stop {
+  width: 4px;
+  height: 4px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text) 32%, transparent);
+}
+
+.uwork-thought-stop[data-filled="true"] {
+  background: rgba(255, 255, 255, 0.55);
+}
+
+.uwork-thought-thumb {
+  position: absolute;
+  top: 2px;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  background: #ffffff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.22);
+  pointer-events: none;
+  transition: left 120ms ease-out;
+}
+
+.uwork-thought-range {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  width: 100%;
+  height: 32px;
+  opacity: 0;
+  cursor: pointer;
+}
