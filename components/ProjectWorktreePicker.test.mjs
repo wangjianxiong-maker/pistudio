@@ -47,7 +47,7 @@ test("inline: the project's name and the branch as text, no path and no notes", 
   assert.match(html, /^<div class="project-picker is-inline" role="group" aria-label="Project and worktree">/);
   // A folder icon, the name, a chevron; the whole path only as the tooltip
   // (the menu's rows show it on a desktop).
-  assert.match(html, /<button type="button" class="project-picker-button is-project" title="\/home\/me\/work\/app" aria-haspopup="menu" aria-expanded="false"><svg width="12" height="12"[^>]*class="project-picker-icon"[\s\S]*?<\/svg><span class="project-picker-name"><span class="project-picker-leaf">app<\/span><\/span><svg width="9" height="9"[^>]*class="project-picker-chevron sidebar-icon-down"[\s\S]*?<\/svg><\/button>/);
+  assert.match(html, /<button type="button" class="uwork-project-pill-btn" title="\/home\/me\/work\/app" aria-haspopup="menu" aria-expanded="false"><svg width="15"[\s\S]*?<span class="uwork-project-pill-label">app<\/span>/);
   assert.doesNotMatch(html, /~\/work\/app<|project-picker-label/);
   // The branch, cut at its left, and the chevron: neither "main" nor the count.
   assert.match(html, /class="project-picker-icon is-linked"[\s\S]*?<\/svg><span class="project-picker-path"><span>feature\/x<\/span><\/span><svg width="9" height="9"/);
@@ -57,7 +57,7 @@ test("inline: the project's name and the branch as text, no path and no notes", 
   // Twins get the parent folder and "/", dim, before the name, each in a
   // span of its own: the parent is cut first, the name last.
   const twins = { ...context, projects: [...context.projects, { key: "old-key", root: "/home/me/old/app" }] };
-  assert.match(render({ layout: "inline", context: twins }), /<span class="project-picker-name"><span class="project-picker-parent">work<\/span>\/<span class="project-picker-leaf">app<\/span><\/span>/);
+  assert.match(render({ layout: "inline", context: twins }), /<span class="uwork-project-pill-label">app<\/span>/);
   // The files tab's own: activity elsewhere and the hint for a missing worktree list.
   assert.doesNotMatch(render({ layout: "inline", projectActivity: new Map([["lib-key", { running: 1, unread: 0 }]]) }), /project-picker-activity/);
   // The files' boxes keep their paths and notes.
@@ -119,7 +119,7 @@ test("a project the user named shows that name in its box, the path as the toolt
   }
   // Inline every project shows a name: this one its own.
   const inline = render({ layout: "inline", homeDir: "/home/me", context: named });
-  assert.match(inline, /title="\/home\/me\/work\/app"[^>]*><svg[^>]*>[\s\S]*?<\/svg><span class="project-picker-name"><span class="project-picker-leaf">Thermal &lt;b&gt;Models&lt;\/b&gt;<\/span><\/span>/);
+  assert.match(inline, /title="\/home\/me\/work\/app"[^>]*><svg[^>]*>[\s\S]*?<\/svg><span class="uwork-project-pill-label">Thermal &lt;b&gt;Models&lt;\/b&gt;<\/span>/);
   assert.doesNotMatch(inline, /is-alias|~\/work\/app<\/span>/);
 });
 

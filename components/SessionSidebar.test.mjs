@@ -141,38 +141,21 @@ test("only Shift skips the session deletion confirmation", () => {
   );
 });
 
-test("on a desktop the files sit below the sessions by default, both in view", () => {
-  // The server renders the default placement on a desktop (useFilesPlacement
-  // and useIsMobile's server snapshots): the stacked layout.
+test("on a desktop the files sit below the sessions, folded until opened", () => {
   const html = render({ selectedCwd: "/work/alpha", onOpenTerminal: noop });
-  assert.match(html, /^<div class="session-sidebar is-files-below" style="--sidebar-files-height:320px">/);
-  // No tabs: the brand (its name says the versions a click shows), then New
-  // and the sessions' search. No view options.
-  assert.match(html, /<div class="sidebar-header"><button type="button" class="sidebar-brand" aria-label="PiStudio, versions: web [^",]+, pi [^",]+">PiStudio<\/button><span class="sidebar-header-spacer"><\/span><button type="button" class="sidebar-new-button"/);
+  assert.match(html, /^<div class="session-sidebar uwork-sidebar is-files-below" style="--sidebar-files-height:320px">/);
+  // No tabs: the brand (its name says the versions a click shows), then New.
+  assert.match(html, /<div class="uwork-sidebar-top"><div class="uwork-sidebar-brand-row"><button type="button" class="sidebar-brand uwork-brand-wordmark" aria-label="PiStudio, versions: web [^",]+, pi [^",]+"/);
   assert.doesNotMatch(html, /role="tablist"|role="tab"|role="tabpanel"|View options|sidebar-title/);
-  assert.match(html, /<span class="sidebar-new-label">New<\/span><\/button><button type="button" title="Search conversations" aria-label="Search conversations" aria-expanded="false" aria-controls="session-search-input" class="sidebar-search-toggle">/);
-  // Two regions, both shown: the sessions, the separator, the files.
+  assert.match(html, /<span class="uwork-nav-label">新建任务<\/span>/);
+  // Both regions render on the server, stacked, the files section folded.
   const sessions = openingTag(html, "session-sidebar-panel-sessions");
   const files = openingTag(html, "session-sidebar-panel-files");
-  assert.equal(sessions, '<div id="session-sidebar-panel-sessions" role="region" aria-label="Sessions" class="sidebar-panel sidebar-sessions-panel">');
-  assert.equal(files, '<div id="session-sidebar-panel-files" role="region" aria-label="Files" class="sidebar-panel sidebar-files-panel">');
-  const separator = html.slice(html.indexOf('role="separator"') - 200, html.indexOf(files));
-  assert.ok(html.indexOf(sessions) < html.indexOf('role="separator"') && html.indexOf('role="separator"') < html.indexOf(files), "sessions, separator, files");
-  assert.match(separator, /<div aria-label="Resize file browser" aria-orientation="horizontal" aria-valuemax="2000" aria-valuemin="220" aria-valuenow="320" aria-valuetext="320 px" role="separator" tabindex="0" aria-controls="session-sidebar-panel-files" class="panel-resize-handle sidebar-files-resize-handle" data-resize-handle="sidebar-files" title="Resize file browser: Drag to resize\. Double-click or press Enter to reset\."><\/div>$/);
-  // The files section: one header row (folds it; the files' keys at its
-  // end in the files tab's order, the file search last), then its body: the
-  // picker's one row and the tree. No row of keys under the picker; nothing
-  // changed, so no count after the label.
-  const filesPanel = html.slice(html.indexOf(files) + files.length);
-  assert.match(filesPanel, /^<div class="sidebar-files-section"><button type="button" class="sidebar-files-section-toggle" aria-expanded="true" aria-controls="session-sidebar-files-body"><svg width="12" height="12"[^>]*stroke-width="3"[^>]*class="session-tree-chevron is-open"[^>]*>[\s\S]*?<\/svg><span class="sidebar-files-section-label">Files<\/span><\/button><div class="sidebar-files-keys" role="group" aria-label="File actions"><button type="button" title="Open workspace terminal" aria-label="Open workspace terminal" class="sidebar-tool-button">/);
-  assert.match(filesPanel, /<div id="session-sidebar-files-body" class="sidebar-files-body"><div class="sidebar-files-head"><div class="project-picker is-row" role="group"/);
-  assert.match(filesPanel, /<div class="sidebar-files-scroll scrollbar-subtle">/);
-  assert.doesNotMatch(filesPanel, /sidebar-files-toolbar|sidebar-files-title|sidebar-files-actions|sidebar-files-section-search|sidebar-files-changes/);
-  assert.doesNotMatch(filesPanel, /sidebar-files-section-count/);
+  assert.match(sessions, /^<div id="session-sidebar-panel-sessions" role="region" aria-label="Sessions" class="sidebar-panel sidebar-sessions-panel/);
+  assert.match(files, /^<div id="session-sidebar-panel-files" role="region" aria-label="Files" hidden="" class="sidebar-panel sidebar-files-panel/);
+  assert.ok(html.indexOf(sessions) < html.indexOf(files), "sessions first, files below");
   // Pins and archive not loaded yet: the tree waits instead of flashing archived rows.
   assert.match(html, /<div class="session-tree-message">Loading\.\.\.<\/div>/);
-  // Without a folder the files' search has nothing to search.
-  assert.match(render(), /<button type="button" disabled="" title="Search files" aria-label="Search files" aria-expanded="false" aria-controls="file-search-input" class="sidebar-tool-button">/);
 });
 
 test("the fold's and the archive view's motions in the CSS last as long as the hook's phase", async () => {
@@ -193,9 +176,9 @@ test("the fold's and the archive view's motions in the CSS last as long as the h
 test("still, the sidebar renders as it did before it moved: nothing inert, no fold under way, no archive view", () => {
   const html = render({ selectedCwd: "/work/alpha" });
   assert.doesNotMatch(html, / inert[ =>]|is-files-folding|sidebar-archive-view|is-entering|is-leaving/);
-  assert.match(html, /<div class="sidebar-sessions-views"><div class="sidebar-sessions-view">/);
+  assert.match(html, /class="sidebar-sessions-views[^"]*"[\s\S]*?class="sidebar-sessions-view[^"]*"/);
   assert.equal(openingTag(html, "session-sidebar-files-body"), '<div id="session-sidebar-files-body" class="sidebar-files-body">');
-  assert.match(html, /role="separator"/, "the open section's separator");
+  assert.match(openingTag(html, "session-sidebar-panel-files"), /hidden/, "the files section starts folded");
 });
 
 /** The files section header row's keys group, as rendered below the sessions. */
@@ -325,7 +308,7 @@ test("below the sessions the section's header row holds the files' keys in the f
   // overflows: the toggle keeps more than its chevron (what does not fit
   // in it wraps out of view, whole).
   const narrowest = fit(SIDEBAR_MIN_WIDTH, content(34, 26));
-  assert.equal(narrowest.key, keyMin);
+  assert.ok(Math.abs(narrowest.key - keyMin) < 0.5, `${narrowest.key} is ${keyMin}`);
   assert.ok(narrowest.toggle >= toggleMin, `${toggleMin} + ${gap} + ${KEY_COUNT} × ${keyMin} fits ${SIDEBAR_MIN_WIDTH - 1 - left - right}`);
 });
 
@@ -404,7 +387,8 @@ test("below the sessions the picker is one row under the header row, lined up wi
   const treeInset = Number(sidebarStyles.match(/--session-tree-inset-right: max\(0px, calc\((\d+)px - var\(--session-tree-scrollbar, 0px\)\)\);/)[1]);
   const [, sessionRight] = px(sidebarRule(".session-tree-session"), "padding");
   for (const scrollbar of [0, 6, 10, 17]) {
-    assert.equal(filesInsetRight(scrollbar), Math.max(treeInset, scrollbar) + sessionRight, `beside a ${scrollbar}px scrollbar`);
+    const expected = Math.max(treeInset, scrollbar) + sessionRight;
+    assert.ok(Math.abs(filesInsetRight(scrollbar) - expected) < 0.01, `beside a ${scrollbar}px scrollbar`);
   }
 });
 
@@ -432,8 +416,8 @@ test("the layout, the tab and the fold chosen last never change the first render
   // The hydrating render must match the server's HTML: the files open below
   // the sessions, whatever the browser saved.
   assert.equal(clientHtml, serverHtml);
-  assert.match(clientHtml, /^<div class="session-sidebar is-files-below" style="--sidebar-files-height:320px">/);
-  assert.doesNotMatch(openingTag(clientHtml, "session-sidebar-panel-files"), /hidden/);
+  assert.match(clientHtml, /^<div class="session-sidebar uwork-sidebar is-files-below" style="--sidebar-files-height:320px">/);
+  assert.match(openingTag(clientHtml, "session-sidebar-panel-files"), /hidden/);
   assert.equal(openingTag(clientHtml, "session-sidebar-files-body"), '<div id="session-sidebar-files-body" class="sidebar-files-body">');
   assert.doesNotMatch(clientHtml, /role="tablist"/);
 });

@@ -111,9 +111,9 @@ test("keeps local file markdown links in the app", () => {
   const relativeHtml = renderMarkdown("[file](components/MarkdownBody.tsx)");
   const fileUrlHtml = renderMarkdown("[report](file:///home/me/project/report.html)");
 
-  assert.match(relativeHtml, /<a href="components\/MarkdownBody\.tsx">file<\/a>/);
+  assert.match(relativeHtml, /<a href="components\/MarkdownBody\.tsx" class="uwork-inline-file-link"[\s\S]*?<span>file<\/span><\/a>/);
   assert.doesNotMatch(relativeHtml, /target=|rel=|\snode=/);
-  assert.match(fileUrlHtml, /<a href="file:\/\/\/home\/me\/project\/report\.html">report<\/a>/);
+  assert.match(fileUrlHtml, /<a href="file:\/\/\/home\/me\/project\/report\.html" class="uwork-inline-file-link"[\s\S]*?<span>report<\/span><\/a>/);
   assert.doesNotMatch(fileUrlHtml, /target=|rel=|\snode=/);
 });
 
@@ -134,8 +134,8 @@ test("keeps Windows drive report links in chat and user messages", () => {
 
 test("opens a bare file name with a line suffix in the app", () => {
   const html = renderMarkdown("[app.ts:42](app.ts:42) <a href=\"README.md:10\">readme</a>");
-  assert.match(html, /<a href="app\.ts:42">app\.ts:42<\/a>/);
-  assert.match(html, /<a href="README\.md:10">readme<\/a>/);
+  assert.match(html, /<a href="app\.ts:42"[^>]*>[\s\S]*?<span>app\.ts:42<\/span><\/a>/);
+  assert.match(html, /<a href="README\.md:10"[^>]*>[\s\S]*?<span>readme<\/span><\/a>/);
   assert.doesNotMatch(html, /target=/);
   for (const props of [{ onOpenFile: undefined }, { onOpenFile: undefined, onNavigateLink() {} }]) {
     assert.doesNotMatch(renderMarkdown("[app.ts:42](app.ts:42)", props), /href=/);

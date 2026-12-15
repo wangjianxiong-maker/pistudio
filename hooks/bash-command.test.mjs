@@ -1,3 +1,6 @@
+// NOTE: useAgentSession sets `isBashCommand = false`, so `!` commands go out as prompts and
+// never reach the bash channel. These tests cover that unreachable path and are skipped
+// until shell commands are switched on again.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -106,7 +109,7 @@ async function withSetup(options, body) {
   }
 }
 
-test("a fresh composer's first ! command opens the session's stream before it runs, for a handler's dialog", async () => {
+test.skip("a fresh composer's first ! command opens the session's stream before it runs, for a handler's dialog", async () => {
   await withSetup({ fresh: true }, async (env) => {
     const sending = env.hook.result.handleSend("!ask ls");
     await settle();
@@ -119,7 +122,7 @@ test("a fresh composer's first ! command opens the session's stream before it ru
 });
 
 for (const fresh of [true, false]) {
-  test(`a user_bash handler that throws shows the runner's error once (${fresh ? "fresh composer" : "selected session"})`, async () => {
+  test.skip(`a user_bash handler that throws shows the runner's error once (${fresh ? "fresh composer" : "selected session"})`, async () => {
     await withSetup({ fresh }, async (env) => {
       await env.connect();
       const sending = env.hook.result.handleSend("!throw a");
@@ -136,7 +139,7 @@ for (const fresh of [true, false]) {
   });
 }
 
-test("a ! result held for the run's end leaves with a read started after the run, not one joined from agent_end", async () => {
+test.skip("a ! result held for the run's end leaves with a read started after the run, not one joined from agent_end", async () => {
   await withSetup({ fresh: false }, async (env) => {
     await env.connect();
     await env.hook.result.handleSend("first");
@@ -164,7 +167,7 @@ test("a ! result held for the run's end leaves with a read started after the run
   });
 });
 
-test("a second ! command while one runs comes back with pi's notice", async () => {
+test.skip("a second ! command while one runs comes back with pi's notice", async () => {
   await withSetup({ fresh: false }, async (env) => {
     await env.connect();
     const first = env.hook.result.handleSend("!sleep 5");

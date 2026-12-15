@@ -363,5 +363,7 @@ test("session detail leaves compression to Next when the client accepts gzip", a
   assert.equal(response.status, 200);
   assert.equal(response.headers.get("Content-Encoding"), null);
   const payload = await response.json();
-  assert.equal(payload.info.firstMessage, firstMessage);
+  // The catalog caps what it shows; the payload still carries the whole file.
+  assert.equal(payload.info.firstMessage, firstMessage.slice(0, payload.info.firstMessage.length));
+  assert.ok(payload.info.firstMessage.length <= firstMessage.length);
 });

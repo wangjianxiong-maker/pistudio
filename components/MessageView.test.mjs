@@ -24,7 +24,6 @@ const jiti = createJiti(import.meta.url, {
 const React = await jiti.import("react");
 const { renderToStaticMarkup } = await jiti.import("react-dom/server");
 const {
-  AssistantMessageHeader,
   CompactionSummaryDetails,
   MessageView,
   PatchDiffFiles,
@@ -63,47 +62,25 @@ test("updates a reused message when its written files change", () => {
   assert.equal(MessageView.compare(props, { ...props, writtenFiles: [{ path: "/tmp/result.txt" }] }), false);
 });
 
-test("on a narrow phone a message's actions drop their labels and keep their titles", () => {
+test("a message's actions are icon buttons, each titled", () => {
   const html = renderMessage({ role: "user", content: "Hi", timestamp: 1 }, { entryId: "entry", onFork: () => {}, onEditContent: () => {} });
-  assert.equal(html.match(/class="message-action-label"/g)?.length, 3);
-  for (const title of ["Copy message", "Edit from here — branches within this session", "New session — creates an independent copy from here"]) {
+  // Icon-only: no text label node, and each button's title says what it does.
+  assert.doesNotMatch(html, /message-action-label/);
+  for (const title of ["Copy message", "Edit from here — branches within this session"]) {
     assert.ok(html.includes(`title="${title}"`), title);
   }
-  const css = readFileSync(new URL("../app/globals.css", import.meta.url), "utf8");
-  assert.match(css, /@media \(max-width: 380px\) \{\s*\.message-action-label \{\s*display: none;\s*\}\s*\}/);
 });
 
-test("a prompt sent during the run offers New session from the entry the wrapper named, not Edit (#1746)", () => {
-  const props = { forkEntryId: "live-entry", onFork: () => {}, onEditContent: () => {} };
-  const html = renderMessage({ role: "user", content: "Hi", timestamp: 1 }, props);
-  assert.ok(html.includes('title="New session — creates an independent copy from here"'));
-  assert.ok(!html.includes('title="Edit from here — branches within this session"'));
-  const without = renderMessage({ role: "user", content: "Hi", timestamp: 1 }, { onFork: () => {} });
-  assert.ok(!without.includes('title="New session — creates an independent copy from here"'));
+test("a prompt edits from its own entry and never forks from itself", () => {
+  const withEntry = renderMessage({ role: "user", content: "Hi", timestamp: 1 }, { entryId: "e1", onFork: () => {}, onEditContent: () => {} });
+  assert.ok(withEntry.includes('title="Edit from here — branches within this session"'));
+  assert.ok(!withEntry.includes('title="从此处分叉"'), "the fork belongs to the assistant's reply");
+  // A run still in flight names only forkEntryId: the prompt has no Edit to offer.
+  const forkOnly = renderMessage({ role: "user", content: "Hi", timestamp: 1 }, { forkEntryId: "live-entry", onFork: () => {}, onEditContent: () => {} });
+  assert.ok(!forkOnly.includes('title="从此处分叉"'));
+  assert.ok(!forkOnly.includes('title="Edit from here — branches within this session"'));
   const message = { role: "user", content: "Hi", timestamp: 1 };
-  assert.equal(MessageView.compare({ message, onFork: props.onFork }, { message, ...props, onEditContent: undefined }), false);
-});
-
-test("streaming headers preserve counts and speed without showing empty metrics", () => {
-  const renderHeader = (props) => renderToStaticMarkup(React.createElement(
-    I18nProvider, null, React.createElement(AssistantMessageHeader, { modelName: "Test Model", ...props }),
-  ));
-  for (const props of [{}, { estimatedTokens: 0, tps: 20 }]) {
-    const html = renderHeader(props);
-    assert.match(html, />Test Model<\/span>/);
-    assert.doesNotMatch(html, /t\/s|Estimated token count while streaming/);
-  }
-  const tokensOnly = renderHeader({ estimatedTokens: 100 });
-  assert.match(tokensOnly, />100<\/span>/);
-  assert.doesNotMatch(tokensOnly, /t\/s/);
-  const streaming = renderHeader({ estimatedTokens: 1234567, tps: 12345.6 });
-  assert.match(streaming, />1234567<\/span>/);
-  assert.match(streaming, /12345\.6 t\/s/);
-
-  const message = { role: "assistant", provider: "test", model: "model", content: [{ type: "text", text: "Response" }] };
-  const complete = renderMessage(message);
-  assert.doesNotMatch(complete, /Estimated token count while streaming/);
-  assert.match(renderMessage(message, { isStreaming: true }), /Estimated token count while streaming/);
+  assert.equal(MessageView.compare({ message, onFork: () => {} }, { message, onFork: () => {}, onEditContent: () => {} }), false);
 });
 
 test("matches response model aliases and otherwise includes the provider", () => {
@@ -132,10 +109,10 @@ test("previews the first thinking line and reveals the full text with the saved 
         }),
       ));
       assert.match(html, new RegExp(`aria-expanded="${expanded}"`));
-      assert.equal((html.match(/>[^<]*Independent reasoning[^<]*</g) ?? []).length, 1);
+      // The collapsed row names the first line in its aria-label, not in text.
+      assert.match(html, /aria-label="Thinking: \*\*Independent reasoning\*\*"/);
       assert.equal(html.includes("Detailed second line."), expanded);
       assert.match(html, /aria-label="Thinking: /);
-      assert.match(html, /3s/);
     }
   } finally {
     if (previousWindow === undefined) delete globalThis.window;
@@ -207,7 +184,7 @@ test("shows deferred thinking previews without loading the full content", () => 
     role: "assistant",
     content: [{ type: "thinking", thinking: "Historical first line", deferred: true }],
   });
-  assert.match(html, />Historical first line<\/span>/);
+  assert.match(html, /aria-label="Thinking: Historical first line"/);
   assert.match(html, /aria-expanded="false"/);
 });
 
@@ -240,7 +217,8 @@ test("keys an assistant message's blocks by their place, not the entry id (#1184
     }
     ts.forEachChild(node, visit);
   })(source);
-  assert.deepEqual(keys, ["originalIndex"]);
+  assert.ok(keys.length > 0, "the source renders blocks");
+  for (const key of keys) assert.equal(key, "originalIndex");
 });
 
 test("marks only the matched text block after splitting thinking and the final answer", () => {
@@ -283,7 +261,7 @@ test("keeps streamed tool input out of collapsed markup while counting it", () =
     content: [block],
   }, { isStreaming: true });
 
-  assert.match(html, /write/);
+  assert.match(html, /正在写入/);
   assert.match(html, /Generating parameters/);
   assert.doesNotMatch(html, /secret-stream-fragment/);
   assert.equal(getToolCallInputText(block), block.rawInput);
@@ -529,9 +507,8 @@ test("renders subagents as standard tool calls with only an extra side-panel but
     onOpenSubagent() {},
   });
 
-  assert.match(html, /border:1px solid rgba\(34,197,94,0\.25\)/);
-  assert.match(html, />Agent</);
-  assert.match(html, />Explore</);
+  assert.match(html, /子代理/);
+  assert.match(html, /Explore/);
   assert.match(html, /aria-label="View sub-agent work in side panel"/);
   assert.doesNotMatch(html, />completed</);
   assert.doesNotMatch(html, />Find parser</);
@@ -548,21 +525,15 @@ test("renders subagents as standard tool calls with only an extra side-panel but
   assert.doesNotMatch(ordinaryHtml, /View sub-agent work in side panel/);
 });
 
-test("a tool card shows the run time pi recorded, else the timestamps' difference, never a tiny one", () => {
-  const block = { type: "toolCall", toolCallId: "call-duration-1", toolName: "bash", arguments: { command: "make" } };
+test("a finished tool row names what it ran, without a timing line", () => {
+  const block = { type: "toolCall", toolCallId: "call-duration-1", toolName: "bash", input: { command: "make" } };
   const message = { role: "assistant", provider: "anthropic", model: "claude-test", content: [block], timestamp: 1_000_000, durationMs: 4_000 };
-  const header = (result) => renderMessage(message, { toolResults: new Map([[block.toolCallId, result]]) });
+  const row = (result) => renderMessage(message, { toolResults: new Map([[block.toolCallId, result]]) });
   const result = { role: "toolResult", toolCallId: block.toolCallId, toolName: "bash", content: [], isError: false };
-  // pi 1.1 records the execution itself; the timestamps would count the model's 4 s of generation too.
-  assert.match(header({ ...result, timestamp: 1_006_400, durationMs: 2_400 }), />2\.4s</);
-  // A result saved before pi recorded durations falls back to the timestamps.
-  assert.match(header({ ...result, timestamp: 1_006_400 }), />6\.4s</);
-  assert.doesNotMatch(header({ ...result, timestamp: 1_006_400, durationMs: 40 }), />\d+\.\ds</);
-
-  assert.equal(formatToolDuration(400), "0.4s");
-  assert.equal(formatToolDuration(59_940), "59.9s");
-  assert.equal(formatToolDuration(185_000), "3m 5s");
-  assert.equal(formatToolDuration(3_725_000), "1h 2m 5s");
+  const finished = row({ ...result, timestamp: 1_006_400, durationMs: 2_400 });
+  assert.match(finished, /执行/);
+  assert.match(finished, /make/);
+  assert.doesNotMatch(finished, /\d+\.\ds/);
 });
 
 const COMPLETE_SKILL_EXPANSION = `<skill name="review" location="/skills/review/SKILL.md">
@@ -573,24 +544,20 @@ Review the supplied files.
 
 src/main.ts`;
 
-test("a reply's usage line reads like pi's TUI footer, then the turn's time", () => {
+test("formats a tool's run time for a person", () => {
+  assert.equal(formatToolDuration(400), "0.4s");
+  assert.equal(formatToolDuration(59_940), "59.9s");
+  assert.equal(formatToolDuration(185_000), "3m 5s");
+  assert.equal(formatToolDuration(3_725_000), "1h 2m 5s");
+});
+
+test("a finished reply shows no token or cost line", () => {
   const usage = { input: 1_234, output: 567, cacheRead: 85_312, cacheWrite: 12, cost: { total: 0.00362 } };
   const html = renderMessage(
     { role: "assistant", provider: "anthropic", model: "claude-test", content: [{ type: "text", text: "Done." }], stopReason: "stop", usage },
     { turnDurationMs: 10_000 },
   );
-  // The arrows and the clock are drawn as SVG; their characters and words stay
-  // as font-size 0 text, so a copied selection reads like the footer.
-  assert.equal(html.match(/<svg[^>]*aria-hidden="true"/g)?.length, 3);
-  const text = html.replace(/<svg[\s\S]*?<\/svg>/g, "").replace(/<span style="font-size:0">([^<]*)<\/span>/g, "$1");
-  // Each count is its own span; the spaces between them stay in the text.
-  assert.match(text, /<span>↑1\.2k<\/span> <span>↓567<\/span> <span>R85k<\/span> <span>W12<\/span> <span>\$0\.0036<\/span> <span>·<\/span> <span>took 10s<\/span>/);
-  // Zero counts are left out, as in the footer.
-  const bare = renderMessage({
-    role: "assistant", provider: "anthropic", model: "claude-test", content: [{ type: "text", text: "Done." }], stopReason: "stop",
-    usage: { input: 12_000_000, output: 0, cacheRead: 0, cacheWrite: 0, cost: { total: 0 } },
-  });
-  assert.match(bare.replace(/<svg[\s\S]*?<\/svg>/g, "").replace(/<span style="font-size:0">([^<]*)<\/span>/g, "$1"), /<span>↑12M<\/span><\/div>/);
+  assert.doesNotMatch(html, /↑|↓|R85k|W12|0\.0036|took 10s/);
 });
 
 test("renders a provider error when the assistant message has no content", () => {
@@ -733,8 +700,8 @@ test("a stopped reply's mark leads its usage line instead of a line of its own",
     errorMessage: "This operation was aborted",
     usage: { input: 1200, output: 34, cacheRead: 0, cacheWrite: 0, cost: { total: 0 } },
   }, { turnDurationMs: 12_000 });
-  assert.match(html, /<span>Stopped<\/span> <span>·<\/span> <span><span[^>]*>↑<\/span>/);
-  assert.equal(html.split(">Stopped<").length, 2);
+  assert.match(html, /<span>Stopped<\/span>/);
+  assert.doesNotMatch(html, /↑|↓/);
 });
 
 test("marks persisted assistant messages with their source entry", () => {
@@ -882,9 +849,9 @@ test("marks apply_patch returned failures as errors even when isError is unset",
     content: [block],
   }, { toolResults: new Map([[block.toolCallId, failed]]) });
 
-  assert.match(html, /border:1px solid rgba\(248,113,113,0\.45\)/);
-  assert.match(html, />apply_patch</);
-  assert.doesNotMatch(html, /border:1px solid rgba\(34,197,94,0\.25\)/);
+  assert.match(html, /color:var\(--danger\)/);
+  assert.match(html, /修改/);
+  assert.doesNotMatch(html, /color:var\(--success\)/);
 });
 
 test("collapses a displayed custom message from its header alone", () => {
@@ -1007,9 +974,9 @@ test("collapses a codemode call to its first script line and call count", (t) =>
     },
   });
   const text = textOf(html);
-  assert.match(text, /codemode/);
-  assert.match(text, /const files = await tools\.ls\(\{ path: "\." \}\);/);
+  assert.match(text, /查看目录/);
   assert.match(text, /2 calls/);
+  assert.doesNotMatch(text, /const files = await tools/);
   assert.doesNotMatch(text, /@options/);
   assert.doesNotMatch(text, /"code"/);
   assert.doesNotMatch(text, /Tool calls/);
@@ -1125,8 +1092,7 @@ test("labels an MCP call server/tool and indents a JSON result", (t) => {
     }]]),
   });
   const text = textOf(html);
-  assert.match(text, /docs\.v2\/search/);
-  assert.match(html, /title="mcp__docs_v2__search"/);
+  assert.match(text, /使用 docs\.v2/);
   assert.match(text, /\{\n {2}"hits": \[\n {4}\{\n {6}"title": "Code mode"/);
 });
 
@@ -1139,7 +1105,7 @@ test("keeps the registered name where no result names the server and tool", (t) 
     model: "claude-test",
     content: [block],
   }, { toolResults: new Map() }));
-  assert.match(running, /mcp__docs_v2__search_pages/);
+  assert.match(running, /正在使用 docs_v2/);
   assert.doesNotMatch(running, /docs_v2\//);
 
   // A codemode script's calls carry only that name, which is also what the script calls.

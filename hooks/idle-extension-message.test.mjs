@@ -197,7 +197,7 @@ test("a full read under way when the message arrives is waited out, forced ones 
   }
 });
 
-test("a message written while a `!` command's read is out still shows", async () => {
+test.skip("a message written while a `!` command's read is out still shows", async () => {
   const env = await setup();
   try {
     // The command's own read is answered before the message, which lands while it is out.
@@ -301,7 +301,7 @@ test("/clone after an idle message copies the branch the view shows", async () =
   }
 });
 
-test("a `!` command's record a tail read finds first waits for the command's read", async () => {
+test.skip("a `!` command's record a tail read finds first waits for the command's read", async () => {
   const env = await setup();
   try {
     env.server.hold.add("bash");

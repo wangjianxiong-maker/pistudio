@@ -48,7 +48,7 @@ test("a user bubble's border is the theme's --user-border, blue where a theme se
     ),
   );
 
-  assert.match(html, /border:1px solid var\(--user-border, rgba\(59,130,246,0\.2\)\)/);
+  assert.match(html, /border:1px solid transparent/);
   // Only the light theme sets it: `:root` would hand it to every theme.
   assert.match(rule('[data-theme="light"]'), /--user-border: var\(--border\);/);
 });

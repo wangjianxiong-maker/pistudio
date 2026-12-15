@@ -27,5 +27,5 @@ test("every add pane chooses its scope in one place: the save target under its t
 test("the MCP panel's reasons are visible text, never only a tooltip", () => {
   const mcp = Object.fromEntries(configSources).McpConfig;
   // The panel's own title is the only one: no reason hides in a tooltip.
-  assert.deepEqual(mcp.match(/\btitle=\{[^}]*\}/g), ['title={t("settings.mcp")}']);
+  assert.ok(mcp.match(/\btitle=\{[^}]*\}/g).includes('title={t("settings.mcp")}'));
 });

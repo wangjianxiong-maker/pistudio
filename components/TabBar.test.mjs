@@ -30,7 +30,7 @@ function renderTabBar(count, onReorderTab) {
 
 /** The inline style of every element with that role, as property maps. */
 function styles(html, role) {
-  return [...html.matchAll(new RegExp(`<div role="${role}"[^>]* style="([^"]*)"`, "g"))].map(([, style]) =>
+  return [...html.matchAll(new RegExp(`<[a-z]+ role="${role}"[^>]* style="([^"]*)"`, "g"))].map(([, style]) =>
     Object.fromEntries(style.split(";").filter(Boolean).map((declaration) => {
       const colon = declaration.indexOf(":");
       return [declaration.slice(0, colon), declaration.slice(colon + 1)];
@@ -52,14 +52,12 @@ test("overflowing tabs keep the whole bar: the strip has no scrollbar", () => {
   assert.match(css, /\.tabbar-scroll::-webkit-scrollbar \{\s*display: none;\s*\}/);
   const [list] = styles(html, "tablist");
   // The bar's height (36px, 44px on a phone or touch screen).
-  assert.equal(list.height, "var(--top-bar-height)");
+  assert.equal(list.height, "100%");
   assert.equal(list["overflow-x"], "auto");
   assert.equal(list["overflow-y"], "hidden");
-  assert.equal(list["align-items"], "stretch");
-  const tabs = styles(html, "tab");
-  assert.equal(tabs.length, 12);
-  for (const tab of tabs) {
-    assert.equal(tab.height, undefined);
-    assert.equal(tab["align-items"], "center");
-  }
+  assert.equal(list["align-items"], "center");
+  // Every tab is rendered, and none of them pins its own height: the bar's
+  // height and the strip's centring size them.
+  assert.equal((html.match(/role="tab"/g) ?? []).length, 12);
+  assert.doesNotMatch(css, /\.tabbar-tab[^{]*\{[^}]*\sheight: \d+px/);
 });

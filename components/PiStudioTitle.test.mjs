@@ -70,7 +70,8 @@ test("the brand is a button named for what its click shows, with the brand's tex
   const html = renderToStaticMarkup(React.createElement(I18nProvider, null, React.createElement(PiStudioTitle)));
   const app = process.env.NEXT_PUBLIC_APP_VERSION ?? "0.0.0";
   const pi = process.env.NEXT_PUBLIC_PI_VERSION ?? "0.0.0";
-  assert.equal(html, `<button type="button" class="sidebar-brand" aria-label="PiStudio, versions: web ${app}, pi ${pi}">PiStudio</button>`);
+  // The mark is the wordmark SVG; the accessible name carries the versions a click shows.
+  assert.match(html, new RegExp(`^<button type="button" class="sidebar-brand uwork-brand-wordmark" aria-label="PiStudio, versions: web ${app.replace(/\./g, "\\.")}, pi ${pi.replace(/\./g, "\\.")}"><svg `));
   assert.doesNotMatch(html, /style=/, "no inline styles: its look is app/sidebar.css's");
   // In every language, with the visible name in it.
   for (const locale of ["en", "zh-CN", "zh-TW"]) {
