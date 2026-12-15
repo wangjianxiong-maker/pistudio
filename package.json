@@ -1,6 +1,6 @@
 {
   "name": "pistudio",
-  "version": "0.21.0",
+  "version": "0.1.0",
   "description": "PiStudio — Web workspace for the pi coding agent",
   "homepage": "https://github.com/wangjianxiong-maker/pistudio#readme",
   "repository": {
@@ -31,6 +31,8 @@
     "!.next/dev",
     "!.next/**/*.js.map",
     "public",
+    "!public/**/*.test.mjs",
+    "!public/**/README.md",
     "next.config.ts",
     "package.json"
   ],
