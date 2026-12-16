@@ -1,7 +1,9 @@
+import { hasJsonContentType, isApiRequestAllowed } from "@/lib/request-security";
 import { randomUUID } from "node:crypto";
 import { realpath } from "node:fs/promises";
 import { isAbsolute, relative, sep } from "node:path";
-import { getRpcSession, startRpcSession } from "@/lib/rpc-manager";
+import { installClaudePlugin, listAllPluginsOverview } from "@/lib/claude-plugins";
+import { getRpcSession, reloadRpcSessionsForPluginScope, startRpcSession } from "@/lib/rpc-manager";
 import { resolveSessionPath } from "@/lib/session-reader";
 import { isExistingFilePathAllowed } from "@/lib/file-access";
 import { errorMessage } from "@/lib/errors";
@@ -12,6 +14,9 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
+  if (!isApiRequestAllowed(req) || !hasJsonContentType(req)) {
+    return Response.json({ error: "Untrusted API request" }, { status: 403 });
+  }
   const { id } = await params;
   const body = await req.json().catch(() => null);
   const path = body?.path;
@@ -30,6 +35,20 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       return Response.json({ error: "文件必须位于当前会话的工作区内" }, { status: 403 });
     }
     const file = relative(await realpath(session.cwd), await realpath(path)).split(sep).join("/");
+    let activated = false;
+    if (opener.tool === "open_document") {
+      const overview = await listAllPluginsOverview(undefined, undefined, false, {
+        cwd: session.cwd, configScope: "workspace", allowedRoots: new Set([session.cwd]),
+      });
+      const entry = overview.marketplace.find(item => item.id === opener.server);
+      if (entry?.onDemand && entry.source.type === "bundled") {
+        await installClaudePlugin({ source: entry.source });
+        await reloadRpcSessionsForPluginScope("user");
+        activated = true;
+      } else if (!entry?.enabled) {
+        return Response.json({ error: "请在插件市场启用对应的文档插件" }, { status: 409 });
+      }
+    }
     let args: Record<string, unknown> = { path: file };
     if (opener.server === "pdf" && Number.isSafeInteger(body.page) && body.page > 0) {
       args.at = `page:${body.page}`;
@@ -44,7 +63,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       args = { path: file, server: serverId };
     }
     const { app, result } = await session.openMcpAppFile(opener.server, opener.tool, args, req.signal);
-    return Response.json({ type: "mcp_app_open", ...app, toolCallId: randomUUID(), toolInput: args, toolResult: result });
+    return Response.json({ type: "mcp_app_open", activated, ...app, toolCallId: randomUUID(), toolInput: args, toolResult: result });
   } catch (error) {
     return Response.json({ error: errorMessage(error) }, { status: 502 });
   }

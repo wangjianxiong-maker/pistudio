@@ -205,7 +205,12 @@ export class McpAppTransportBridge {
         if (!isRecord(rawTool) || typeof rawTool.name !== "string") continue;
         const meta = isRecord(rawTool._meta) ? rawTool._meta : {};
         const visibility = isRecord(meta.ui) ? meta.ui.visibility : null;
-        if (Array.isArray(visibility) && visibility.includes("app") && !visibility.includes("model")) {
+        // The Office viewers finish a file import by calling open_document,
+        // explicitly shared between the app and the model. Keep all other
+        // shared tools behind the existing host-mediated path.
+        const sharedDocumentOpener = rawTool.name === "open_document"
+          && ["pdf", "documents", "presentations", "spreadsheets"].includes(this.server);
+        if (Array.isArray(visibility) && visibility.includes("app") && (!visibility.includes("model") || sharedDocumentOpener)) {
           this.panelTools.add(rawTool.name);
         }
         const ui = extractToolResourceUri(rawTool);

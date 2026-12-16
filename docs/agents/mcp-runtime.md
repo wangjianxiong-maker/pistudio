@@ -48,3 +48,5 @@
 A hosted document panel keeps the same iframe URL before and after a file is selected. Changing `hostToolbar` while delivering a result navigates the iframe and can leave Word on its empty screen. Exercise `checkWordPanel` in `e2e/word-panel.mjs` with a session linking a real DOCX and a phrase from its body. Check the iframe identity and rendered text.
 
 `panelAction` filters tool events. An existing panel receives changes in place. Unselected tabs signal updates without selecting themselves. A completed turn with one compatible document can fill the active empty Office or PDF viewer. The active app and relative path are scoped to the submitted prompt. Editor tokens stay in the mounted bridge. A refresh requests a new connection and reopens a saved path through the session's file route when the tab is shown.
+
+The four bundled Office viewers import selected files through app-only tools and then call `open_document` with explicit `app` and `model` visibility. Keep this exception scoped to the four named servers in `lib/mcp-app-bridge.ts`. Test both the host file-open route and the iframe file picker. The former does not exercise panel callback permissions.

@@ -335,7 +335,7 @@ test("a cache miss responds before the cache write finishes", async () => {
   globalThis.fetch = async () => {
     const response = new Response("chunk", {
       status: 200,
-      headers: { "Content-Type": "text/javascript" },
+      headers: { "Content-Type": "text/javascript", "Cache-Control": "public, max-age=31536000, immutable" },
     });
     Object.defineProperty(response, "type", { value: "basic" });
     return response;
@@ -383,4 +383,17 @@ test("a response that arrives in time is not cut off mid-stream", async () => {
   } finally {
     mock.timers.reset();
   }
+});
+
+test("mutable Next chunks bypass stale worker entries and are never stored", async () => {
+  const chunk = (text) => {
+    const response = new Response(text, { headers: { "Cache-Control": "no-cache, must-revalidate" } });
+    Object.defineProperty(response, "type", { value: "basic" });
+    return response;
+  };
+  globalThis.caches = { match: async () => chunk("old") };
+  globalThis.fetch = async () => chunk("current");
+  const { pending, background } = dispatchFetch("https://pi.test/_next/static/chunks/app.js");
+  assert.equal(await (await pending).text(), "current");
+  assert.equal(background.length, 0);
 });

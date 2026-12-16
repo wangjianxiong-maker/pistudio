@@ -227,31 +227,31 @@ test("a fork's row keeps its name's suffix in view; other titles stay one span",
   }
 });
 
-test("a running row shows the labelled spinner and cannot be archived from the row", () => {
+test("a running row shows the labelled leading dot and cannot be archived from the row", () => {
   const html = rowMarkup(render({ rows: [sessionRow(session("run"), { status: { running: true, unread: true } })] }), "session:group:run");
-  // The spinner takes the time's place at the right, and the row says it is running.
+  // The running state precedes the title and takes priority over unread.
   assert.match(html, /class="session-tree-row session-tree-session is-running"/);
-  assert.match(html, /<span class="session-tree-title">first run<\/span><span class="session-tree-meta is-running" title="Agent running…"><svg[^>]*class="sidebar-spin" role="img" aria-label="Agent running…"/);
+  assert.match(html, /<span class="session-activity-dot is-running" role="img" aria-label="Agent running…"[^>]*><\/span><span class="session-tree-title">/);
   assert.doesNotMatch(html, /session-tree-slot/);
-  assert.doesNotMatch(html, /session-tree-unread/);
+  assert.doesNotMatch(html, /session-activity-dot is-unread/);
   assert.doesNotMatch(html, /aria-label="Archive"/);
 });
 
 test("an unread row shows the labelled unread dot", () => {
   const html = rowMarkup(render({ rows: [sessionRow(session("new"), { status: { unread: true } })] }), "session:group:new");
-  assert.match(html, /<span class="session-tree-meta is-unread" title="New activity"><span class="session-tree-unread" role="img" aria-label="New session activity"><\/span><\/span>/);
+  assert.match(html, /<span class="session-activity-dot is-unread" role="img" aria-label="New session activity"[^>]*><\/span><span class="session-tree-title">/);
 });
 
-test("an awaiting row shows the amber dot in the spinner's slot", () => {
+test("an awaiting row shows the amber dot before its title", () => {
   const html = rowMarkup(render({
     rows: [sessionRow(session("ask"), { status: { running: true, awaiting: true, unread: true } })],
   }), "session:group:ask");
   // Awaiting wins the slot (it is the one thing worth knowing), and the row is
   // still the running row it is: same class, same actions, no archive button.
   assert.match(html, /class="session-tree-row session-tree-session is-running"/);
-  assert.match(html, /<span class="session-tree-title">first ask<\/span><span class="session-tree-meta is-awaiting" title="Agent waiting for your input"><span class="session-tree-awaiting" role="img" aria-label="Agent waiting for your input"><\/span><\/span>/);
+  assert.match(html, /<span class="session-activity-dot is-awaiting" role="img" aria-label="Agent waiting for your input"[^>]*><\/span><span class="session-tree-title">/);
   assert.doesNotMatch(html, /sidebar-spin/);
-  assert.doesNotMatch(html, /session-tree-unread/);
+  assert.doesNotMatch(html, /session-activity-dot is-unread/);
   assert.doesNotMatch(html, /aria-label="Archive"/);
 });
 
@@ -321,15 +321,15 @@ test("pinned rows name their project and archived rows offer restore with the fa
   assert.doesNotMatch(archived, /aria-label="Archive"/);
 });
 
-test("recent rows are pinned rows: the project in the right column until a status takes its place, and in the tooltip", () => {
+test("recent rows keep their project name alongside the leading status and in the tooltip", () => {
   const recent = rowMarkup(render({ rows: [sessionRow(session("r"), { context: "recent" })] }), "session:recent:r");
   assert.match(recent, /<span class="session-tree-meta"><span class="session-tree-project">app<\/span><\/span>/);
   assert.match(recent, /aria-label="Archive"/);
   assert.match(recent, /data-hover-card="[^>]*first r"[^>]*"workspaceName":"app"[^>]*"details":"3 msgs"/);
-  for (const [status, mark] of [[{ running: true }, /is-running/], [{ unread: true }, /session-tree-unread/], [{ running: true, awaiting: true }, /session-tree-awaiting/]]) {
+  for (const [status, mark] of [[{ running: true }, /is-running/], [{ unread: true }, /session-activity-dot is-unread/], [{ running: true, awaiting: true }, /session-activity-dot is-awaiting/]]) {
     const row = rowMarkup(render({ rows: [sessionRow(session("s"), { context: "recent", status })] }), "session:recent:s");
     assert.match(row, mark);
-    assert.doesNotMatch(row, /session-tree-project/, "a status takes the project's place");
+    assert.match(row, /session-tree-project/, "a status leaves the project visible");
     assert.match(row, /data-hover-card="[^>]*first s"[^>]*"workspaceName":"app"/, "the tooltip still names it");
   }
   // A group's row needs no project: it is under its project's header.
@@ -546,14 +546,18 @@ test("row titles fall back from the name to the first message to the id", () => 
 
 test("row CSS stays flat, themed and quiet", () => {
   assert.doesNotMatch(css.replace(/\/\*[\s\S]*?\*\//g, ""), /&/, "no CSS nesting");
-  assert.doesNotMatch(css, /@starting-style|prefers-color-scheme/);
+  assert.doesNotMatch(css, /prefers-color-scheme/);
+  // Virtual rows must never fade in on ordinary scrolling. Only rows entering
+  // during an explicit project fold may have a starting opacity.
+  const foldEntry = /@starting-style\s*\{\s*\.uwork-projects-tree-host\.is-folding \.session-tree-row\[data-row-key\]\s*\{\s*opacity: 0;\s*\}\s*\}/;
+  assert.match(css, foldEntry);
+  assert.doesNotMatch(css.replace(foldEntry, ""), /@starting-style/);
   const colors = new Set((css.match(/#[0-9a-fA-F]{3,8}\b/g) ?? []).map((color) => color.toLowerCase()));
   for (const color of colors) assert.ok(["#ef4444", "#0891b2", "#d97706", "#f87171", "#0b7fff", "#fff"].includes(color), `unexpected color ${color}`);
-  // Three text colors: content, labels, meta (plus the accent for states,
-  // the errors' --danger and the delete button's white). No mixes of their own.
+  // Shared theme tokens and two intermediate sidebar heading tones.
   const textColors = new Set([...css.matchAll(/(?:^|[\s;{])color: ([^;]+);/g)].map((match) => match[1]));
   for (const color of textColors) {
-    assert.ok(["var(--text)", "var(--text-muted)", "var(--text-dim)", "var(--accent)", "inherit", "var(--danger)", "var(--accent-contrast)", "#fff"].includes(color), `unexpected text color ${color}`);
+    assert.ok(["var(--text)", "var(--text-muted)", "var(--text-dim)", "var(--sidebar-section-text)", "var(--sidebar-project-text)", "var(--accent)", "inherit", "var(--danger)", "var(--accent-contrast)", "#fff"].includes(color), `unexpected text color ${color}`);
   }
   assert.doesNotMatch(css, /color: color-mix\(in srgb, var\(--text\)/);
 });

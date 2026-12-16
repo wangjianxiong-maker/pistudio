@@ -123,14 +123,13 @@ import { useResizablePanel } from "@/hooks/useResizablePanel";
 import { useScrollbarVisibility } from "@/hooks/useScrollbarVisibility";
 import { useSessionUiState } from "@/hooks/useSessionUiState";
 import { archiveViewState, filesFoldState, useSidebarMotion } from "@/hooks/useSidebarMotion";
-import { DirectoryPicker } from "./DirectoryPicker";
 import { UWorkProjectCreateDialog } from "./UWorkProjectCreateDialog";
 import { UWorkSearchDialog } from "./UWorkSearchDialog";
 import { FileExplorer, type FileExplorerHandle, type FileExplorerToast } from "./FileExplorer";
 import { PiStudioTitle } from "./PiStudioTitle";
 import { ProjectWorktreePicker, type ProjectWorktreePickerHandle, type WorktreeRemoval } from "./ProjectWorktreePicker";
 import { SessionSearch } from "./SessionSearch";
-import { SessionTree, sessionRowTitle, type SessionTreeReveal } from "./SessionTree";
+import { SessionActivityDot, SessionTree, sessionRowTitle, type SessionTreeReveal } from "./SessionTree";
 import { menuFocusReturnTarget, SidebarMenu, SidebarMenuQuestion, type SidebarMenuAnchor, type SidebarMenuItem } from "./SidebarMenu";
 import { SidebarToast, type SidebarToastAction, type SidebarToastData } from "./SidebarToast";
 import {
@@ -312,7 +311,7 @@ interface Props {
 export interface SessionSidebarControl {
   /** Identity, then the sidebar's cwd, then `onNewSession`, as any new session. */
   startNewSessionIn(target: NewSessionTarget): void;
-  /** The header "+" (Ctrl+Alt+N too): false when the sidebar has no folder to start in; true also when it asks for one because that folder is gone. */
+  /** Start a standalone task in a fresh workspace. */
   startNewSession(): boolean;
   /**
    * Opens the folder picker; the validated folder goes to `onPicked`, which
@@ -358,6 +357,8 @@ const ARCHIVE_OLDER_THAN_MS = 7 * 24 * 60 * 60 * 1000;
 /** The archive bar's "Delete archived over 30 days ago", by archive time. */
 const ARCHIVED_DELETE_AFTER_MS = 30 * 24 * 60 * 60 * 1000;
 const TOAST_TITLE_MAX = 28;
+const PROJECT_PREVIEW_LIMIT = 5;
+const TASK_PREVIEW_LIMIT = 5;
 
 /**
  * The files section below the sessions (the desktop's default layout). Its
@@ -619,6 +620,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
   const [pinnedCollapsed, setPinnedCollapsed] = useState(false);
   const [projectsSectionOpen, setProjectsSectionOpen] = useState(true);
   const [tasksSectionOpen, setTasksSectionOpen] = useState(true);
+  const [projectsShowAll, setProjectsShowAll] = useState(false);
   const [tasksShowAll, setTasksShowAll] = useState(false);
   const [commandSearchOpen, setCommandSearchOpen] = useState(false);
   const [viewMenuOpen, setViewMenuOpen] = useState(false);
@@ -665,6 +667,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
   // when the user folds or goes in or out, never on a restore, a drag, keys,
   // a resize or a layout switch, and not at all under reduced motion. The
   // current values tell a change from a repeat, which starts nothing.
+  const { phase: groupMotion, start: startGroupMotion, end: endGroupMotion } = useSidebarMotion();
   const { phase: filesFoldPhase, start: startFilesFold, end: endFilesFold } = useSidebarMotion();
   const { phase: archivePhase, start: startArchiveMotion, end: endArchiveMotion } = useSidebarMotion();
   const filesCollapsedRef = useRef(filesCollapsed);
@@ -873,18 +876,6 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
   // The explorer's scroll container is always mounted (empty without a cwd),
   // so the scrollbar hook stays bound to the element that is on the page.
   const headerRef = useRef<HTMLDivElement>(null);
-  // The brand's width, for the chat header to place the sidebar's toggle where
-  // this row has it once the sidebar is closed (AppShell).
-  const brandRowRef = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const brand = brandRowRef.current?.firstElementChild;
-    if (!brand) return;
-    const publish = () => document.documentElement.style.setProperty("--brand-width", `${(brand as HTMLElement).offsetWidth}px`);
-    publish();
-    const observer = new ResizeObserver(publish);
-    observer.observe(brand);
-    return () => observer.disconnect();
-  }, []);
   const explorerScrollRef = useRef<HTMLDivElement>(null);
   useScrollbarVisibility(explorerScrollRef);
   // The toolbar row's search button: always there and enabled, so focus has
@@ -1343,21 +1334,13 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     openFolderForNewSession((target) => startNewSessionInRef.current(target), opener);
   }, [openFolderForNewSession]);
 
-  // Header "+": a new session in the sidebar's current cwd (worktree).
-  // Ctrl+Alt+N calls it with no opener: focus goes back where it was.
-  const handleNewSession = useCallback((opener?: HTMLElement) => {
-    const normalized = (newSessionCwd ?? "").replace(/\\/g, "/");
-    const isStandaloneTemp = !newSessionCwd
-      || /(?:^|\/)\.pi\/workspace(?:\/|$)/.test(normalized);
-    if (isStandaloneTemp) {
-      openDefaultDirectoryForNewSession((target) => startNewSessionInRef.current(target));
-      return true;
-    }
-    if (newSessionCwdGone) askFolderForNewSession(opener ?? focusedElement());
-    else startNewSessionIn({ cwd: newSessionCwd });
+  // Global task actions always start outside a project. Only a project row
+  // supplies its own root or current worktree through handleGroupNew.
+  const handleNewSession = useCallback(() => {
+    openDefaultDirectoryForNewSession((target) => startNewSessionInRef.current(target));
     return true;
-  }, [askFolderForNewSession, newSessionCwd, newSessionCwdGone, openDefaultDirectoryForNewSession, startNewSessionIn]);
-  startNewSessionRef.current = () => handleNewSession();
+  }, [openDefaultDirectoryForNewSession]);
+  startNewSessionRef.current = handleNewSession;
 
   const recentProjects = useMemo(() => getRecentProjects(allSessions), [allSessions]);
 
@@ -2389,8 +2372,28 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
       delete next[project.key];
       next[project.key] = expanded(project);
     }
+    startGroupMotion("in");
     saveGroupChoices(next, null);
-  }, [groupExpansion, model.projects, saveGroupChoices]);
+  }, [groupExpansion, model.projects, saveGroupChoices, startGroupMotion]);
+
+  // Reset on reopen so the closing animation keeps its original height.
+  const resetProjects = () => {
+    setProjectsShowAll(false);
+    setAllGroupsExpanded(() => false);
+    setProjectsSectionOpen(true);
+  };
+  const resetTasks = () => {
+    setTasksShowAll(false);
+    setTasksSectionOpen(true);
+  };
+  const resetTaskList = () => {
+    setListMode("projects");
+    saveListMode("projects");
+    setArchiveView(false);
+    resetProjects();
+    resetTasks();
+    sectionsRef.current?.scrollTo(0, 0);
+  };
 
   // Expanding or collapsing a group only changes the view: it never moves the
   // cwd (picking a project does that, in the files tab). With Alt, every
@@ -2407,8 +2410,9 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     // Re-inserted, so the choice counts as the newest one kept.
     delete next[projectKey];
     next[projectKey] = expanded;
+    startGroupMotion(expanded ? "in" : "out");
     saveGroupChoices(next, [projectKey]);
-  }, [groupExpansion, projectByKey, saveGroupChoices, setAllGroupsExpanded, shownGroupExpansion]);
+  }, [groupExpansion, projectByKey, saveGroupChoices, setAllGroupsExpanded, shownGroupExpansion, startGroupMotion]);
 
   // The window a click opens is the one its row offers now (`nextShown`):
   // decided at the click, by position, so a row that turns selected, unread
@@ -2423,23 +2427,6 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     setMoreShown((prev) => showLessFamilies(prev, key));
   }, []);
 
-  // The toolbar's Sort by date: the list switches between project groups and
-  // the recent list, and the open session's row is brought into view in the
-  // list it switched to, as when it was opened. Its cell is always there, so
-  // the row's widths never change with the view: on the files tab or over
-  // the archive view it shows the session list, as the recent one (as the
-  // search opens the sessions' where the files have none to offer).
-  const handleToggleListMode = () => {
-    const listInView = (stacked || sidebarTab === "sessions") && !archiveView;
-    const next: SidebarListMode = listInView && listMode === "recent" ? "projects" : "recent";
-    if (!listInView) {
-      switchTab("sessions");
-      if (archiveView) setArchiveView(false);
-    }
-    setListMode(next);
-    saveListMode(next);
-    openRevealRef.current = selectedSessionId;
-  };
   const handleToggleRecentSection = (section: RecentSection) => {
     const next = recentCollapsed.includes(section)
       ? recentCollapsed.filter((item) => item !== section)
@@ -2699,14 +2686,6 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     if (!changesKeyDisabled || !key || sidebarFocusRef.current !== key) return;
     handOffDisabledKeyFocus(document, key, selectedTabButton());
   }, [changesKeyDisabled, selectedTabButton]);
-  // The toolbar row's search button searches the files on the files tab:
-  // the head has no search of its own. Below the sessions it is the
-  // sessions' search alone; the files section's header has the files'.
-  const sessionsShown = stacked || sidebarTab === "sessions";
-  const searchesFiles = !stacked && sidebarTab === "files" && explorerCwd !== null;
-  // Sort by date is pressed while the recent list is in view: not on the
-  // files tab, nor under the archive view.
-  const listModePressed = listMode === "recent" && sessionsShown && !archiveView;
   // What the toolbar row's widths depend on: New's label, and the tabs (the
   // chosen tab's label is bolder, the files tab carries the count). The
   // brand's text reports its own changes (fitHeader).
@@ -2820,31 +2799,35 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     return /(?:^|\/)\.pi\/workspace(?:\/|$)/.test(normalized);
   }, []);
 
-  const hasExpandedProjects = useMemo(
-    () => model.projects.some((project) => !isTempWorkspacePath(project.root) && isGroupExpanded(project, shownGroupExpansion)),
-    [model.projects, shownGroupExpansion, isTempWorkspacePath],
-  );
-  const canToggleProjects = useMemo(
-    () => model.projects.some((project) => !isTempWorkspacePath(project.root)),
+  const projects = useMemo(
+    () => model.projects.filter((project) => !isTempWorkspacePath(project.root)),
     [model.projects, isTempWorkspacePath],
   );
+  const canToggleProjects = projects.length > 0;
+  const hasMoreProjects = projects.length > PROJECT_PREVIEW_LIMIT;
+  const shownProjects = useMemo(() => {
+    if (projectsShowAll || !hasMoreProjects) return projects;
+    const preview = projects.slice(0, PROJECT_PREVIEW_LIMIT);
+    // Keep the active project's sessions reachable after a search or deep link.
+    const current = projects.find((project) => project.current);
+    if (current && !preview.includes(current)) preview[PROJECT_PREVIEW_LIMIT - 1] = current;
+    return preview;
+  }, [projects, projectsShowAll, hasMoreProjects]);
+  const hasExpandedProjects = shownProjects.some((project) => isGroupExpanded(project, shownGroupExpansion));
   const visibleProjectRows = useMemo(() => {
-    const tempProjectKeys = new Set(
-      model.projects.filter((project) => isTempWorkspacePath(project.root)).map((project) => project.key),
-    );
+    const shownKeys = new Set(shownProjects.map((project) => project.key));
     return model.rows.filter((row) => {
       if (row.kind === "footer-open" || row.kind === "footer-archived") return false;
       if (row.kind === "spacer" && row.key === "footer-spacer") return false;
-      if (listMode === "projects") {
-        if (row.kind === "group" && tempProjectKeys.has(row.project.key)) return false;
-        if (row.kind === "group-empty" && tempProjectKeys.has(row.project.key)) return false;
-        if (row.kind === "group-more" && tempProjectKeys.has(row.projectKey)) return false;
-        if (row.kind === "session" && row.context === "group" && tempProjectKeys.has(row.project.key)) return false;
-        if (row.kind === "spacer" && row.key.startsWith("group-spacer:") && tempProjectKeys.has(row.key.slice("group-spacer:".length))) return false;
-      }
+      if (listMode === "recent") return true;
+      if (row.kind === "group" && !shownKeys.has(row.project.key)) return false;
+      if (row.kind === "group-empty" && !shownKeys.has(row.project.key)) return false;
+      if (row.kind === "group-more" && !shownKeys.has(row.projectKey)) return false;
+      if (row.kind === "session" && row.context === "group" && !shownKeys.has(row.project.key)) return false;
+      if (row.kind === "spacer" && row.key.startsWith("group-spacer:") && !shownKeys.has(row.key.slice("group-spacer:".length))) return false;
       return true;
     });
-  }, [model.rows, model.projects, listMode, isTempWorkspacePath]);
+  }, [model.rows, shownProjects, listMode]);
   const projectsTreeHeight = useMemo(() => {
     const heights = SIDEBAR_ROW_HEIGHTS[treeLayout];
     let total = 8 + (archiveView ? 34 : 0);
@@ -2866,7 +2849,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
         return new Date(b.latestModified).getTime() - new Date(a.latestModified).getTime();
       });
   }, [allSessions, uiState, runningSessionIds, isTempWorkspacePath]);
-  const visibleTaskFamilies = tasksShowAll ? recentTaskFamilies : recentTaskFamilies.slice(0, 5);
+  const visibleTaskFamilies = tasksShowAll ? recentTaskFamilies : recentTaskFamilies.slice(0, TASK_PREVIEW_LIMIT);
 
   return (
     <div
@@ -2903,35 +2886,37 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
         projectNames={projectNames}
         onClose={() => setCommandSearchOpen(false)}
         onSelectSession={handleSelectSessionFromList}
-        onNewTask={() => handleNewSession()}
-        onAddProject={() => handleOpenOtherProject()}
+        onNewTask={handleNewSession}
+        onAddProject={() => askFolderForNewSession(focusedElement())}
         onOpenPlugins={onOpenPlugins}
       />
 
       {/* UWork-style top brand & primary navigation */}
       <div ref={headerRef} className="uwork-sidebar-top">
-        <div ref={brandRowRef} className="uwork-sidebar-brand-row">
-          <PiStudioTitle onWidthChange={fitHeader} />
-          {onToggleSidebar && (
-            <button
-              type="button"
-              className="uwork-icon-btn uwork-sidebar-collapse-btn"
-              onClick={onToggleSidebar}
-              title={floating ? "固定展开侧边栏" : t("sidebar.hide")}
-              aria-label={floating ? "固定展开侧边栏" : t("sidebar.hide")}
-            >
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <rect x="3" y="3" width="18" height="18" rx="2" />
-                <line x1="9" y1="3" x2="9" y2="21" />
-              </svg>
-            </button>
-          )}
-        </div>
+        {!floating && (
+          <div className="uwork-sidebar-brand-row">
+            <PiStudioTitle onWidthChange={fitHeader} />
+            {onToggleSidebar && (
+              <button
+                type="button"
+                className="uwork-icon-btn uwork-sidebar-collapse-btn"
+                onClick={onToggleSidebar}
+                title={t("sidebar.hide")}
+                aria-label={t("sidebar.hide")}
+              >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <rect x="3" y="3" width="18" height="18" rx="2" />
+                  <line x1="9" y1="3" x2="9" y2="21" />
+                </svg>
+              </button>
+            )}
+          </div>
+        )}
         <nav className="uwork-sidebar-nav" aria-label="主导航">
           <button
             type="button"
             className="uwork-nav-item"
-            onClick={(event) => handleNewSession(event.currentTarget)}
+            onClick={handleNewSession}
           >
             <MessageCirclePlusIcon size={16} className="uwork-nav-icon" />
             <span className="uwork-nav-label">新建任务</span>
@@ -2959,7 +2944,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
         </nav>
       </div>
 
-      {/* UWork-style Task List region: divider + list header + Projects & Tasks sections */}
+      {/* UWork-style Task List region: Projects & Tasks sections */}
       <div
         ref={sessionsPanelRef}
         id="session-sidebar-panel-sessions"
@@ -2971,7 +2956,9 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
         onScrollCapture={rememberScroll}
       >
         <div className="uwork-task-list-header">
-          <span className="uwork-task-list-title">任务列表</span>
+          <button type="button" className="uwork-task-list-title" title="折叠列表" onClick={resetTaskList}>
+            任务列表
+          </button>
           <button
             ref={searchButtonRef}
             type="button"
@@ -2986,7 +2973,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
           <div ref={viewMenuRef} className="uwork-view-menu-wrap">
             <button
               type="button"
-              className={`uwork-icon-btn${viewMenuOpen || listModePressed ? " is-active" : ""}`}
+              className={`uwork-icon-btn${viewMenuOpen || listMode === "recent" ? " is-active" : ""}`}
               aria-haspopup="menu"
               aria-expanded={viewMenuOpen}
               aria-label="切换视图"
@@ -3072,13 +3059,13 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
         >
           <div ref={sectionsRef} className="uwork-sections-body scrollbar-subtle">
             {/* Projects purpose section */}
-            <section className="uwork-purpose-section is-projects" aria-label="项目">
+            <section className="uwork-purpose-section is-projects" data-folded={!projectsSectionOpen} aria-label="项目">
               <div className="uwork-purpose-header">
                 <button
                   type="button"
                   className="uwork-purpose-toggle"
                   aria-expanded={projectsSectionOpen}
-                  onClick={() => setProjectsSectionOpen((open) => !open)}
+                  onClick={() => projectsSectionOpen ? setProjectsSectionOpen(false) : resetProjects()}
                 >
                   <span className="uwork-purpose-title">项目</span>
                   <ChevronIcon
@@ -3101,18 +3088,21 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
                   <button
                     type="button"
                     className="uwork-icon-btn"
-                    title={t("sidebar.openOtherProject")}
-                    aria-label={t("sidebar.openOtherProject")}
-                    onClick={() => handleOpenOtherProject()}
+                    title="新建项目"
+                    aria-label="新建项目"
+                    onClick={(event) => askFolderForNewSession(event.currentTarget)}
                   >
                     <PlusIcon size={14} />
                   </button>
                 </div>
               </div>
 
-              {projectsSectionOpen && (
+              <div className="uwork-section-clip" inert={!projectsSectionOpen}>
                 <div
-                  className="sidebar-sessions-views uwork-projects-tree-host"
+                  className={`sidebar-sessions-views uwork-projects-tree-host${groupMotion ? " is-folding" : ""}`}
+                  onTransitionEnd={(event) => {
+                    if (event.target === event.currentTarget && event.propertyName === "height") endGroupMotion();
+                  }}
                   style={{ height: projectsTreeHeight }}
                 >
                   <div className="sidebar-sessions-view" hidden={archiveMotion.mainHidden} inert={archiveMotion.mainInert}>
@@ -3166,17 +3156,30 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
                     </div>
                   )}
                 </div>
-              )}
+                {listMode === "projects" && !archiveView && hasMoreProjects && (
+                  <button
+                    type="button"
+                    className="uwork-tasks-more"
+                    aria-expanded={projectsShowAll}
+                    onClick={() => {
+                      startGroupMotion(projectsShowAll ? "out" : "in");
+                      setProjectsShowAll((all) => !all);
+                    }}
+                  >
+                    {projectsShowAll ? t("sidebar.showLess") : t("sidebar.showMore", { count: projects.length - PROJECT_PREVIEW_LIMIT })}
+                  </button>
+                )}
+              </div>
             </section>
 
             {/* Tasks purpose section */}
-            <section className="uwork-purpose-section is-tasks" aria-label="任务">
+            <section className="uwork-purpose-section is-tasks" data-folded={!tasksSectionOpen} aria-label="任务">
               <div className="uwork-purpose-header">
                 <button
                   type="button"
                   className="uwork-purpose-toggle"
                   aria-expanded={tasksSectionOpen}
-                  onClick={() => setTasksSectionOpen((open) => !open)}
+                  onClick={() => tasksSectionOpen ? setTasksSectionOpen(false) : resetTasks()}
                 >
                   <span className="uwork-purpose-title">任务</span>
                   <ChevronIcon
@@ -3191,14 +3194,14 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
                     className="uwork-icon-btn"
                     title="新建临时任务"
                     aria-label="新建临时任务"
-                    onClick={() => openDefaultDirectoryForNewSession((target) => startNewSessionInRef.current(target))}
+                    onClick={handleNewSession}
                   >
                     <MessageCirclePlusIcon size={14} />
                   </button>
                 </div>
               </div>
 
-              {tasksSectionOpen && (
+              <div className="uwork-section-clip" inert={!tasksSectionOpen}>
                 <div className="uwork-tasks-list">
                   {visibleTaskFamilies.length === 0 ? (
                     <div className="uwork-tasks-empty">暂无任务</div>
@@ -3209,10 +3212,9 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
                         const ids = familyIds(family);
                         const isSelected = selectedSessionId !== null && ids.includes(selectedSessionId);
                         const isRunning = ids.some((id) => runningSessionIds.has(id));
-                        const isFailed = ids.some((id) => awaitingInputSessionIds.has(id));
+                        const isAwaiting = ids.some((id) => awaitingInputSessionIds.has(id));
                         const isUnread = !isSelected && ids.some((id) => unreadSessionIds.has(id));
                         const isPinned = typeof uiState.sessions?.[root.id]?.pinnedAt === "number";
-                        const dotState = isFailed ? "is-failed" : isRunning ? "is-running" : isUnread ? "is-unread" : "";
                         const title = sessionRowTitle(root);
                         const nowDate = new Date();
                         const details = root.detailsPending ? "…" : t("sidebar.messagesCount", { count: root.messageCount });
@@ -3252,11 +3254,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
                               data-hover-card={taskHoverCard}
                               onClick={() => handleSelectSessionFromList(root)}
                             >
-                              {dotState && (
-                                <span className="uwork-task-indicator" aria-hidden="true">
-                                  <span className={`uwork-task-dot ${dotState}`} />
-                                </span>
-                              )}
+                              <SessionActivityDot running={isRunning} awaiting={isAwaiting} unread={isUnread} />
                               <span className="uwork-task-title">{title}</span>
                               <span className="uwork-task-time">{formatShortRelativeTime(family.latestModified, locale, nowDate)}</span>
                             </button>
@@ -3277,19 +3275,20 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
                           </div>
                         );
                       })}
-                      {recentTaskFamilies.length > 5 && (
+                      {recentTaskFamilies.length > TASK_PREVIEW_LIMIT && (
                         <button
                           type="button"
                           className="uwork-tasks-more"
+                          aria-expanded={tasksShowAll}
                           onClick={() => setTasksShowAll((all) => !all)}
                         >
-                          {tasksShowAll ? "收起" : "显示更多"}
+                          {tasksShowAll ? t("sidebar.showLess") : t("sidebar.showMore", { count: recentTaskFamilies.length - TASK_PREVIEW_LIMIT })}
                         </button>
                       )}
                     </>
                   )}
                 </div>
-              )}
+              </div>
             </section>
           </div>
         </SessionSearch>

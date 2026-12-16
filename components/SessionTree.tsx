@@ -193,6 +193,16 @@ function anchorOf(button: HTMLElement): SidebarMenuAnchor {
   return { kind: "rect", rect: { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom }, align: "end" };
 }
 
+export function SessionActivityDot({ running, awaiting, unread }: {
+  running: boolean; awaiting: boolean; unread: boolean;
+}) {
+  const { t } = useI18n();
+  const state = awaiting ? "awaiting" : running ? "running" : unread ? "unread" : null;
+  if (!state) return null;
+  const label = t(awaiting ? "sidebar.agentAwaitingInput" : running ? "sidebar.agentRunning" : "sidebar.newSessionActivity");
+  return <span className={`session-activity-dot is-${state}`} role="img" aria-label={label} title={label} />;
+}
+
 export function SessionTree(props: SessionTreeProps): ReactNode {
   const {
     rows,
@@ -650,40 +660,12 @@ const SessionRowView = memo(function SessionRowView({
   // the suffix that tells it from its source, never the suffix.
   const forkTitle = root.name && root.relation?.kind === "fork" ? splitForkSuffix(root.name) : null;
   const details = root.detailsPending ? "…" : t("sidebar.messagesCount", { count: root.messageCount });
-  // Rows outside their project's group name it: the status dots take the
-  // place of the name in the right column, so the tooltip says it too.
   const projectPart = context === "pinned" || context === "recent" ? `${row.project.name} · ` : "";
   const tooltip = `${title}\n${projectPart}${details} · ${formatRelativeTime(root.modified, locale, nowDate)}${branch ? ` · ⑂ ${branch}` : ""}`;
 
-  // The right column says the one thing worth knowing: awaiting input, else
-  // running, else unread, else when (a pinned or recent row names its project
-  // instead).
-  // An archived row shows its family's time like every row, never the archive
-  // time: an old session archived today read as "just now" (#1351).
-  // Nothing sits before the title, so it gets the room.
-  let meta: ReactNode;
-  let metaState = "";
-  let metaTitle: string | undefined;
-  if (status.awaiting) {
-    // The run is parked on a dialog only the user can answer: the same slot as
-    // the spinner, in the unread dot's shape, in warning amber. The tooltip says
-    // which of the two it is, since the row keeps its running actions.
-    meta = <span className="session-tree-awaiting" role="img" aria-label={t("sidebar.agentAwaitingInput")} />;
-    metaState = " is-awaiting";
-    metaTitle = t("sidebar.agentAwaitingInput");
-  } else if (status.running) {
-    meta = <SpinnerIcon size={12} label={t("sidebar.agentRunning")} />;
-    metaState = " is-running";
-    metaTitle = t("sidebar.agentRunning");
-  } else if (status.unread) {
-    meta = <span className="session-tree-unread" role="img" aria-label={t("sidebar.newSessionActivity")} />;
-    metaState = " is-unread";
-    metaTitle = t("sidebar.newActivity");
-  } else if (context === "pinned" || context === "recent") {
-    meta = <span className="session-tree-project">{row.project.name}</span>;
-  } else {
-    meta = formatShortRelativeTime(family.latestModified, locale, nowDate);
-  }
+  const meta = context === "pinned" || context === "recent"
+    ? <span className="session-tree-project">{row.project.name}</span>
+    : formatShortRelativeTime(family.latestModified, locale, nowDate);
 
   const taskHoverCard = JSON.stringify({
     kind: "task",
@@ -702,6 +684,7 @@ const SessionRowView = memo(function SessionRowView({
 
   const mainContent = (
     <>
+      <SessionActivityDot running={status.running} awaiting={status.awaiting} unread={status.unread} />
       {forkTitle ? (
         <span className="session-tree-title has-fork-suffix">
           <span className="session-tree-title-base">{forkTitle.base}</span>
@@ -716,7 +699,7 @@ const SessionRowView = memo(function SessionRowView({
           {branch}
         </span>
       )}
-      <span className={`session-tree-meta${metaState}`} title={metaTitle}>{meta}</span>
+      <span className="session-tree-meta">{meta}</span>
     </>
   );
 

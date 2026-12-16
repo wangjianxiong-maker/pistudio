@@ -9,8 +9,12 @@ src=$(cd "$1" && pwd); sharp=$(cd "$2" && pwd); out=$(cd "$(dirname "$3")" && pw
 stage=$(mktemp -d); trap 'rm -rf "$stage"' EXIT
 cd "$src/.next/standalone"
 cp -R . "$stage/"; cd "$stage"
-cp -R "$src/.next/static" .next/static
-cp -R "$src/public" public
+mkdir -p .next/static
+cp -R "$src/.next/static/." .next/static/
+mkdir -p public
+cp -R "$src/public/." public/
+mkdir -p bundled-plugins
+cp "$src"/bundled-plugins/* bundled-plugins/
 cp "$src/bin/rotate-preview-secrets.js" .
 # Not found by Next's file tracing: loaded at runtime.
 mkdir -p node_modules/node-pty/prebuilds

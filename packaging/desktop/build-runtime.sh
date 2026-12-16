@@ -6,8 +6,12 @@ src=$(cd "$1" && pwd); out=$(cd "$(dirname "$2")" && pwd)/$(basename "$2")
 cd "$src"
 test -e .next/standalone/server.js && test "${SKIP_BUILD:-}" = 1 || NEXT_PRIVATE_STANDALONE=1 NEXT_TELEMETRY_DISABLED=1 npm run build
 cd .next/standalone
-cp -R ../static .next/static
-cp -R "$src/public" public
+mkdir -p .next/static
+cp -R ../static/. .next/static/
+mkdir -p public
+cp -R "$src/public/." public/
+mkdir -p bundled-plugins
+cp "$src"/bundled-plugins/* bundled-plugins/
 cp "$src/bin/rotate-preview-secrets.js" .
 # Not found by Next's file tracing: loaded at runtime.
 mkdir -p node_modules/node-pty/prebuilds && cp -R "$src/node_modules/node-pty/prebuilds/darwin-arm64" node_modules/node-pty/prebuilds/

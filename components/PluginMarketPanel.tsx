@@ -72,6 +72,7 @@ interface UnifiedPluginItem {
   componentTypes?: string[];
   homepage?: string;
   source?: ClaudePluginSourceSpec;
+  unavailableReason?: string;
   installed: boolean;
   enabled: boolean;
   installedInfo?: InstalledClaudePlugin;
@@ -149,6 +150,7 @@ function componentTypeLabel(type: string): string {
 function marketplaceDisplayLabel(id: string): string {
   if (id === "zcode-plugins-official") return "iWork 官方市场";
   if (id === "claude-plugins-official") return "Claude 官方社区";
+  if (id === "pistudio") return "PiStudio 内置";
   if (id === "local-cache") return "本机缓存";
   if (id === "local-import") return "本地导入";
   if (id === "git-import") return "Git 导入";
@@ -355,6 +357,7 @@ export function PluginMarketPanel({
         componentTypes: entry.componentTypes,
         homepage: entry.homepage,
         source: entry.source,
+        unavailableReason: entry.unavailableReason,
         installed: Boolean(inst),
         enabled: inst?.enabled ?? false,
         installedInfo: inst,
@@ -405,6 +408,7 @@ export function PluginMarketPanel({
         componentTypes: m?.componentTypes,
         homepage: inst.homepage ?? m?.homepage,
         source: m?.source,
+        unavailableReason: m?.unavailableReason,
         installed: true,
         enabled: inst.enabled,
         installedInfo: inst,
@@ -883,10 +887,11 @@ export function PluginMarketPanel({
             <button
               type="button"
               className="iwork-pill-btn"
-              disabled={busy}
+              disabled={busy || Boolean(item.unavailableReason)}
+              title={item.unavailableReason}
               onClick={() => handleInstall(item)}
             >
-              {busy ? "安装中" : "安装"}
+              {busy ? "安装中" : item.unavailableReason ? "缺少依赖" : item.source?.type === "bundled" ? "启用内置" : "安装"}
             </button>
           )}
         </div>
@@ -970,10 +975,11 @@ export function PluginMarketPanel({
                   <button
                     type="button"
                     className="iwork-pill-btn is-primary"
-                    disabled={busyIds.has(selectedItem.id)}
+                    disabled={busyIds.has(selectedItem.id) || Boolean(selectedItem.unavailableReason)}
+                    title={selectedItem.unavailableReason}
                     onClick={() => handleInstall(selectedItem)}
                   >
-                    {busyIds.has(selectedItem.id) ? "安装中…" : "安装"}
+                    {busyIds.has(selectedItem.id) ? "安装中" : selectedItem.unavailableReason ? "缺少依赖" : selectedItem.source?.type === "bundled" ? "启用内置" : "安装"}
                   </button>
                 )}
               </div>

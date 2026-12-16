@@ -1,6 +1,6 @@
 {
   "name": "@wangjianxiong/pistudio",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "PiStudio — Web workspace for the pi coding agent",
   "homepage": "https://github.com/wangjianxiong-maker/pistudio#readme",
   "repository": {
@@ -26,8 +26,10 @@
   },
   "files": [
     "bin",
+    "bundled-plugins",
     ".next",
     "!.next/cache",
+    "!.next/standalone",
     "!.next/dev",
     "!.next/**/*.js.map",
     "public",

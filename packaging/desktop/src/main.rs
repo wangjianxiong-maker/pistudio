@@ -147,16 +147,16 @@ fn main() {
                     }
                     NewWindowResponse::Deny
                 });
-            // macOS: no title bar. The traffic lights sit over the sidebar's
-            // brand row, centered on it (10px above it, 32px tall): the 14pt
-            // buttons start at twice this inset, so 7 and 19 put their center
-            // 26pt from the top, the brand's midline. Windows keeps its bar.
+            // Wry adds the vertical inset to the native 14pt button height.
+            // AppKit keeps the button center 16pt above the bottom of that bar.
             #[cfg(target_os = "macos")]
             {
+                const BRAND_CENTER: f64 = 10. + 32. / 2.;
+                const EXTRA_HEIGHT: f64 = BRAND_CENTER + 16. - 14.;
                 builder = builder
                     .hidden_title(true)
                     .title_bar_style(tauri::TitleBarStyle::Overlay)
-                    .traffic_light_position(tauri::LogicalPosition::new(7., 19.));
+                    .traffic_light_position(tauri::LogicalPosition::new(7., EXTRA_HEIGHT));
             }
             #[allow(unused_mut)]
             let mut builder = builder.initialization_script(

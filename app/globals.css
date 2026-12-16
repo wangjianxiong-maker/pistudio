@@ -3061,6 +3061,7 @@ span.token.table {
   --workspace-shell-inset: 6px;
   --workspace-panel-radius: 12px;
   --workspace-panel-gap: 6px;
+  --panel-motion: 210ms cubic-bezier(.22, .72, .25, 1);
 }
 
 .app-shell-root {
@@ -3133,7 +3134,7 @@ html[data-theme="iwork"] .uwork-sidebar {
   .sidebar-container {
     position: relative;
     overflow: hidden;
-    transition: width 0.2s ease, min-width 0.2s ease;
+    transition: width var(--panel-motion), min-width var(--panel-motion);
   }
   .sidebar-container.sidebar-open {
     width: var(--sidebar-width, 264px);
@@ -3178,7 +3179,7 @@ html[data-theme="iwork"] .uwork-sidebar {
 
   .workspace-stage {
     padding: var(--workspace-shell-inset) var(--workspace-shell-inset) var(--workspace-shell-inset) 0;
-    transition: padding-left 0.2s ease;
+    transition: padding-left var(--panel-motion);
   }
   .workspace-stage.workspace-stage-sidebar-closed {
     padding-left: var(--workspace-shell-inset);
@@ -3195,7 +3196,7 @@ html[data-theme="iwork"] .uwork-sidebar {
   .right-panel-container {
     overflow: hidden;
     border-radius: var(--workspace-panel-radius);
-    transition: width 0.2s ease, min-width 0.2s ease;
+    transition: width var(--panel-motion), min-width var(--panel-motion);
     flex-shrink: 0;
   }
   .right-panel-container.right-panel-open {
@@ -3542,23 +3543,6 @@ html[data-theme="iwork"] .uwork-sidebar {
 
 .uwork-header-collapsed-controls + .uwork-header-main {
   padding-left: 8px;
-}
-
-/* Closed, the sidebar's toggle stays where the open sidebar had it: its width
-   less the brand row's 8px edge, the 6px gap and the 28px button, less the
-   brand that sits to the button's left, less the stage's 6px inset. */
-@media (min-width: 641px) {
-  .workspace-stage-sidebar-closed {
-    /* The open sidebar's toggle: its width less the brand row's 8px edge,
-       the 6px gap, the toggle and the brand to the toggle's left, less this
-       stage's 6px inset. */
-    --sidebar-toggle-left: calc(var(--sidebar-width, 264px) - 20px - var(--sidebar-toggle-size, 24px) - var(--brand-width, 122px));
-  }
-  .workspace-stage-sidebar-closed .uwork-header-collapsed-controls {
-    padding-left: max(8px, var(--sidebar-toggle-left));
-    /* The chat's top bar is 2px higher than the sidebar's brand row. */
-    top: 2px;
-  }
 }
 
 .uwork-header-title-wrap {
@@ -8513,5 +8497,12 @@ html.dark .markdown-body button.uwork-inline-file-link:hover {
     color: var(--text-muted) !important;
     -webkit-background-clip: border-box;
     background-clip: border-box;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sidebar-container, .workspace-stage, .right-panel-container,
+  .sidebar-overlay-backdrop, .right-panel-overlay-backdrop {
+    transition: none !important;
   }
 }

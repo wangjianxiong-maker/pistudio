@@ -1,3 +1,4 @@
+import { bundledIcon, bundledPlugins, extractBundledPlugin, unavailableReason } from "./bundled-plugins";
 import {
   normalizePluginProjectCwd,
   pluginMcpEntryFingerprint,
@@ -50,6 +51,7 @@ export type ClaudePluginScope = "global" | "project";
 export type ClaudePluginConfigScope = "user" | "workspace";
 
 export type ClaudePluginSourceSpec =
+  | { type: "bundled"; id: string }
   | { type: "local"; path: string }
   | { type: "zip"; url: string; subdir?: string }
   | { type: "git"; url: string; subdir?: string; ref?: string };
@@ -107,6 +109,8 @@ export interface MarketplacePluginEntry {
   homepage?: string;
   source: ClaudePluginSourceSpec;
   localReady: boolean;
+  unavailableReason?: string;
+  onDemand?: boolean;
   installed: boolean;
   enabled: boolean;
 }
@@ -999,7 +1003,7 @@ export async function listAllPluginsOverview(
   const installedById = new Map(installed.map((p) => [p.id, p]));
   const iconMap = loadZCodeIconSourceMap(home);
   const [iworkJson, bundledEntries] = await Promise.all([
-    fetchIWorkMarketplace(agentDir, forceRefresh),
+    forceRefresh ? fetchIWorkMarketplace(agentDir, true) : cachedIWorkMarketplace?.data ?? readJsonSafe(iworkCacheFilePath(agentDir)),
     Promise.resolve(parseZCodeBundledEntries(home, installedById, iconMap)),
   ]);
 
@@ -1007,9 +1011,21 @@ export async function listAllPluginsOverview(
     ...entry,
     icon: entry.icon || iconMap.get(entry.name),
   }));
+  const builtins: MarketplacePluginEntry[] = Array.from(bundledPlugins.values(), entry => ({
+    id: entry.id, name: entry.name, displayName: entry.displayName,
+    description: [entry.description, entry.requirements].filter(Boolean).join(" · "),
+    author: entry.author, version: entry.version, category: entry.category,
+    componentTypes: entry.componentTypes, keywords: entry.keywords, homepage: entry.homepage,
+    icon: bundledIcon(entry.id), marketplace: "pistudio", origin: "iwork",
+    source: { type: "bundled", id: entry.id }, localReady: true,
+    installed: false, enabled: false, unavailableReason: unavailableReason(entry.id),
+    onDemand: ["documents", "spreadsheets", "presentations", "pdf"].includes(entry.id)
+      && !installedById.has(entry.id) && resolved.workspaceOverrides[entry.id] !== false
+      && !existsSync(path.join(globalPluginsRoot(agentDir), `.removed-${entry.id}`)),
+  }));
   const seenIds = new Set<string>();
   const mergedEntries: MarketplacePluginEntry[] = [];
-  for (const entry of [...bundledEntries, ...cdnEntries]) {
+  for (const entry of [...builtins, ...bundledEntries, ...cdnEntries]) {
     if (seenIds.has(entry.id)) continue;
     seenIds.add(entry.id);
     const existing = installedById.get(entry.id);
@@ -1104,7 +1120,17 @@ export async function installClaudePlugin(
     let sourceDir: string;
     let sourceLabel: string;
 
-    if (input.source.type === "local") {
+    if (input.source.type === "bundled") {
+      const id = input.source.id;
+      if (!bundledPlugins.has(id) || (input.id && input.id !== id)) throw refusal("内置插件标识无效", 400);
+      const reason = unavailableReason(id);
+      if (reason) throw refusal(reason, 400);
+      tempDir = mkdtempSync(path.join(tmpdir(), "pistudio-builtin-"));
+      sourceDir = tempDir;
+      const entry = await extractBundledPlugin(id, sourceDir);
+      input = { ...entry, id, source: input.source, marketplace: "pistudio", icon: bundledIcon(id) };
+      sourceLabel = `builtin:${id}@${entry.version}`;
+    } else if (input.source.type === "local") {
       const localTarget = expandHome(input.source.path);
       if (!existsSync(localTarget)) {
         throw refusal(`插件路径不存在：${localTarget}`, 400);
@@ -1172,6 +1198,15 @@ export async function installClaudePlugin(
       const installPath = resolveSafePluginInstallDir(target, id);
       const registry = readRegistry(agentDir);
       const previous = registry.find((p) => p.id === id);
+      if (!previous && input.source.type === "bundled" && existsSync(installPath)) {
+        throw refusal("已有同名插件目录，请先检查本地文件", 409);
+      }
+      if (previous && input.source.type === "bundled") {
+        if (previous.sourceLabel === sourceLabel && existsSync(previous.installPath)) return previous;
+        if (!previous.sourceLabel?.startsWith(`builtin:${id}@`) || !previous.enabled) {
+          throw refusal("请先处理已有插件或已停用的版本", 409);
+        }
+      }
 
       mkdirSync(target.rootDir, { recursive: true });
       const stagingDir = path.join(target.rootDir, `.staging-${id}-${process.pid}-${Date.now()}`);
@@ -1605,6 +1640,7 @@ export async function uninstallClaudePlugin(
         }
       }
 
+      if (bundledPlugins.has(id)) mkdirSync(path.join(target.rootDir, `.removed-${id}`), { recursive: true });
       previousPackages = await syncGlobalPackageSetting(target, safeInstallPath, "remove");
       rmSync(safeInstallPath, { recursive: true, force: true });
 

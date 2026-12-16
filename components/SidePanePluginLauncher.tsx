@@ -36,6 +36,7 @@ interface LauncherPluginEntry {
   category?: string;
   marketplace?: string;
   source?: ClaudePluginSourceSpec;
+  onDemand?: boolean;
   installed?: InstalledClaudePlugin;
 }
 
@@ -123,6 +124,7 @@ export function SidePanePluginLauncher({
         category: m.category,
         marketplace: m.marketplace,
         source: m.source,
+        onDemand: m.onDemand,
         installed: inst,
       };
     });
@@ -203,6 +205,10 @@ export function SidePanePluginLauncher({
       refreshPluginVisuals();
       if (data.overview?.installed) setInstalled(data.overview.installed);
       else await load();
+      if (entry.onDemand) {
+        const active = data.overview?.installed?.find((item: InstalledClaudePlugin) => item.id === entry.id && item.enabled);
+        if (active) onOpenPlugin(toOpenedPlugin(entry, active));
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "操作失败");
     } finally {
@@ -249,11 +255,11 @@ export function SidePanePluginLauncher({
               const actionLabel = isBusy
                 ? "处理中…"
                 : !entry.installed
-                  ? "安装"
+                  ? entry.onDemand ? "打开" : entry.source?.type === "bundled" ? "启用内置" : "安装"
                   : !entry.installed.enabled
                     ? "启用"
                     : "打开";
-              const isOpenAction = Boolean(entry.installed?.enabled) && !isBusy;
+              const isOpenAction = Boolean(entry.installed?.enabled || entry.onDemand) && !isBusy;
               return (
                 <button
                   key={entry.id}

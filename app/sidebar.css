@@ -270,53 +270,24 @@ a.session-tree-main {
   cursor: pointer;
 }
 
-.session-tree-unread {
-  position: relative;
-  flex: none;
+/* The activity dot and pin share one slot, including on pinned rows. */
+.session-tree-session,
+.uwork-task-row {
+  --pin-center: 13px;
+}
+
+.session-activity-dot {
+  position: absolute;
+  left: calc(var(--pin-center) - 3px);
+  top: calc(50% - 3px);
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: #0891b2;
+  background: var(--accent);
 }
 
-.session-tree-unread::after {
-  content: "";
-  position: absolute;
-  inset: -3px;
-  border: 1.4px solid #0891b2;
-  border-radius: 50%;
-  opacity: 0.35;
-  animation: session-tree-status-pulse 1.6s ease-in-out infinite;
-}
-
-/* A run parked on an extension's dialog (select / confirm / input / editor, or
-   an open custom overlay): the same dot and breath as unread, in warning amber,
-   because what it wants is the person, not time. */
-.session-tree-awaiting {
-  position: relative;
-  flex: none;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: #d97706;
-}
-
-.session-tree-awaiting::after {
-  content: "";
-  position: absolute;
-  inset: -3px;
-  border: 1.4px solid var(--warning);
-  border-radius: 50%;
-  opacity: 0.35;
-  animation: session-tree-status-pulse 1.6s ease-in-out infinite;
-}
-
-@keyframes session-tree-status-pulse {
-  50% {
-    transform: scale(1.6);
-    opacity: 0;
-  }
-}
+.session-activity-dot.is-awaiting { background: var(--warning); }
+.session-activity-dot.is-unread { background: var(--success); }
 
 /* Titles are the content: the text color, the file tree's 12px (13px on a
    phone, below); the selected one a little heavier. */
@@ -374,7 +345,7 @@ a.session-tree-main {
   vertical-align: -1px;
 }
 
-/* The right column: the time, or the running spinner / unread dot in its place. */
+/* The right column holds the time or project name. */
 .session-tree-meta {
   display: flex;
   flex: none;
@@ -535,7 +506,7 @@ a.session-tree-main {
 /* Desktop: pin on left + archive on right on hover (matching iWork). */
 .session-tree-pin-action {
   position: absolute;
-  left: 3px;
+  left: calc(var(--pin-center) - 10px);
   top: 50%;
   transform: translateY(-50%);
   z-index: 2;
@@ -573,15 +544,11 @@ a.session-tree-main {
   display: flex;
 }
 
-.session-tree-meta.is-running {
-  color: var(--accent);
-}
-
 .session-tree-session:hover .session-tree-meta {
   display: none;
 }
 
-/* A running row has no archive button: its spinner stays beside ⋯. */
+/* Running rows have no archive action, leaving room for the time. */
 .session-tree-session.is-running:hover .session-tree-meta {
   display: flex;
 }
@@ -1033,14 +1000,6 @@ a.session-tree-main {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .session-tree-unread::after {
-    animation: none;
-  }
-
-  .session-tree-awaiting::after {
-    animation: none;
-  }
-
   .session-tree-chevron {
     transition: none;
   }
@@ -1829,6 +1788,9 @@ a.session-tree-main {
    ============================================================================ */
 
 .uwork-sidebar {
+  /* Keep headings between the title and ordinary conversations in every theme. */
+  --sidebar-section-text: color-mix(in srgb, var(--text) 68%, var(--text-muted));
+  --sidebar-project-text: color-mix(in srgb, var(--text) 32%, var(--text-muted));
   background: var(--bg-panel);
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
   font-size: 14px;
@@ -1852,9 +1814,18 @@ a.session-tree-main {
 .uwork-sidebar-brand-row {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: space-between;
   gap: 6px;
   padding: 10px 8px 6px 8px;
+}
+
+/* Mirror the chat card inset above and below its toolbar. The native Mac
+   window keeps its 26pt center for the traffic lights. */
+@media (min-width: 641px) {
+  html:not([data-pistudio="macos"]) .uwork-sidebar-brand-row {
+    height: calc(var(--top-bar-height) + 2 * var(--workspace-shell-inset));
+    padding-block: var(--workspace-shell-inset);
+  }
 }
 
 .sidebar-brand.uwork-brand-wordmark {
@@ -1871,12 +1842,6 @@ a.session-tree-main {
 
 .sidebar-brand.uwork-brand-wordmark:hover {
   background: var(--bg-hover);
-}
-
-/* The row reads from its right end: the brand, and the sidebar's toggle
-   to the brand's left. */
-.uwork-sidebar-brand-row > .sidebar-brand {
-  order: 2;
 }
 
 .uwork-brand-svg {
@@ -1897,8 +1862,6 @@ a.session-tree-main {
   color: var(--accent);
 }
 
-/* The sidebar's toggle: one size, so that the chat's top bar can place its
-   own copy where this one is (AppShell, once the sidebar is closed). */
 :root {
   --sidebar-toggle-size: 24px;
 }
@@ -1984,15 +1947,22 @@ a.session-tree-main {
 }
 
 .uwork-task-list-title {
-  flex: 1 1 auto;
-  min-width: 0;
+  flex: none;
+  align-self: flex-start;
+  margin-right: auto;
   padding: 0 10px;
+  height: 24px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
   font-size: 14px;
-  font-weight: 500;
-  color: var(--text-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font-weight: 650;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.uwork-task-list-title:hover {
+  background: var(--bg-hover);
 }
 
 .uwork-icon-btn {
@@ -2047,9 +2017,10 @@ a.session-tree-main {
 }
 
 .uwork-purpose-section {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
   flex: none;
-  flex-direction: column;
   min-width: 0;
 }
 
@@ -2073,9 +2044,9 @@ a.session-tree-main {
   border: 0;
   border-radius: 6px;
   background: transparent;
-  color: var(--text-dim);
+  color: var(--sidebar-section-text);
   font-size: 14px;
-  font-weight: 500;
+  font-weight: 600;
   text-align: left;
   cursor: pointer;
   transition: color 0.12s ease;
@@ -2159,21 +2130,17 @@ a.session-tree-main {
 
 .uwork-sidebar .session-tree-group-name {
   font-size: 14px;
-  font-weight: 400;
-  color: var(--text-muted);
+  font-weight: 500;
+  color: var(--sidebar-project-text);
   transition: color 0.12s ease;
 }
 
-.uwork-sidebar .session-tree-group:hover .session-tree-group-name {
-  color: var(--text);
-}
-
 .uwork-sidebar .session-tree-group.is-current .session-tree-group-name {
-  color: var(--text-muted);
-  font-weight: 400;
+  color: var(--sidebar-section-text);
 }
 
-.uwork-sidebar .session-tree-group.is-current:hover .session-tree-group-name {
+.uwork-sidebar .session-tree-group:is(:hover, :focus-within) .session-tree-group-name,
+.uwork-sidebar .session-tree-group:is(:hover, :focus-within) .session-tree-group-folder {
   color: var(--text);
 }
 
@@ -2188,6 +2155,7 @@ a.session-tree-main {
 
 .uwork-sidebar .session-tree-title {
   font-size: 14px;
+  color: var(--text-muted);
 }
 
 .uwork-sidebar .session-tree-footer {
@@ -2209,12 +2177,17 @@ a.session-tree-main {
   align-items: center;
   width: 100%;
   height: 32px;
-  padding: 0 6px 0 4px;
+  padding: 0 6px 0 33px;
   border-radius: 8px;
   background: transparent;
-  color: var(--text);
+  color: var(--text-muted);
   font-size: 14px;
   transition: background-color 0.12s ease;
+}
+
+.uwork-sidebar .session-tree-session:is(.is-selected, :hover, :focus-within) .session-tree-title,
+.uwork-task-row:is(.is-selected, :hover, :focus-within) {
+  color: var(--text);
 }
 
 .uwork-task-row:hover {
@@ -2233,7 +2206,7 @@ a.session-tree-main {
   gap: 8px;
   min-width: 0;
   height: 100%;
-  padding: 0 4px 0 2px;
+  padding: 0 4px 0 0;
   border: 0;
   background: transparent;
   color: inherit;
@@ -2303,28 +2276,21 @@ a.session-tree-main {
   opacity: 0;
 }
 
-.uwork-task-indicator {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: none;
-  width: 8px;
-  height: 8px;
+.uwork-task-pin-action {
+  position: absolute;
+  left: calc(var(--pin-center) - 11px);
+  top: calc(50% - 11px);
 }
 
-.uwork-task-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 999px;
+:is(.session-tree-session, .uwork-task-row):has(.session-activity-dot):not(:hover, :has(:focus-visible))
+  :is(.session-tree-pin-action, .uwork-task-pin-action) {
+  opacity: 0;
+  transition: none;
 }
 
-.uwork-task-dot.is-failed {
-  background: var(--danger);
-}
-
-.uwork-task-dot.is-unread,
-.uwork-task-dot.is-running {
-  background: #0b7fff;
+:is(.session-tree-session, .uwork-task-row):is(:hover, :has(:focus-visible))
+  :is(.session-tree-pin-action, .uwork-task-pin-action) ~ * .session-activity-dot {
+  visibility: hidden;
 }
 
 .uwork-task-title {
@@ -2348,12 +2314,24 @@ a.session-tree-main {
   color: var(--text-dim);
 }
 
-.uwork-tasks-more {
+/* All three lists share the conversation text column (8px gutter + 33px). */
+.uwork-section-clip > .uwork-tasks-more,
+.uwork-sidebar .session-tree-more {
+  margin-inline: 8px max(2px, calc(8px - var(--session-tree-scrollbar, 0px)));
+}
+
+.uwork-section-clip > .uwork-tasks-more {
+  width: calc(100% - 16px);
+}
+
+.uwork-sidebar .session-tree-more { padding-left: 0; }
+
+.uwork-tasks-more,
+.uwork-sidebar .session-tree-more .session-tree-more-toggle {
   display: flex;
-  flex: none;
   align-items: center;
-  height: 28px;
-  padding: 0 10px 0 26px;
+  height: var(--row-height-compact);
+  padding: 0 10px 0 33px;
   border: 0;
   border-radius: 6px;
   background: transparent;
@@ -2363,7 +2341,13 @@ a.session-tree-main {
   cursor: pointer;
 }
 
-.uwork-tasks-more:hover {
+.uwork-sidebar .session-tree-more .session-tree-more-toggle + .session-tree-more-toggle {
+  padding-left: 10px;
+  margin-left: 0;
+}
+
+.uwork-tasks-more:hover,
+.uwork-sidebar .session-tree-more .session-tree-more-toggle:hover {
   background: var(--bg-hover);
   color: var(--text);
 }
@@ -2978,20 +2962,14 @@ a.session-tree-main {
   cursor: default;
 }
 
-/* PiStudio 桌面版 (macOS): the window has no title bar, and the three traffic
-   lights sit over this brand row, centered on it. The wordmark starts after
-   them. */
+/* Only the native macOS window overlays the sidebar with window controls. */
 html[data-pistudio="macos"] .uwork-sidebar-brand-row {
+  justify-content: flex-end;
   padding-left: 78px;
 }
 
-/* Closed, the chat's top bar has the sidebar's toggle where the open sidebar
-   had it: the sidebar's width less the row's 8px edge, the 6px gap and the
-   28px button, less the brand to the button's left, less the stage's 6px
-   inset. Under it the three lights keep their room. */
-html[data-pistudio="macos"] .workspace-stage-sidebar-closed .uwork-header-collapsed-controls {
-  padding-left: max(78px, var(--sidebar-toggle-left, 8px));
-  top: 0;
+html[data-pistudio="macos"] .uwork-sidebar-brand-row > .sidebar-brand {
+  order: 2;
 }
 
 /* The chat's top bar sits on the same midline as the brand and the lights. */
@@ -3002,4 +2980,37 @@ html[data-pistudio="macos"] .uwork-workspace-header {
 /* The sidebar closed: the workspace header takes the row's place. */
 html[data-pistudio="macos"] .workspace-stage-sidebar-closed .uwork-header-collapsed-controls {
   padding-left: 78px;
+}
+
+/* A single clipped track keeps both section toggles reversible mid-fold. */
+.uwork-purpose-section[data-folded="true"] {
+  grid-template-rows: auto minmax(0, 0fr);
+}
+.uwork-section-clip[inert] { opacity: 0; }
+.uwork-section-clip {
+  min-height: 0;
+  overflow: clip;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .uwork-purpose-section {
+    transition: grid-template-rows 180ms ease-out;
+  }
+  .uwork-section-clip {
+    transition: opacity 140ms ease-out;
+  }
+  /* Virtual rows move only on a user fold, never on scroll or catalog updates. */
+  .uwork-projects-tree-host.is-folding {
+    transition: height 180ms ease-out;
+  }
+  .uwork-projects-tree-host.is-folding .session-tree-row[data-row-key] {
+    transition: top 180ms ease-out, opacity 120ms ease-out;
+  }
+  @starting-style {
+    .uwork-projects-tree-host.is-folding .session-tree-row[data-row-key] {
+      opacity: 0;
+    }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .uwork-purpose-chevron { transition: none; }
 }

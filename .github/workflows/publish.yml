@@ -46,8 +46,16 @@ jobs:
           registry-url: https://registry.npmjs.org
           cache: npm
       - run: npm ci
+      - run: node --test lib/bundled-plugins.test.mjs
       - run: npm run build
-      - run: npm publish --access public
+      - name: Publish unless the tagged version already exists
+        run: |
+          spec=$(node -p 'const p = require("./package.json"); p.name + "@" + p.version')
+          if npm view "$spec" version --prefer-online >/dev/null 2>&1; then
+            echo "$spec already published"
+          else
+            npm publish --access public
+          fi
 
   container:
     needs: check-tag
@@ -116,6 +124,7 @@ jobs:
           cache: npm
 
       - run: npm ci
+      - run: node --test lib/bundled-plugins.test.mjs
 
       # The Tauri bundle carries its own version; keep it in step with the tag.
       - name: Take the version from package.json

@@ -91,6 +91,7 @@ import {
   SIDEBAR_DEFAULT_WIDTH,
   SIDEBAR_MAX_WIDTH,
   SIDEBAR_MIN_WIDTH,
+  SPLIT_PANEL_MIN_WIDTH,
 } from "@/lib/panel-layout";
 import type { BlockingExtensionUiRequest, SessionInfo } from "@/lib/types";
 import type { McpErrorResponse, ProjectTrustStatus } from "@/lib/api-types";
@@ -1139,6 +1140,22 @@ export function AppShell() {
     rightPanelExpanded, rightFilesTabOpen, pluginTabs, recentClosedTabs, panelTabOrder, terminalTabs, agentTabs,
     rememberSideTabs, isMobile, restoreLeft, restoreRight, selectedSession?.cwd]);
 
+  // Start each visible split at half the available workspace, after restoring
+  // session state. Dragging the divider only changes the current split.
+  const visibleSidebarWidth = sidebarOpen ? sidebarResizer.width : 0;
+  useLayoutEffect(() => {
+    if (!effectiveRightPanelOpen || rightPanelFullWidth) return;
+    const splitEvenly = () => {
+      if (window.innerWidth >= SPLIT_PANEL_MIN_WIDTH) {
+        restoreRight(getDefaultRightPanelWidth(window.innerWidth, visibleSidebarWidth));
+      }
+    };
+    splitEvenly();
+    window.addEventListener("resize", splitEvenly);
+    return () => window.removeEventListener("resize", splitEvenly);
+  }, [effectiveRightPanelOpen, rightPanelFullWidth, rightPanelOwner, visibleSidebarWidth, restoreRight]);
+
+
   // Same @mention format as the chat input's @ autocomplete, so the agent's
   // read tool resolves it the same way (it strips the @ prefix).
   const handleAtMention = useCallback((relativePath: string, isDir: boolean) => {
@@ -1513,12 +1530,9 @@ export function AppShell() {
   }, [activeCwd, invalidateWorkspaceRestore, isMobile, newSessionCwd, router, selectedSession]);
 
   // Global keyboard shortcuts (handles Esc, Ctrl+Alt+N etc.)
-  // Ctrl+Alt+N is the sidebar's "+": it starts where that button would, the
-  // project's root in place of a removed worktree's folder (#1875).
+  // The global shortcut follows the standalone task button.
   useGlobalKeyboardShortcuts({
-    onNewSession: (cwd: string) => {
-      if (!sidebarControlRef.current?.startNewSession()) handleNewSession(`kb-${Date.now()}`, cwd);
-    },
+    onNewSession: () => { sidebarControlRef.current?.startNewSession(); },
     activeCwd,
   });
 
@@ -1786,6 +1800,7 @@ export function AppShell() {
       const data = await response.json();
       if (controller.signal.aborted || selectedSessionRef.current?.id !== selectedId) return;
       if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+      if (data.activated) refreshPluginVisuals();
       handleMcpAppOpen(sessionId, data, filePath);
       if (isMobile) setSidebarOpen(false);
     }).catch((error) => {
@@ -2217,7 +2232,9 @@ export function AppShell() {
       onCreateWorktree={handleCreateNewSessionWorktree}
       onPickPlugin={(plugin) => {
         chatInputRef.current?.addPluginToken(plugin);
-        launchComposerPlugin(plugin.id);
+        if (plugin.mcpServers?.length === 1 && ensurePanelSession.current) {
+          void connectPanel(plugin.mcpServers[0], ensurePanelSession.current);
+        } else launchComposerPlugin(plugin.id);
       }}
       onBrowsePluginMarket={() => {
         setRightPanelExpanded(false);
@@ -2228,9 +2245,6 @@ export function AppShell() {
   ) : null;
   const showChat = selectedSession !== null || effectiveNewSessionCwd !== null;
   const projectTrustCwd = selectedSession?.cwd ?? effectiveNewSessionCwd;
-  // While restoring initial session from URL, don't show the placeholder
-  const showPlaceholder = initialSessionRestored && !showChat;
-
   // The Debug button shows with a chat only: without one, its panel would have nothing to close it.
   useEffect(() => {
     if (!showChat) setActiveTopPanel((panel) => panel === "debug" ? null : panel);
@@ -3169,9 +3183,7 @@ export function AppShell() {
       {/* Right workspace stage: chat card + optional right preview card */}
       <div
         className={`workspace-stage${sidebarOpen ? "" : " workspace-stage-sidebar-closed"}`}
-        // The closed header places the sidebar's toggle where the open sidebar
-        // had it (globals.css), which needs the sidebar's width here too.
-        style={{ flex: 1, display: "flex", minWidth: 0, minHeight: 0, overflow: "hidden", "--sidebar-width": `${sidebarResizer.width}px` } as React.CSSProperties}
+        style={{ flex: 1, display: "flex", minWidth: 0, minHeight: 0, overflow: "hidden" }}
       >
       {/* Center: chat */}
       <div
@@ -3949,25 +3961,6 @@ export function AppShell() {
                 {translate("workspace.startNewSession")}
               </button>
             </div>
-          ) : showPlaceholder ? (
-            activeCwd ? (
-              <div style={{ height: "100%", display: "flex", alignItems: "center", justifyContent: "center", color: "var(--text-muted)", fontSize: 15 }}>
-                 {translate("workspace.selectSession")}
-              </div>
-            ) : (
-              <div style={{ position: "absolute", top: 12, left: 12, display: "flex", alignItems: "flex-start", gap: 8, userSelect: "none", pointerEvents: "none" }}>
-                <svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" style={{ opacity: 0.7, flexShrink: 0 }}>
-                  <line x1="20" y1="12" x2="4" y2="12" /><polyline points="10 6 4 12 10 18" />
-                </svg>
-                <div>
-                   <div style={{ fontSize: 18, fontWeight: 600, color: "var(--text)", marginBottom: 8 }}>{translate("workspace.getStarted")}</div>
-                  <div style={{ fontSize: 12, color: "var(--text-muted)", lineHeight: 1.8 }}>
-                     <span style={{ color: "var(--text-dim)", marginRight: 6 }}>1.</span>{translate("workspace.selectProject")}<br />
-                     <span style={{ color: "var(--text-dim)", marginRight: 6 }}>2.</span>{translate("workspace.addModels")}
-                  </div>
-                </div>
-              </div>
-            )
           ) : null}
         </div>
       </div>

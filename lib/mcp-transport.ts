@@ -94,6 +94,9 @@ export function createPiStudioMcpTransportFactory(
     }
     return new internals.StdioTransport({
       ...stdioOptions,
+      // Desktop installs may lack a system Node. Resolve at launch so upgrades
+      // never leave a versioned runtime path in the user's MCP configuration.
+      ...(stdioOptions.command === "node" && entry.config.env?.ZCODE_PLUGIN_ID ? { command: process.execPath } : {}),
       env: serverEnvironment(options.baseEnvironment ?? process.env, configured, platform),
       inheritEnv: false,
     });

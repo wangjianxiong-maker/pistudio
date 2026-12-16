@@ -5,7 +5,7 @@ import { useI18n } from "@/hooks/useI18n";
 import type { NewSessionContext, NewSessionTarget, ProjectChoice } from "@/lib/new-session-context";
 import { focusIfLost } from "@/lib/stacked-dialog";
 import { ProjectWorktreePicker, type ProjectWorktreeControl, type ProjectWorktreePickerHandle } from "./ProjectWorktreePicker";
-import { subscribePluginVisualsRefresh } from "./MentionChip";
+import { refreshPluginVisuals, subscribePluginVisualsRefresh } from "./MentionChip";
 import { ZCodeMcpAppIcon } from "./ZCodeFileIcon";
 import quickPluginStyles from "./NewSessionQuickPlugins.module.css";
 
@@ -18,6 +18,8 @@ export interface QuickPluginItem {
   displayName: string;
   description: string;
   icon?: string;
+  onDemand?: boolean;
+  mcpServers?: string[];
   skills: string[];
   commands: string[];
 }
@@ -93,6 +95,7 @@ function loadQuickPlugins(cwd: string | null | undefined, force = false): Promis
           resources?: { skills?: string[]; commands?: string[] };
         }>;
         marketplace?: Array<{
+          onDemand?: boolean;
           id: string;
           displayName?: string;
           description?: string;
@@ -101,7 +104,7 @@ function loadQuickPlugins(cwd: string | null | undefined, force = false): Promis
       } | null) => {
         if (!data) return [];
         const marketById = new Map((data.marketplace ?? []).map((m) => [m.id, m]));
-        const enabled = (data.installed ?? [])
+        const enabled: QuickPluginItem[] = (data.installed ?? [])
           .filter((p) => p.enabled)
           .map((p) => {
             const m = marketById.get(p.id);
@@ -115,6 +118,10 @@ function loadQuickPlugins(cwd: string | null | undefined, force = false): Promis
               commands: p.resources?.commands ?? [],
             };
           });
+        for (const entry of marketById.values()) {
+          if (entry.onDemand) enabled.push({ ...entry, name: entry.id, displayName: entry.displayName || entry.id,
+            description: entry.description || "", skills: [], commands: [] });
+        }
         if (epoch === quickPluginsEpoch) quickPluginsCache.set(key, enabled);
         return enabled;
       })
@@ -255,7 +262,24 @@ export function NewSessionContextBar({
 
   const previewPlugins = useMemo(() => plugins.slice(0, 3), [plugins]);
 
-  const handleSelectPlugin = (plugin: QuickPluginItem) => {
+  const handleSelectPlugin = async (plugin: QuickPluginItem) => {
+    if (plugin.onDemand) {
+      try {
+        const response = await fetch("/api/claude-plugins", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "install", source: { type: "bundled", id: plugin.id }, cwd: currentCwd }),
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || "启用失败");
+        refreshPluginVisuals();
+        const active = result.overview.installed.find((item: { id: string }) => item.id === plugin.id);
+        if (!active?.enabled) throw new Error("该插件在当前项目中已停用");
+        plugin = { ...plugin, ...active.resources, onDemand: false };
+      } catch (error) {
+        window.alert(error instanceof Error ? error.message : "启用失败");
+        return;
+      }
+    }
     setPluginMenuOpen(false);
     setPluginQuery("");
     onPickPlugin?.(plugin);

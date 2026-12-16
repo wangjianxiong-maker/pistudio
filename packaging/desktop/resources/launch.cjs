@@ -35,6 +35,10 @@ function runtimeDirectory() {
 
 function configurePath() {
   // Only macOS starts an app from the Finder without the login shell's PATH.
+  if (process.platform === 'win32') {
+    process.env.PATH = [path.dirname(process.execPath), process.env.PATH].filter(Boolean).join(path.delimiter);
+    return;
+  }
   if (process.platform !== 'darwin') return;
   let loginPath = '';
   try {

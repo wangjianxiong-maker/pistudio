@@ -178,12 +178,19 @@ async function fetchWithTimeout(request, timeoutMs) {
   }
 }
 
+// Cache Storage ignores HTTP revalidation. Only reuse immutable Next assets,
+// including when an older worker already cached a mutable development chunk.
+function canReuse(request, response) {
+  return !new URL(request.url).pathname.startsWith("/_next/static/") ||
+    /(?:^|,)\s*immutable\s*(?:,|$)/i.test(response.headers.get("Cache-Control") || "");
+}
+
 async function cacheFirst(request, event) {
   const cached = await caches.match(request);
-  if (cached) return cached;
+  if (cached && canReuse(request, cached)) return cached;
 
   const response = await fetchWithTimeout(request, ASSET_TIMEOUT_MS);
-  if (response.ok && response.type === "basic") {
+  if (response.ok && response.type === "basic" && canReuse(request, response)) {
     // Deliberately NOT awaited before returning the response.
     //
     // The SW script URL is versioned (?v=<app version>), so every upgrade

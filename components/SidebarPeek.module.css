@@ -19,13 +19,17 @@
   .content.floating {
     height: auto;
     position: fixed;
-    inset: 8px auto 8px 6px;
+    /* Leave the workspace controls and native window buttons accessible. */
+    inset: calc(var(--workspace-shell-inset, 6px) + var(--top-bar-height)) auto 8px 6px;
     width: var(--sidebar-width, 264px);
     background: var(--bg-panel);
     border: 1px solid var(--border);
     border-radius: var(--workspace-panel-radius, 14px);
     box-shadow: 0 8px 32px rgb(0 0 0 / 16%), 0 2px 6px rgb(0 0 0 / 6%);
     overflow: hidden;
+  }
+  :global(html[data-pistudio="macos"]) .content.floating {
+    top: calc(var(--workspace-shell-inset, 6px) + 40px);
   }
   @media (prefers-reduced-motion: no-preference) {
     .floating { animation: reveal 140ms ease-out; }
@@ -44,5 +48,15 @@
   }
   .divider:global(.panel-resize-handle.sidebar-resize-handle)::after {
     left: 1px;
+  }
+}
+
+@media (min-width: 641px) and (prefers-reduced-motion: no-preference) {
+  :global(.sidebar-container:not(.sidebar-mobile-pending)) .content:not(.floating) {
+    transition: translate var(--panel-motion), opacity 140ms ease-out;
+  }
+  :global(.sidebar-closed) .content:not(.floating) {
+    translate: -16px 0;
+    opacity: 0;
   }
 }

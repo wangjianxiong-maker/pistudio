@@ -19,7 +19,8 @@ export function clampPanelWidth(width: number, minWidth: number, maxWidth: numbe
 }
 
 export function getDefaultRightPanelWidth(viewportWidth: number, sidebarWidth = 0): number {
-  const available = Math.max(RIGHT_PANEL_MIN_WIDTH, viewportWidth - sidebarWidth - 18);
+  // The gap and right inset are 6px each. Only a hidden sidebar adds a left inset.
+  const available = viewportWidth - sidebarWidth - (sidebarWidth ? 12 : 18);
   return clampPanelWidth(Math.round(available / 2), RIGHT_PANEL_MIN_WIDTH, RIGHT_PANEL_MAX_WIDTH);
 }
 
