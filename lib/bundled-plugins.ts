@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -31,7 +32,17 @@ function serviceOrigin() {
 export async function extractBundledPlugin(id: string, destination: string) {
   const entry = bundledPlugins.get(id);
   if (!entry || !/^[a-z0-9-]+$/.test(id)) throw refusal("未知内置插件", 400);
-  const file = path.join(process.cwd(), "bundled-plugins", `${entry.id}.gz`);
+  const root = process.cwd();
+  let file = path.join(root, "bundled-plugins", `${entry.id}.gz`);
+  if (!existsSync(file)) {
+    const packages = JSON.parse(await readFile(path.join(root, "bundled-plugins", "packages.json"), "utf8"));
+    const name = packages[id];
+    if (typeof name !== "string" || !/^@wangjianxiong\/pistudio-assets-[a-z]+$/.test(name)) {
+      throw refusal(`缺少内置插件 ${id}`, 400);
+    }
+    const fromPackage = process.getBuiltinModule("module").createRequire(path.join(root, "package.json"));
+    file = fromPackage.resolve(`${name}/${id}.gz`);
+  }
   if ((await stat(file)).size > 96 * 1024 * 1024) throw refusal("插件归档过大", 400);
   const data = await readFile(file);
   if (createHash("sha256").update(data).digest("hex") !== entry.sha256) throw refusal(`内置插件 ${id} 校验失败`, 400);

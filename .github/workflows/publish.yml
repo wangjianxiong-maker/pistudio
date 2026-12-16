@@ -48,14 +48,20 @@ jobs:
       - run: npm ci
       - run: node --test lib/bundled-plugins.test.mjs
       - run: npm run build
-      - name: Publish unless the tagged version already exists
+      - name: Stage offline assets and publish the main package last
         run: |
-          spec=$(node -p 'const p = require("./package.json"); p.name + "@" + p.version')
-          if npm view "$spec" version --prefer-online >/dev/null 2>&1; then
-            echo "$spec already published"
-          else
-            npm publish --access public
-          fi
+          node scripts/stage-npm.mjs "$RUNNER_TEMP/registry"
+          for group in vector design pdf word slides main; do
+            (
+              cd "$RUNNER_TEMP/registry/$group"
+              spec=$(node -p 'const p = require("./package.json"); p.name + "@" + p.version')
+              if npm view "$spec" version --prefer-online >/dev/null 2>&1; then
+                echo "$spec already published"
+              else
+                npm publish --access public
+              fi
+            )
+          done
 
   container:
     needs: check-tag
