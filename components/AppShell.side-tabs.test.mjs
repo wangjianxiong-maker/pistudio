@@ -94,6 +94,7 @@ test("two conversations in one folder restore independent panels, subagents and 
     sideTabsReadyRef: { current: true }, sideTabOwnerRef: { current: "main-a" },
     sideTabsSavedOnWorkspaceSwitchRef: { current: false },
     rememberSideTabs(key) { store.set(key, context.agentTabs.filter(tab => tab.side)); },
+    sidebarOpen: false, sidebarPreferred: false,
   });
   const commit = mountPanelSwitch(context);
   const pick = id => { context.selectedSession = { id }; context.sessionKey++; commit(); };

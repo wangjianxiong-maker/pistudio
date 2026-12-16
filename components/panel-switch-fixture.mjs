@@ -7,7 +7,7 @@ import { restoreTerminalTabs } from './terminal-tab-state.ts';
 // Exercise the actual layout effect after the navigation callbacks have committed.
 const source = readFileSync(new URL('./AppShell.tsx', import.meta.url), 'utf8');
 const start = source.indexOf('  // Chat selection, initial restoration');
-const end = source.indexOf('  // Same @mention format', start);
+const end = source.indexOf('  // Start each visible split', start);
 if (start < 0 || end <= start) throw new Error('Panel switch effect not found');
 const effect = stripTypeScriptTypes(source.slice(start, end));
 export function mountPanelSwitch(context) {
@@ -22,6 +22,9 @@ export function mountPanelSwitch(context) {
     rightPanelExpanded: false, rightFilesTabOpen: false, panelTabOrder: [], recentClosedTabs: [],
     sideTabsReadyRef: {}, sideTabOwnerRef: {}, rememberSideTabs() {}, isMobile: false, activeCwd: '/project',
     mcpAppTabs: [], RIGHT_PANEL_FILES_TAB_ID: '__uwork_files__',
+    sidebarOpen: false, sidebarPreferred: false, effectiveRightPanelOpen: false, rightPanelFullWidth: false,
+    sidebarAlongside: false, sidebarResizer: { width: 0, preferredRef: { current: 0 }, restoreWidth() {} },
+    rightPanelResizer: { width: 0, preferredRef: { current: 0 }, restoreWidth() {} },
   };
   for (const [key,value] of Object.entries(defaults)) if (!(key in context)) context[key] = value;
   for (const [setter] of effect.matchAll(/\bset[A-Z]\w*(?=\()/g)) {
