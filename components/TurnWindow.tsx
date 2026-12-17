@@ -19,6 +19,9 @@ export function TurnWindow({ scroller, anchors, keys, target, renderTurn }: {
   const getItemKey = useCallback((index: number) => keys[starts[index]], [keys, starts]);
   const virtual = useVirtualizer<HTMLDivElement, HTMLDivElement>({
     count, getItemKey, getScrollElement: () => scroller.current,
+    // ChatWindow restores the actual DOM distance on prepend and controls the
+    // initial jump. A second estimated scroll here overwrites both positions.
+    scrollToFn: () => {},
     initialRect: { width: 760, height: 800 },
     initialOffset: () => Math.max(0, count * 180 - 800),
     estimateSize: () => 180, overscan: 8, useFlushSync: false,

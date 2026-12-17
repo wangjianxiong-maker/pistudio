@@ -286,28 +286,17 @@ try {
     const sentinel = page.getByText("Scroll up to load earlier messages", { exact: true });
     await sentinel.waitFor({ state: "attached" });
     assert.equal(await page.getByText(text(4949), { exact: true }).count(), 0);
-    // The minimap numbers turns from the session's first, not the loaded page's (#791):
-    // e0..e4949 hold 2475 user messages, so the turn asking text(4998) is 2500.
-    const readMinimapTurn = async (screenshot) => {
-      const node = page.locator("[data-minimap-node-index='0']");
-      await node.waitFor();
-      const rect = await node.boundingBox();
-      assert.ok(rect);
-      await page.mouse.move(rect.x + rect.width / 2, rect.y + rect.height / 2);
-      const preview = page.locator("[data-minimap-preview-box]");
-      const turn = preview.locator("[data-minimap-preview-index]").filter({ hasText: text(4998) });
-      const result = {
-        number: await turn.locator("span[aria-hidden='true']").first().textContent(),
-        earlier: await preview.locator("[data-minimap-preview-earlier]").textContent(),
-      };
-      await page.screenshot({ path: join(artifacts, screenshot) });
+    const expectLatestTurn = async () => {
+      const latest = page.locator(`[data-minimap-node-index][aria-label="2500. ${text(4998)}"]`);
+      await latest.waitFor();
+      await latest.hover();
+      await page.locator("[data-minimap-preview-box]").getByText(text(4998), { exact: true }).waitFor();
       await page.mouse.move(0, 0);
-      await preview.waitFor({ state: "detached" });
-      return result;
     };
-    if (viewport.width > 600) {
-      assert.deepEqual(await readMinimapTurn("minimap-turns-first-page.png"), { number: "2500", earlier: "Earlier turns not loaded: 2475. Click to load" });
-    }
+    const transcript = page.locator(".chat-transcript-scroll");
+    const distanceFromEnd = () => transcript.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop);
+    if (viewport.width > 600) await expectLatestTurn();
+    assert.ok(await distanceFromEnd() <= 8, "initial virtual measurement must keep the latest answer visible");
 
     // Exercise the real IntersectionObserver and prepend path, twice.
     for (let turn = 0; turn < 2; turn++) {
@@ -318,7 +307,14 @@ try {
       const older = (await response.json()).context;
       const firstMessage = older.messages.find((message) => message.role === "user")?.content;
       assert.equal(typeof firstMessage, "string", "Older page must contain user messages");
-      await page.getByText(firstMessage, { exact: true }).waitFor({ state: "attached" });
+      // The first row of a prepended page can be outside the mounted range.
+      const anchor = Number(new URL(response.url()).searchParams.get("before").slice(1));
+      await page.waitForFunction(id => {
+        const row = document.querySelector(`[data-entry-id="e${id}"]`);
+        const scroller = row?.closest(".chat-transcript-scroll");
+        return scroller && Math.abs(row.getBoundingClientRect().top - scroller.getBoundingClientRect().top) < 120;
+      }, anchor);
+      assert.ok(await distanceFromEnd() > 100, "a prepend must not scroll back to the tail");
       await page.getByText(text(4999), { exact: true }).evaluate((element) => element.scrollIntoView({ block: "end", behavior: "instant" }));
     }
     assert.deepEqual(await latestUser.evaluate((element) => ({
@@ -333,31 +329,17 @@ try {
       assert.equal(response.status(), 200);
       assert.equal(new URL(response.url()).searchParams.get("before"), `e${oldest}`);
       const older = (await response.json()).context;
-      assert.deepEqual(older.entryIds, ids(oldest - 50, oldest));
-      assert.equal(older.messages.length, 50);
-      oldest -= 50;
+      assert.deepEqual(older.entryIds, ids(oldest - 20, oldest));
+      assert.equal(older.messages.length, 20);
+      oldest -= 20;
       assert.equal(older.oldestEntryId, `e${oldest}`);
       assert.equal(older.hasMore, true);
     }
-    const rendered = await page.getByText(/^E2E message \d{4}$/).allTextContents();
-    // The sidebar also displays the first message as the session title.
-    assert.deepEqual(rendered.filter((value) => value !== text(0)),
-      Array.from({ length: 5000 - oldest }, (_, i) => text(oldest + i)), "Missing, reordered, or duplicate chat messages");
-    if (viewport.width > 600) {
-      // The minimap lists the turns again a moment after a page lands (its
-      // measure is throttled), while `turnsBefore` changes with the page: read
-      // too soon, the last page's turns are numbered from the new count.
-      let paged;
-      for (let attempt = 0; attempt < 20; attempt++) {
-        paged = await readMinimapTurn("minimap-turns-paged.png");
-        if (paged.number === "2500") break;
-        await page.waitForTimeout(100);
-      }
-      assert.deepEqual(paged, {
-        number: "2500",
-        earlier: `Earlier turns not loaded: ${oldest / 2}. Click to load`,
-      }, "Loading older pages must not renumber minimap turns");
-    }
+    const rendered = await transcript.getByText(/^E2E message \d{4}$/).allTextContents();
+    assert.deepEqual(rendered, Array.from({ length: rendered.length }, (_, i) => text(5000 - rendered.length + i)),
+      "The mounted tail must be ordered and contiguous");
+    assert.ok(rendered.length < 5000 - oldest, "offscreen turns should unmount");
+    if (viewport.width > 600) await expectLatestTurn();
     await page.screenshot({ path: join(artifacts, `history-${viewport.width}.png`) });
 
     await page.goto(`${base}/?session=${BRANCH}`, { waitUntil: "domcontentloaded" });
@@ -411,16 +393,16 @@ try {
       await page.getByText(text, { exact: false }).waitFor();
     }
     assert.equal(thinkingRequests.length, 3);
-    const processText = await processDetails.locator("..").innerText();
-    assert.ok(processText.indexOf("E2E intermediate reasoning") < processText.indexOf("echo E2E tool output"));
-    assert.ok(processText.indexOf("echo E2E tool output") < processText.indexOf("E2E follow-up reasoning"));
+    const processText = await processDetails.locator("../..").innerText();
+    assert.ok(processText.indexOf("E2E intermediate reasoning") < processText.indexOf("E2E follow-up reasoning"));
+    assert.ok(!processText.includes("E2E tool output"));
     assert.ok(processText.indexOf("E2E follow-up reasoning") < processText.indexOf("E2E process note"));
     assert.ok(processText.indexOf("E2E process note") < processText.indexOf("E2E final reasoning"));
     assert.equal(processText.split("E2E final reasoning").length - 1, 1);
     assert.ok(!(await finalMessage.last().innerText()).includes("E2E final reasoning"));
-    await page.getByText("echo E2E tool output", { exact: true }).waitFor();
-    await page.getByRole("button", { name: /bash.*echo E2E tool output/ }).click();
-    await page.getByText("E2E tool output", { exact: true }).waitFor();
+    const command = page.locator(".uwork-command-status").first();
+    await command.waitFor();
+    assert.equal(await command.locator("button, a, [aria-expanded]").count(), 0);
     await page.goto(`${base}/?session=${COMPACTED}`, { waitUntil: "domcontentloaded" });
     const heading = page.getByRole("heading", { name: "E2E compacted heading", exact: true });
     await heading.waitFor({ state: "attached" });

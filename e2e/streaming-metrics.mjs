@@ -1,13 +1,23 @@
 import assert from "node:assert/strict";
+import { registerHooks } from "node:module";
 import { fileURLToPath } from "node:url";
 import { createJiti } from "jiti";
 import { chromium } from "playwright";
 
+// This Node fixture renders a header in isolation, outside Next's CSS loader.
+const css = registerHooks({
+  load(url, context, nextLoad) {
+    if (!url.endsWith(".module.css")) return nextLoad(url, context);
+    return { format: "module", shortCircuit: true, source: "export default new Proxy({}, { get: (_, key) => String(key) });" };
+  },
+});
 const jiti = createJiti(import.meta.url, { jsx: { runtime: "automatic" }, tsconfigPaths: true });
 const React = await jiti.import("react");
 const { renderToStaticMarkup } = await jiti.import("react-dom/server");
 const { AssistantMessageHeader } = await jiti.import("../components/MessageView.tsx");
 const { I18nProvider } = await jiti.import("../hooks/useI18n.tsx");
+
+css.deregister();
 
 export async function checkStreamingMetrics(page) {
   const states = [

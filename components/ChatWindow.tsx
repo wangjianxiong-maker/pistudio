@@ -1359,7 +1359,7 @@ export function ChatWindow({ agentStrip, onLaunchPlugin, onOutputFiles, session,
           // turns are reached from the history on the left, and a hidden bar
           // leaves the centred column the full width of the composer's.
           className="chat-transcript-scroll min-w-0 flex-1 overflow-x-hidden overflow-y-auto pt-7 sm:pt-8"
-          style={{ visibility: pendingScrollRestore ? "hidden" : undefined }}
+          style={{ overflowAnchor: "none", visibility: pendingScrollRestore ? "hidden" : undefined }}
         >
           <div style={{ minWidth: 0, padding: `0 ${isMobile ? CHAT_COLUMN_PADDING : 48}px` }}>
             <div ref={messageContentRef} style={{ width: "100%", minWidth: 0, maxWidth: "var(--chat-content-max-width, 1040px)", margin: "0 auto" }}>
