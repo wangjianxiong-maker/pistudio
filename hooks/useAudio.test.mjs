@@ -9,7 +9,7 @@ import { createJiti } from "jiti";
 const shimPath = fileURLToPath(new URL("./__fixtures__/react-hook-shim.mjs", import.meta.url));
 const jiti = createJiti(import.meta.url, { tsconfigPaths: true, alias: { react: shimPath } });
 const { renderHook } = await import(pathToFileURL(shimPath).href);
-const { AUDIO_IDLE_SUSPEND_MS, AUDIO_PREWARM_QUIET_MS, AUDIO_STALE_CHIME_MS, useAudio } = await jiti.import("./useAudio.ts");
+const { AUDIO_IDLE_SUSPEND_MS, AUDIO_STALE_CHIME_MS, useAudio } = await jiti.import("./useAudio.ts");
 
 const node = () => ({ connect() {}, start() {}, stop() {}, frequency: {}, gain: { setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {} } });
 
@@ -71,67 +71,13 @@ test.afterEach(() => {
   delete globalThis.AudioContext;
 });
 
-test("the context is made ahead once the page is quiet, so a send's unlock only resumes it", async () => {
+test("browsing never opens audio, the first send unlocks a reusable context", () => {
   const view = renderHook(() => useAudio());
-  mock.timers.tick(AUDIO_PREWARM_QUIET_MS - 1);
+  mock.timers.tick(60_000);
   assert.equal(contexts.length, 0);
-  mock.timers.tick(1);
-  const [ctx] = contexts;
-  assert.ok(ctx, "made without a gesture");
-  assert.deepEqual(ctx.calls, [], "left suspended: nothing resumes it before a gesture");
   view.result.unlockAudio();
-  assert.deepEqual(ctx.calls, ["resume"]);
-  assert.equal(contexts.length, 1, "the unlock made none");
-  await resolveResumes(ctx);
-  mock.timers.tick(AUDIO_IDLE_SUSPEND_MS);
-  assert.deepEqual(ctx.calls, ["resume", "suspend"]);
-});
-
-test("input pushes the context made ahead back until the page is quiet again", () => {
-  const listeners = new Map();
-  globalThis.window = {
-    addEventListener: (type, fn) => listeners.set(type, fn),
-    removeEventListener: (type) => listeners.delete(type),
-  };
-  // Small steps: a mocked timer's callback reads Date.now() at the end of its tick.
-  const advance = (ms) => { for (let left = ms; left > 0; left -= 50) mock.timers.tick(Math.min(50, left)); };
-  const view = renderHook(() => useAudio());
-  advance(AUDIO_PREWARM_QUIET_MS - 500);
-  listeners.get("keydown")();
-  advance(AUDIO_PREWARM_QUIET_MS - 50);
-  assert.equal(contexts.length, 0, "a keystroke restarts the quiet time");
-  advance(50);
   assert.equal(contexts.length, 1);
-  view.unmount();
-  assert.equal(listeners.size, 0, "the input listeners go with the page");
-});
-
-test("a page still loading makes no context ahead", () => {
-  globalThis.document = { readyState: "interactive" };
-  try {
-    renderHook(() => useAudio());
-    mock.timers.tick(AUDIO_PREWARM_QUIET_MS * 3);
-    assert.equal(contexts.length, 0);
-    globalThis.document.readyState = "complete";
-    mock.timers.tick(100);
-    assert.equal(contexts.length, 1);
-  } finally {
-    delete globalThis.document;
-  }
-});
-
-test("a context made ahead that starts running is suspended at once", () => {
-  globalThis.AudioContext = class extends FakeAudioContext { constructor() { super(); this.state = "running"; } };
-  renderHook(() => useAudio());
-  mock.timers.tick(AUDIO_PREWARM_QUIET_MS);
-  assert.deepEqual(contexts[0].calls, ["suspend"]);
-});
-
-test("no context is made ahead while sound is off", () => {
-  stored.set("pi-sound-enabled", "false");
-  renderHook(() => useAudio());
-  mock.timers.tick(AUDIO_PREWARM_QUIET_MS);
-  assert.equal(contexts.length, 0);
+  assert.deepEqual(contexts[0].calls, ["resume"]);
 });
 
 test("a chime resumes the context, plays, and suspends it once the chime is over", async () => {
@@ -353,4 +299,30 @@ test("blocked storage leaves sound on, and the toggle still applies to the page"
   view.result.onSoundToggle();
   view.flush();
   assert.equal(view.result.soundEnabled, false, "the toggle applies though it cannot be saved");
+});
+
+test("desktop Chrome starts no audio device on a hold and plays the chime on completion", async t => {
+  const old = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: { userAgent: "Chrome/132" } });
+  t.after(() => {
+    if (old) Object.defineProperty(globalThis, "navigator", old);
+    else delete globalThis.navigator;
+    delete globalThis.Audio;
+  });
+  const calls = [];
+  globalThis.Audio = class {
+    constructor(src) { calls.push(src); }
+    async play() { calls.push("play"); }
+    pause() { calls.push("pause"); }
+  };
+  const view = renderHook(() => useAudio());
+  view.result.unlockAudio();
+  const release = view.result.holdAudio();
+  release();
+  assert.equal(contexts.length, 0);
+  assert.deepEqual(calls, []);
+  view.result.playDoneSound();
+  await flush();
+  view.result.onSoundToggle();
+  assert.deepEqual(calls, ["/done.wav", "play", "pause"]);
 });

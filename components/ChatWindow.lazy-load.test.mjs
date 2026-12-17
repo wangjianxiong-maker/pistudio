@@ -6,12 +6,11 @@ const { forgetRequestedCursor, loadOlderHistoryPage, onHistorySentinel } = await
 // Mounts the observer effect with the given history state; `reachTop()` is the
 // sentinel coming into view, `render(cursor)` the next cursor rendering.
 function mount({ hasEarlierMessages, landed = true }) {
-  const calls = { visibleCount: 50, loads: [] };
+  const calls = { loads: [] };
   const context = {
     scrollContainerRef: { current: { scrollHeight: 4000, scrollTop: 0 } },
     loadingOlderRef: { current: false }, prevScrollDistanceRef: { current: null }, requestedCursorRef: { current: null },
     hasEarlierMessages, historyCursor: "older", session: { id: "a" }, sessionIdRef: { current: "a" }, activeLeafId: "leaf",
-    setVisibleCount: (update) => { calls.visibleCount = update(calls.visibleCount); },
     loadContext: (...args) => { calls.loads.push(args); return Promise.resolve(landed ? { oldestEntryId: "oldest" } : undefined); },
   };
   // ChatWindow's loadOlderPage and its sentinel observer, with this render's values.
@@ -29,7 +28,6 @@ function mount({ hasEarlierMessages, landed = true }) {
       hasEarlierMessages: context.hasEarlierMessages,
       historyCursor,
       sessionId: () => context.session?.id ?? context.sessionIdRef.current,
-      setVisibleCount: context.setVisibleCount,
       loadOlderPage: context.loadOlderPage,
     });
   };
@@ -57,13 +55,12 @@ async function reachTop(state) {
 
 const cursors = (calls) => calls.loads.map((args) => args[2]);
 
-test("with every message loaded, reaching the top widens the window over rows still hidden", async () => {
-  assert.deepEqual(await reachTop({ hasEarlierMessages: false }), { visibleCount: 100, loads: [], scrollDistance: 4000 });
+test("with every message loaded, reaching the top does not request an older page", async () => {
+  assert.deepEqual(await reachTop({ hasEarlierMessages: false }), { loads: [], scrollDistance: null });
 });
 
 test("with older history on the server, reaching the top fetches the previous page", async () => {
-  const { visibleCount, loads } = await reachTop({ hasEarlierMessages: true });
-  assert.equal(visibleCount, 50);
+  const { loads } = await reachTop({ hasEarlierMessages: true });
   assert.deepEqual(loads.map((args) => [...args]), [["a", "leaf", "older", undefined]]);
 });
 

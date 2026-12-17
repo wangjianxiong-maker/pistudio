@@ -79,7 +79,7 @@ function WrittenFileCard({
         onClick={() => onOpenFile?.(filePath)}
       >
         <span className="uwork-file-card-icon-box" aria-hidden="true">
-          <ZCodeFileBadgeIcon fileName={name} size={24} />
+          <ZCodeFileBadgeIcon fileName={name} size={24} colored />
         </span>
         <span className="uwork-file-card-info">
           <span className="uwork-file-card-name">{name}</span>

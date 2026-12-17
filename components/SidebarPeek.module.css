@@ -50,13 +50,3 @@
     left: 1px;
   }
 }
-
-@media (min-width: 641px) and (prefers-reduced-motion: no-preference) {
-  :global(.sidebar-container:not(.sidebar-mobile-pending)) .content:not(.floating) {
-    transition: translate var(--panel-motion), opacity 140ms ease-out;
-  }
-  :global(.sidebar-closed) .content:not(.floating) {
-    translate: -16px 0;
-    opacity: 0;
-  }
-}

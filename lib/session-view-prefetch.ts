@@ -32,7 +32,7 @@ export interface SessionViewRead {
 
 /** The read the chat makes when it opens a session; `force` also checks the file for appends. */
 export function sessionViewReadUrl(sessionId: string, force = false): string {
-  const params = new URLSearchParams({ deferThinking: "1", deferMedia: "1", tree: "summary" });
+  const params = new URLSearchParams({ deferThinking: "1", deferMedia: "1", tree: "summary", tail: "20" });
   if (force) params.set("force", "1");
   return `/api/sessions/${encodeURIComponent(sessionId)}?${params}`;
 }
@@ -59,27 +59,49 @@ export function snapshotOfSessionRead(sessionId: string, read: SessionViewRead):
   };
 }
 
-const flights = new Map<string, Promise<void>>();
+interface ViewFlight {
+  controller: AbortController;
+  done: Promise<void>;
+  read?: SessionViewRead;
+}
+const flights = new Map<string, ViewFlight>();
+let selection: { id: string; flight: ViewFlight } | undefined;
 
-/** Reads a session's view into the cache unless it is there; one read per session at a time. */
-export function prefetchSessionView(sessionId: string): Promise<void> {
-  if (peekSessionViewSnapshot(sessionId)) return Promise.resolve();
-  const inflight = flights.get(sessionId);
-  if (inflight) return inflight;
-  const flight = (async () => {
+// Only an explicit pick probes for external writes. Hover must never evict a live wrapper.
+function startRead(sessionId: string, selected: boolean): ViewFlight {
+  const controller = new AbortController();
+  const flight: ViewFlight = { controller, done: Promise.resolve() };
+  flights.set(sessionId, flight);
+  flight.done = (async () => {
     try {
-      const res = await fetch(sessionViewReadUrl(sessionId));
-      if (!res.ok) return;
-      const snapshot = snapshotOfSessionRead(sessionId, await res.json() as SessionViewRead);
-      // One stored meanwhile (the chat leaving this session) may hold a wider window.
+      const res = await fetch(sessionViewReadUrl(sessionId, selected), { signal: controller.signal });
+      if (!res.ok || controller.signal.aborted) return;
+      const read = await res.json() as SessionViewRead;
+      if (controller.signal.aborted) return;
+      if (selected) flight.read = read;
+      const snapshot = snapshotOfSessionRead(sessionId, read);
       if (snapshot && !peekSessionViewSnapshot(sessionId)) setSessionViewSnapshot(snapshot);
     } catch {
-      // The chat reads the session itself when it opens.
+      // Failed prefetches fall back to the normal read on mount.
+    } finally {
+      if (flights.get(sessionId) === flight) flights.delete(sessionId);
     }
   })();
-  flights.set(sessionId, flight);
-  void flight.finally(() => flights.delete(sessionId));
   return flight;
+}
+
+export function prefetchSessionView(sessionId: string): Promise<void> {
+  if (peekSessionViewSnapshot(sessionId)) return Promise.resolve();
+  return (flights.get(sessionId) ?? startRead(sessionId, false)).done;
+}
+
+/** Transfer a pick's forced read to the new chat exactly once, even after the wait elapsed. */
+export async function takeSelectedRead(sessionId: string): Promise<SessionViewRead | undefined> {
+  if (selection?.id !== sessionId) return;
+  const { flight } = selection;
+  selection = undefined;
+  await flight.done;
+  return flight.read;
 }
 
 let hoverTimer: ReturnType<typeof setTimeout> | undefined;
@@ -97,8 +119,15 @@ export function cancelHoverPrefetch(): void {
 let navigationEpoch = 0;
 
 /** Any other session pick or new session: a pick still waiting for its view is dropped. */
-export function noteSessionNavigation(): void {
+export function noteSessionNavigation(nextId?: string): void {
   navigationEpoch++;
+  clearTimeout(hoverTimer);
+  if (selection?.id !== nextId) selection = undefined;
+  for (const [id, flight] of flights) {
+    if (id === nextId) continue;
+    flights.delete(id);
+    flight.controller.abort();
+  }
 }
 
 /**
@@ -106,14 +135,18 @@ export function noteSessionNavigation(): void {
  * another pick or navigation came first.
  */
 export function selectWhenSessionViewReady(sessionId: string, select: () => void, maxWaitMs = SELECT_WAIT_MS): void {
-  const epoch = ++navigationEpoch;
+  noteSessionNavigation(sessionId);
+  const epoch = navigationEpoch;
   if (peekSessionViewSnapshot(sessionId)) {
     select();
     return;
   }
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<void>((resolve) => { timer = setTimeout(resolve, maxWaitMs); });
-  void Promise.race([prefetchSessionView(sessionId), timeout]).then(() => {
+  const existing = flights.get(sessionId);
+  const flight = existing ?? startRead(sessionId, true);
+  if (!existing) selection = { id: sessionId, flight };
+  void Promise.race([flight.done, timeout]).then(() => {
     clearTimeout(timer);
     if (epoch === navigationEpoch) select();
   });
@@ -121,6 +154,7 @@ export function selectWhenSessionViewReady(sessionId: string, select: () => void
 
 /** Test seam: drop all module state. */
 export function resetSessionViewPrefetchForTests(): void {
+  noteSessionNavigation();
   flights.clear();
   clearTimeout(hoverTimer);
   navigationEpoch = 0;

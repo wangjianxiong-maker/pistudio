@@ -546,10 +546,10 @@ export function SessionTree(props: SessionTreeProps): ReactNode {
 type Handlers = RefObject<SessionTreeProps>;
 
 function rowStyle(top: number, height: number, kind?: "session" | "group") {
-  if (kind === "session" && height <= 36) {
-    return { top: top + 1, height: Math.max(0, height - 2) };
+  if (kind === "session" && height === 32) {
+    return { top: top + 2, height: 28 };
   }
-  if (kind === "group" && height === 36) {
+  if (kind === "group" && height === 34) {
     return { top: top + 1, height: 32 };
   }
   return { top, height };
@@ -1028,8 +1028,10 @@ const GroupRowView = memo(function GroupRowView({
         )}
         <span className="session-tree-group-name">{project.name}</span>
         {project.pinned && <PinIcon size={10} className="session-tree-group-pin" label={t("sidebar.pinnedProject")} />}
+        <ChevronIcon size={14} className={`office-project-chevron${expanded ? " is-open" : ""}`} />
         {!expanded && <ActivitySummary running={row.running} awaiting={row.awaiting} unread={row.unread} t={t} />}
       </button>
+      <span className="office-project-count">{row.count}</span>
       <span className="session-tree-group-actions">
         <button
           type="button"

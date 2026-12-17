@@ -1,7 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { getFileIcon } from "./FileIcons";
+import { getFileIcon, languageFileIcon } from "./FileIcons";
 
 export interface FileTypeMeta {
   /** Human-readable Chinese category label, e.g. "文档", "表格", "演示文稿". */
@@ -61,7 +61,7 @@ export function getFileTypeMeta(fileName: string): FileTypeMeta {
   if (ext === "xlsx" || ext === "xls" || ext === "csv" || ext === "tsv" || ext === "ods") {
     return { categoryLabel: "表格", extLabel, badgeKind: "xlsx" };
   }
-  if (ext === "md" || ext === "mdx") {
+  if (ext === "md" || ext === "mdx" || ext === "markdown") {
     return { categoryLabel: "文档", extLabel, badgeKind: "markdown" };
   }
   if (ext === "html" || ext === "htm") {
@@ -94,103 +94,49 @@ export function getFileTypeMeta(fileName: string): FileTypeMeta {
   return { categoryLabel: "文件", extLabel, badgeKind: "generic" };
 }
 
-/**
- * ZCode-style crisp colored file badge icon.
- * Renders recognizable document icons (blue Word "W", red PDF, orange PPT "P",
- * green Sheet "X", etc.) for both inline markdown links and bottom file cards.
- */
+/** Only the final output cards opt in to full-color file badges. */
 export function ZCodeFileBadgeIcon({
   fileName,
   size = 20,
+  colored = false,
 }: {
   fileName: string;
   size?: number;
+  colored?: boolean;
 }): ReactNode {
+  if (!colored) return getFileIcon(fileName, size);
   const { badgeKind } = getFileTypeMeta(fileName);
 
-  if (badgeKind === "docx") {
-    return (
-      <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true" style={{ flexShrink: 0, display: "block" }}>
-        <path d="M5.5 2.5h8.2l4.8 4.8v14.2a1 1 0 0 1-1 1h-12a1 1 0 0 1-1-1v-18a1 1 0 0 1 1-1Z" fill="#2b6cb0" />
-        <path d="M13.7 2.5v3.8a1 1 0 0 0 1 1h3.8l-4.8-4.8Z" fill="#63a4f5" />
-        <path d="M7.6 11.2h1.55l1.02 4.65 1.13-4.65h1.4l1.13 4.65 1.02-4.65h1.55l-1.75 7.1h-1.48l-1.17-4.55-1.17 4.55H9.35l-1.75-7.1Z" fill="#ffffff" />
-      </svg>
-    );
-  }
+  const language = languageFileIcon(fileName, size);
+  if (language) return language;
 
-  if (badgeKind === "pdf") {
-    return (
-      <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true" style={{ flexShrink: 0, display: "block" }}>
-        <path d="M5.5 2.5h8.2l4.8 4.8v14.2a1 1 0 0 1-1 1h-12a1 1 0 0 1-1-1v-18a1 1 0 0 1 1-1Z" fill="#d93829" />
-        <path d="M13.7 2.5v3.8a1 1 0 0 0 1 1h3.8l-4.8-4.8Z" fill="#f3948a" />
-        <rect x="6.6" y="12.2" width="10.8" height="5.6" rx="1.2" fill="rgba(255,255,255,0.2)" />
-        <text x="12" y="16.4" textAnchor="middle" fill="#ffffff" fontSize="5.2" fontWeight="700" fontFamily="system-ui, -apple-system, sans-serif">PDF</text>
-      </svg>
-    );
-  }
-
-  if (badgeKind === "pptx") {
-    return (
-      <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true" style={{ flexShrink: 0, display: "block" }}>
-        <path d="M5.5 2.5h8.2l4.8 4.8v14.2a1 1 0 0 1-1 1h-12a1 1 0 0 1-1-1v-18a1 1 0 0 1 1-1Z" fill="#d8542a" />
-        <path d="M13.7 2.5v3.8a1 1 0 0 0 1 1h3.8l-4.8-4.8Z" fill="#f49f81" />
-        <path d="M9.3 11.2h3.15c1.58 0 2.55.86 2.55 2.26 0 1.43-.97 2.3-2.55 2.3H10.9v2.54H9.3v-7.1Zm1.6 3.24h1.35c.72 0 1.12-.36 1.12-.98 0-.6-.4-.96-1.12-.96H10.9v1.94Z" fill="#ffffff" />
-      </svg>
-    );
-  }
-
-  if (badgeKind === "xlsx") {
-    return (
-      <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true" style={{ flexShrink: 0, display: "block" }}>
-        <path d="M5.5 2.5h8.2l4.8 4.8v14.2a1 1 0 0 1-1 1h-12a1 1 0 0 1-1-1v-18a1 1 0 0 1 1-1Z" fill="#1f8a55" />
-        <path d="M13.7 2.5v3.8a1 1 0 0 0 1 1h3.8l-4.8-4.8Z" fill="#77cfa1" />
-        <path d="M8.7 11.2h1.85l1.45 2.45 1.45-2.45h1.85l-2.32 3.52 2.45 3.58h-1.88L12 15.72l-1.55 2.58H8.57l2.45-3.58-2.32-3.52Z" fill="#ffffff" />
-      </svg>
-    );
-  }
-
-  if (badgeKind === "image") {
-    return (
-      <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true" style={{ flexShrink: 0, display: "block" }}>
-        <rect x="3" y="4" width="18" height="16" rx="2.5" fill="#7c5cdb" />
-        <circle cx="8.5" cy="9.5" r="1.6" fill="#ffffff" />
-        <path d="M5.5 17.5 10.2 12.6a1 1 0 0 1 1.44 0l2.16 2.25 1.7-1.7a1 1 0 0 1 1.42 0l2.58 2.65v1.7h-14Z" fill="#dcd3fa" />
-      </svg>
-    );
-  }
-
-  if (badgeKind === "notebook") {
-    return (
-      <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true" style={{ flexShrink: 0, display: "block" }}>
-        <path d="M5.5 2.5h8.2l4.8 4.8v14.2a1 1 0 0 1-1 1h-12a1 1 0 0 1-1-1v-18a1 1 0 0 1 1-1Z" fill="#e67e22" />
-        <path d="M13.7 2.5v3.8a1 1 0 0 0 1 1h3.8l-4.8-4.8Z" fill="#f6be88" />
-        <circle cx="12" cy="14.5" r="3.4" stroke="#ffffff" strokeWidth="1.6" />
-        <circle cx="15.8" cy="10.8" r="1" fill="#ffffff" />
-      </svg>
-    );
-  }
-
-  if (badgeKind === "excalidraw") {
-    return (
-      <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true" style={{ flexShrink: 0, display: "block" }}>
-        <rect x="3" y="3" width="18" height="18" rx="4" fill="#6965db" />
-        <path d="M7.5 15.5 15.2 7.8a1.2 1.2 0 0 1 1.7 1.7L9.2 17.2l-2.6.9.9-2.6Z" fill="#ffffff" />
-      </svg>
-    );
-  }
-
-  if (badgeKind === "code" || badgeKind === "markdown" || badgeKind === "html") {
-    return getFileIcon(fileName, size);
-  }
-
+  const { color, glyph } = documentIcons[badgeKind];
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true" style={{ flexShrink: 0, display: "block" }}>
-      <path d="M5.5 2.5h8.2l4.8 4.8v14.2a1 1 0 0 1-1 1h-12a1 1 0 0 1-1-1v-18a1 1 0 0 1 1-1Z" fill="#64748b" />
-      <path d="M13.7 2.5v3.8a1 1 0 0 0 1 1h3.8l-4.8-4.8Z" fill="#cbd5e1" />
-      <path d="M8.5 12h7M8.5 15.2h5.2" stroke="#ffffff" strokeWidth="1.6" strokeLinecap="round" />
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true"
+      style={{ flexShrink: 0, display: "block" }}>
+      <path fill={color} d="M5 1.5h9L20.5 8v12a2.5 2.5 0 0 1-2.5 2.5H5A2.5 2.5 0 0 1 2.5 20V4A2.5 2.5 0 0 1 5 1.5Z" />
+      <path fill="white" fillOpacity=".48" d="M14 1.5V6a2 2 0 0 0 2 2h4.5Z" />
+      <g stroke="white" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">{glyph}</g>
     </svg>
   );
 }
+
+const documentIcons = {
+  generic: { color: "#429df5", glyph: <path d="M7 10h9M7 14h9M7 18h5" /> },
+  docx: { color: "#357bf6", glyph: <path d="m6 10 2.6 8 2.9-6.5 2.9 6.5 2.6-8" /> },
+  pdf: { color: "#f55569", glyph: <path strokeWidth="1.5" d="M5 17v-6h1.4a1.6 1.6 0 1 1 0 3.2H5M10 11v6h1q2.3 0 2.3-3t-2.3-3ZM15.6 17v-6h2.8m-2.8 3h2.2" /> },
+  pptx: { color: "#ff8148", glyph: <path d="M9 18v-8h3.5a2.5 2.5 0 0 1 0 5H9" /> },
+  xlsx: { color: "#18b684", glyph: <path d="m8 10 7 8m0-8-7 8" /> },
+  image: { color: "#966bf5", glyph: <><circle cx="8" cy="10.5" r="1.5" fill="white" stroke="none" /><path d="m6 18 4-4 2 2 3-4 2 3" /></> },
+  audio: { color: "#ed64aa", glyph: <><path d="M10 17V10l6-1v6" /><path fill="white" d="M10 17a1.5 1.3 0 1 1-3 0 1.5 1.3 0 1 1 3 0m6-2a1.5 1.3 0 1 1-3 0 1.5 1.3 0 1 1 3 0" /></> },
+  video: { color: "#7766f3", glyph: <path fill="white" d="M9 10v8l6.5-4Z" /> },
+  archive: { color: "#eaa12f", glyph: <path d="M10 5h2m-1 3h2m-3 3h2m-2 3h3v4h-3z" /> },
+  notebook: { color: "#fc9342", glyph: <ellipse cx="11.5" cy="14" rx="5" ry="3.5" /> },
+  excalidraw: { color: "#8868eb", glyph: <path d="m7 18 1-3 6-6 2 2-6 6Z" /> },
+  code: { color: "#16afbd", glyph: <path d="m9 11-3 3 3 3m5-6 3 3-3 3" /> },
+  html: { color: "#ff8148", glyph: <path d="m9 11-3 3 3 3m5-6 3 3-3 3" /> },
+  markdown: { color: "#16afbd", glyph: <path d="M7 17v-6l4 4 4-4v6" /> },
+} satisfies Record<FileTypeMeta["badgeKind"], { color: string; glyph: ReactNode }>;
 
 /**
  * Colored square app icon used on ZCode-style MCP side-panel cards

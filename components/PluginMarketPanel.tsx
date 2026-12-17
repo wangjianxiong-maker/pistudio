@@ -150,7 +150,7 @@ function componentTypeLabel(type: string): string {
 function marketplaceDisplayLabel(id: string): string {
   if (id === "zcode-plugins-official") return "iWork 官方市场";
   if (id === "claude-plugins-official") return "Claude 官方社区";
-  if (id === "pistudio") return "PiStudio 内置";
+  if (id === "pistudio") return "PiStudio 远程市场";
   if (id === "local-cache") return "本机缓存";
   if (id === "local-import") return "本地导入";
   if (id === "git-import") return "Git 导入";
@@ -252,6 +252,7 @@ export function PluginMarketPanel({
   const [addMenuOpen, setAddMenuOpen] = useState(false);
   const addMenuRef = useRef<HTMLDivElement>(null);
   const loadSeqRef = useRef(0);
+  const activeRead = useRef<AbortController | null>(null);
 
   const [importOpen, setImportOpen] = useState(false);
   const [importMode, setImportMode] = useState<ImportMode>("local");
@@ -298,14 +299,17 @@ export function PluginMarketPanel({
     const silent = opts?.silent ?? false;
     const forceRefresh = opts?.forceRefresh ?? false;
     const seq = ++loadSeqRef.current;
+    activeRead.current?.abort();
+    const controller = new AbortController();
+    activeRead.current = controller;
     if (!silent) setLoading(true);
-    if (forceRefresh) setRefreshing(true);
+    setRefreshing(forceRefresh);
     try {
       const params = new URLSearchParams();
       params.set("configScope", activeConfigScope);
       if (activeScopeCwd) params.set("cwd", activeScopeCwd);
       if (forceRefresh) params.set("refresh", "1");
-      const res = await fetch(`/api/claude-plugins?${params.toString()}`, { cache: "no-store" });
+      const res = await fetch(`/api/claude-plugins?${params.toString()}`, { cache: "no-store", signal: controller.signal });
       const data = await res.json().catch(() => ({}));
       if (seq !== loadSeqRef.current) return;
       if (!res.ok) throw new Error(typeof data.error === "string" ? data.error : "加载插件失败");
@@ -316,13 +320,13 @@ export function PluginMarketPanel({
         marketplace: Array.isArray(data.marketplace) ? data.marketplace : [],
         marketplaces: Array.isArray(data.marketplaces) ? data.marketplaces : [],
       });
-      setError(null);
+      setError(data.marketWarning ?? null);
     } catch (err) {
       if (seq !== loadSeqRef.current) return;
       setError(err instanceof Error ? err.message : "加载插件失败");
     } finally {
       if (seq === loadSeqRef.current) {
-        if (!silent) setLoading(false);
+        setLoading(false);
         if (forceRefresh) setRefreshing(false);
       }
     }
@@ -330,6 +334,10 @@ export function PluginMarketPanel({
 
   useEffect(() => {
     void loadOverview();
+    return () => {
+      loadSeqRef.current++;
+      activeRead.current?.abort();
+    };
   }, [loadOverview]);
 
   const installedById = useMemo(
@@ -891,7 +899,7 @@ export function PluginMarketPanel({
               title={item.unavailableReason}
               onClick={() => handleInstall(item)}
             >
-              {busy ? "安装中" : item.unavailableReason ? "缺少依赖" : item.source?.type === "bundled" ? "启用内置" : "安装"}
+              {busy ? "安装中" : item.unavailableReason ? "缺少依赖" : "安装"}
             </button>
           )}
         </div>
@@ -979,7 +987,7 @@ export function PluginMarketPanel({
                     title={selectedItem.unavailableReason}
                     onClick={() => handleInstall(selectedItem)}
                   >
-                    {busyIds.has(selectedItem.id) ? "安装中" : selectedItem.unavailableReason ? "缺少依赖" : selectedItem.source?.type === "bundled" ? "启用内置" : "安装"}
+                    {busyIds.has(selectedItem.id) ? "安装中" : selectedItem.unavailableReason ? "缺少依赖" : "安装"}
                   </button>
                 )}
               </div>

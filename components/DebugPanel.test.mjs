@@ -724,7 +724,7 @@ test("a tooltip holds the view still: the mouse on a titled element freezes what
   assert.match(panelSource, /const shown = held \?\? \{ page, server, samples \};/);
 });
 
-test("the Debug button only toggles its panel, left of the session stats", () => {
+test("the disabled Debug button retains its panel toggle", () => {
   const button = between(shellSource, "const renderDebugButton = (mobile: boolean) => {", "const renderMainFileToggle");
   assert.match(button, /onClick=\{\(\) => toggleTopPanel\("debug", mobile\)\}/);
   assert.doesNotMatch(button, /handleSystemInfoToggle|sendAgentCommand|fetch\(|setSessionKey|loadSession|systemInfoLoaderRef/);
@@ -734,14 +734,16 @@ test("the Debug button only toggles its panel, left of the session stats", () =>
   assert.match(button, /if \(!showChat\) return null;/);
   assert.notEqual(enLocale.messages["debug.title"], enLocale.messages["session.title"], "e2e finds the stats button by its own name");
 
-  // Desktop: after the chat's actions, right before the stats, taking the free space.
-  for (const call of ["renderChatToolbarActions(false)", "renderDebugButton(false)"]) assert.ok(shellSource.includes(`{${call}}`), call);
   assert.match(button, /marginLeft: mobile \? 0 : "auto"/);
-  const stats = between(shellSource, "const renderSessionStatsButton = (mobile: boolean) => {", "const renderDebugButton");
-  assert.match(stats, /\n\s*marginLeft: 0,/);
-  // Phones: before the stats on a wide one, in the "more" overlay on a narrow one.
-  for (const call of ["!isNarrowMobile && renderChatToolbarActions(true)", "!isNarrowMobile && renderDebugButton(true)"]) assert.ok(shellSource.includes(`{${call}}`), call);
-  assert.match(shellSource, /\{renderChatToolbarActions\(true\)\}\s*\{renderDebugButton\(true\)\}\s*<\/div>/);
+});
+
+test("desktop and mobile keep tools but omit the debug and system prompt entries", () => {
+  const active = shellSource.replace(/\/\*[\s\S]*?\*\//g, "");
+  assert.doesNotMatch(active, /renderDebugButton\(|handleSystemInfoToggle\("system"/);
+  assert.match(active, /handleSystemInfoToggle\("tools", mobile\)/);
+  for (const call of ["renderChatToolbarActions(false)", "!isNarrowMobile && renderChatToolbarActions(true)", "renderChatToolbarActions(true)"]) {
+    assert.ok(active.includes(`{${call}}`), call);
+  }
 });
 
 test("Escape with focus in the panel gives it back to the Debug button, after the panel left the page", () => {

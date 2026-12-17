@@ -276,7 +276,7 @@ export function AppShell() {
     setCarriedNewSessionChoices(null);
   }, []);
   const [initialCwdStatus, setInitialCwdStatus] = useState<"idle" | "validating" | "ready" | "error">(
-    () => initialNavigation.requestedCwd ? "validating" : "idle",
+    () => initialNavigation.sessionId ? "idle" : "validating",
   );
   const [initialCwdError, setInitialCwdError] = useState<string | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
@@ -338,10 +338,10 @@ export function AppShell() {
       ? SIDEBAR_MAX_WIDTH
       : getSidebarMaxWidth({
         viewportWidth: window.innerWidth,
-        rightPanelOpen,
+        rightPanelOpen: rightPanelOpen && sidebarOpen,
         rightPanelWidth: rightPanelWidthRef.current,
       }),
-    [rightPanelOpen],
+    [rightPanelOpen, sidebarOpen],
   );
   const getResponsiveRightPanelMaxWidth = useCallback(
     () => typeof window === "undefined"
@@ -378,6 +378,29 @@ export function AppShell() {
     storageKey: "pi-right-panel-width-v2",
     widthRef: rightPanelWidthRef,
   });
+  // Keep the outgoing content in place until the drawer finishes sliding away.
+  // A quick reopen cancels the pending cleanup, including on touch devices.
+  const [lastDrawer, setLastDrawer] = useState<"split" | "full" | null>(null);
+  const drawerVisible = effectiveRightPanelOpen || lastDrawer !== null;
+  const drawerFullWidth = effectiveRightPanelOpen ? rightPanelFullWidth : lastDrawer === "full";
+  const drawerRef = rightPanelResizer.panelRef;
+  useLayoutEffect(() => {
+    if (effectiveRightPanelOpen) {
+      setLastDrawer(rightPanelFullWidth ? "full" : "split");
+      return;
+    }
+    if (!lastDrawer) return;
+    const motion = drawerRef.current?.getAnimations?.() ?? [];
+    if (!motion.length) {
+      setLastDrawer(null);
+      return;
+    }
+    let cancelled = false;
+    void Promise.allSettled(motion.map(animation => animation.finished)).then(() => {
+      if (!cancelled) setLastDrawer(null);
+    });
+    return () => { cancelled = true; };
+  }, [drawerRef, lastDrawer, effectiveRightPanelOpen, rightPanelFullWidth]);
   const reclampSidebarWidth = sidebarResizer.reclampWidth;
   const reclampRightPanelWidth = rightPanelResizer.reclampWidth;
   // On mobile the sidebar is an overlay drawer; hide it by default so the chat
@@ -428,7 +451,7 @@ export function AppShell() {
     toolbarFeedRef.current?.changeLeaf(leafId);
   }, []);
 
-  const systemBtnRef = useRef<HTMLButtonElement>(null);
+  // const systemBtnRef = useRef<HTMLButtonElement>(null);
 
   // The debug panel's reader of the chat's own state, read only by the open panel (DebugPanel),
   // never on AppShell's renders.
@@ -1223,15 +1246,10 @@ export function AppShell() {
     if (sideTabOwner) rememberSideTabs(sideTabOwner);
     sideTabsSavedOnWorkspaceSwitchRef.current = false;
   }, [activeFileTabId, catalogLoaded, fileTabs, initialSessionRestored, rememberSideTabs, rightPanelOpen, selectedSession?.id, sessionCatalog, sideTabOwner, terminalTabs]);
-  // sessionStorage is empty during SSR. Applying the tab's remembered session
-  // in the useState initializer made the first client tree differ from the
-  // server HTML (sidebar "select project" vs ""). Restore after mount instead.
-  useLayoutEffect(() => {
-    const next = withTabOpen(initialNavigation, getTabOpen());
-    if (next === initialNavigation) return;
-    setInitialNavigation(next);
-    if (next.sessionId) setInitialSessionRestored(false);
-  }, [initialNavigation]);
+  // sessionStorage is empty during SSR. Read it only after mount.
+  // A bare URL opens the same standalone composer as New task. Only a
+  // remembered draft directory can resume here. Session links carry their id.
+  const [startAtHome, setStartAtHome] = useState(() => !initialNavigation.requestedCwd && !initialSessionId);
   // Suppresses sessionKey bump in handleCwdChange during the initial URL restore
   const suppressCwdBumpRef = useRef(false);
   // Set when the session the URL linked to is gone: the project the sidebar
@@ -1244,6 +1262,37 @@ export function AppShell() {
   const invalidateWorkspaceRestore = useCallback(() => {
     workspaceRestoreTokenRef.current += 1;
   }, []);
+
+  useEffect(() => {
+    if (!startAtHome) return;
+    const remembered = getTabOpen();
+    if (remembered?.kind === "new") {
+      setInitialNavigation((navigation) => withTabOpen(navigation, remembered));
+      setStartAtHome(false);
+      return;
+    }
+    const token = workspaceRestoreTokenRef.current;
+    const controller = new AbortController();
+    const stale = () => controller.signal.aborted || workspaceRestoreTokenRef.current !== token;
+    // Skip the discarded Strict Mode setup before creating a directory.
+    queueMicrotask(async () => {
+      if (stale()) return;
+      try {
+        const response = await fetch("/api/default-cwd", { method: "POST", signal: controller.signal });
+        const { cwd, error } = await response.json() as { cwd?: string; error?: string };
+        if (stale()) return;
+        if (!response.ok || !cwd) throw new Error(error ?? `HTTP ${response.status}`);
+        // Use the same validation and draft handling as a direct folder link.
+        setInitialNavigation((navigation) => ({ ...navigation, requestedCwd: cwd }));
+        setStartAtHome(false);
+      } catch (error) {
+        if (stale()) return;
+        setInitialCwdError(errorMessage(error));
+        setInitialCwdStatus("error");
+      }
+    });
+    return () => controller.abort();
+  }, [startAtHome]);
 
   // Persist every active-session transition, including new and forked sessions
   // that bypass the sidebar selection handler. Transient sessions do not yet
@@ -1268,6 +1317,7 @@ export function AppShell() {
     const requestedCwd = initialNavigation.requestedCwd;
     if (!requestedCwd) return;
 
+    const token = workspaceRestoreTokenRef.current;
     const controller = new AbortController();
     setInitialCwdStatus("validating");
     setInitialCwdError(null);
@@ -1283,6 +1333,7 @@ export function AppShell() {
     })
       .then(async (response) => {
         const data = await response.json().catch(() => ({})) as { cwd?: string; error?: string };
+        if (controller.signal.aborted || token !== workspaceRestoreTokenRef.current) return;
         if (!response.ok || !data.cwd) {
           missing = missingCwdFromBody(data) !== null;
           throw new Error(data.error ?? `HTTP ${response.status}`);
@@ -1433,7 +1484,7 @@ export function AppShell() {
     setAutomationsViewOpen(false);
     setPluginMarketViewOpen(false);
     // A sidebar pick still waiting for its view yields to this one.
-    noteSessionNavigation();
+    noteSessionNavigation(session.id);
     setSearchTarget(entryId ? { sessionId: session.id, entryId, blockIndex } : null);
     invalidateWorkspaceRestore();
     const activeDraftKey = activeNewSessionDraftKeyRef.current;
@@ -1472,14 +1523,14 @@ export function AppShell() {
       // onCwdChange effect firing after setSelectedCwd in the sidebar
       suppressCwdBumpRef.current = true;
     }
-    // Skip router.replace when the URL already has this session — calling
-    // replace in production Next.js triggers a Suspense remount loop.
+    // Session selection already updates the client. Keep the URL in sync
+    // without starting a server component navigation on every click.
     // Tab-memory restore lands on `/` and must write `?session=` so reload
     // and copy-link keep this session.
     if (!isRestore || new URLSearchParams(window.location.search).get("session") !== session.id) {
-      router.replace(`?session=${encodeURIComponent(session.id)}`, { scroll: false });
+      window.history.replaceState(null, "", `?session=${encodeURIComponent(session.id)}`);
     }
-  }, [activeCwd, invalidateWorkspaceRestore, router, isMobile, newSessionCwd, selectedSession]);
+  }, [activeCwd, invalidateWorkspaceRestore, isMobile, newSessionCwd, selectedSession]);
 
   const handleNewSession = useCallback((sessionId: string, cwd: string, projectKey?: string | null, options?: NewSessionOptions) => {
     setAutomationsViewOpen(false);
@@ -2064,10 +2115,17 @@ export function AppShell() {
       if (panelTabs.length > 0) {
         setActiveFileTabId(panelTabs[panelTabs.length - 1].id);
       } else {
-        setRightPanelOpen(false);
+        hidePanel();
       }
       return;
     }
+    // Only an explicitly opened launcher counts as a remaining tab. The
+    // placeholder rendered for an empty strip must not keep the panel open.
+    const finishClose = () => {
+      const next = panelTabAfterClosing(panelStripIds, [tabId]);
+      setActiveFileTabId((current) => current === tabId ? next : current);
+      if (!next && activeFileTabId !== RIGHT_PANEL_NEW_TAB_ID) hidePanel();
+    };
     if (tabId === RIGHT_PANEL_FILES_TAB_ID) {
       recordClosedTab({
         id: RIGHT_PANEL_FILES_TAB_ID,
@@ -2076,7 +2134,7 @@ export function AppShell() {
         filePath: activeCwd ?? "",
       });
       setRightFilesTabOpen(false);
-      setActiveFileTabId((current) => current === RIGHT_PANEL_FILES_TAB_ID ? panelTabAfterClosing(panelStripIds, [RIGHT_PANEL_FILES_TAB_ID]) : current);
+      finishClose();
       return;
     }
     // A long-lived UI closes itself: its card is cancelled, or its TUI gets Esc, and its tab
@@ -2085,14 +2143,13 @@ export function AppShell() {
       dismissedApps.current.add(tabId);
       activeDiagrams.current.delete(tabId);
       setMcpAppTabs((tabs) => tabs.filter((tab) => tab.id !== tabId));
-      setActiveFileTabId((current) => current === tabId ? panelTabAfterClosing(panelStripIds, [tabId]) : current);
+      finishClose();
       return;
     }
     if (tabId.startsWith(RIGHT_PANEL_PLUGIN_TAB_PREFIX)) {
       const pluginId = tabId.slice(RIGHT_PANEL_PLUGIN_TAB_PREFIX.length);
-      const next = panelTabAfterClosing(panelStripIds, [tabId]);
       setPluginTabs((prev) => prev.filter((p) => p.id !== pluginId));
-      setActiveFileTabId((cur) => (cur === tabId ? next : cur));
+      finishClose();
       return;
     }
     if (tabId.startsWith(LONG_LIVED_UI_TAB_PREFIX)) {
@@ -2125,15 +2182,13 @@ export function AppShell() {
         filePath: fileTab.filePath,
       });
     }
-    const next = panelTabAfterClosing(panelStripIds, [tabId]);
     if (tabId.startsWith("agent:")) {
       setAgentTabs((tabs) => tabs.filter((tab) => `agent:${tab.sessionId}` !== tabId));
     } else {
       setFileTabs((tabs) => tabs.filter((tab) => tab.id !== tabId));
     }
-    setActiveFileTabId((cur) => (cur === tabId ? next : cur));
-    if (!next) setRightPanelOpen(false);
-  }, [terminalTabs, longLivedUiFeed, panelStripIds, fileTabs, translate, panelTabs, recordClosedTab, activeCwd]);
+    finishClose();
+  }, [activeFileTabId, hidePanel, terminalTabs, longLivedUiFeed, panelStripIds, fileTabs, translate, panelTabs, recordClosedTab, activeCwd]);
 
   // An extension's ctx.shutdown() ended the session's runtime, as pi quits: leave it the
   // way a deleted session is left (the refreshed list shows whether its file remains).
@@ -2244,6 +2299,7 @@ export function AppShell() {
     />
   ) : null;
   const showChat = selectedSession !== null || effectiveNewSessionCwd !== null;
+  const showHomeHelp = newSessionDraftKey !== null && !hideRightPanelForView && !settingsSection && !effectiveRightPanelOpen;
   const projectTrustCwd = selectedSession?.cwd ?? effectiveNewSessionCwd;
   // The Debug button shows with a chat only: without one, its panel would have nothing to close it.
   useEffect(() => {
@@ -2368,8 +2424,8 @@ export function AppShell() {
       return;
     }
     const pluginUrl = projectTrustCwd
-      ? `/api/claude-plugins?cwd=${encodeURIComponent(projectTrustCwd)}`
-      : "/api/claude-plugins";
+      ? `/api/claude-plugins?chat=1&cwd=${encodeURIComponent(projectTrustCwd)}`
+      : "/api/claude-plugins?chat=1";
     void fetch(pluginUrl, { cache: "no-store" })
       .then((res) => (res.ok ? res.json() : null))
       .then((data: {
@@ -2463,7 +2519,7 @@ export function AppShell() {
         onNewSessionContextChange={handleSidebarNewSessionContext}
         initialSessionId={initialSessionId}
         initialSessionLinked={initialLinkedSessionId !== null}
-        skipInitialProjectSelection={initialNavigation.requestedCwd !== null}
+        skipInitialProjectSelection={initialNavigation.requestedCwd !== null || startAtHome}
         onInitialRestoreDone={handleInitialRestoreDone}
         refreshKey={refreshKey}
         onSessionDeleted={handleSessionDeleted}
@@ -2813,6 +2869,7 @@ export function AppShell() {
             hasSession
           />
         ))}
+        {/* System prompt configuration lives in Pi's SYSTEM.md and APPEND_SYSTEM.md.
         <button
           ref={systemBtnRef}
           type="button"
@@ -2851,6 +2908,7 @@ export function AppShell() {
           </svg>
           {!mobile && <span>{translate("system.label")}</span>}
         </button>
+        */}
         <button
           type="button"
           onClick={() => handleSystemInfoToggle("tools", mobile)}
@@ -2942,7 +3000,6 @@ export function AppShell() {
         className={mobile ? "mobile-session-stats" : undefined}
         data-mobile-toolbar-stats={mobile ? "true" : undefined}
         style={{
-          // The Debug button before it takes the free space (renderDebugButton).
           marginLeft: 0,
           display: "flex", alignItems: "center", justifyContent: "flex-end",
           flex: mobile ? 1 : undefined,
@@ -3047,6 +3104,7 @@ export function AppShell() {
     );
   };
 
+  /* Debug toolbar entry temporarily disabled on desktop and mobile.
   // Icon only, right of the chat's actions; on a desktop it takes the bar's free space, so it
   // sits left of the session stats. It only opens or closes its panel: nothing is loaded here.
   const renderDebugButton = (mobile: boolean) => {
@@ -3087,6 +3145,7 @@ export function AppShell() {
       </button>
     );
   };
+  */
 
   const renderMainFileToggle = (mobile: boolean) => {
     if (!mobile && rightPanelOpen) return null;
@@ -3141,7 +3200,7 @@ export function AppShell() {
           background: "rgba(0,0,0,0.4)",
           opacity: sidebarOpen ? 1 : 0,
           pointerEvents: sidebarOpen ? "auto" : "none",
-          transition: "opacity 0.25s ease",
+          transition: "opacity var(--panel-motion)",
         }}
       />
 
@@ -3151,7 +3210,7 @@ export function AppShell() {
       <div
         ref={sidebarResizer.panelRef}
         id="session-sidebar"
-        inert={rightPanelFullWidth || (!isMobile && !sidebarOpen && !peek.visible)}
+        inert={rightPanelFullWidth || (!sidebarOpen && !peek.visible)}
         className={`sidebar-container${sidebarOpen ? " sidebar-open" : " sidebar-closed"}${mobileSidebarReady ? "" : " sidebar-mobile-pending"}${sidebarResizer.isResizing ? " sidebar-resizing" : ""}`}
         style={{
           ...(mobileSidebarReady ? { "--sidebar-width": `${sidebarResizer.width}px` } : {}),
@@ -3266,7 +3325,7 @@ export function AppShell() {
                 </button>
               )}
               {!isNarrowMobile && renderChatToolbarActions(true)}
-              {!isNarrowMobile && renderDebugButton(true)}
+              {/* !isNarrowMobile && renderDebugButton(true) */}
               {renderMainFileToggle(true)}
               {isNarrowMobile && mobileToolbarMoreOpen && (
                 <div
@@ -3284,7 +3343,7 @@ export function AppShell() {
                     zIndex: 20,
                     display: "flex",
                     alignItems: "stretch",
-                    // More buttons than a 320px phone fits (the Debug button made seven): scroll, never clip.
+                    // Keep all actions reachable on narrow screens.
                     overflowX: "auto",
                     overflowY: "hidden",
                     scrollbarWidth: "none",
@@ -3294,7 +3353,7 @@ export function AppShell() {
                   }}
                 >
                   {renderChatToolbarActions(true)}
-                  {renderDebugButton(true)}
+                  {/* renderDebugButton(true) */}
                 </div>
               )}
             </div>
@@ -3426,7 +3485,7 @@ export function AppShell() {
                             )}
                             {renderProjectTrustWarning(false)}
                             {renderChatToolbarActions(false)}
-                            {renderDebugButton(false)}
+                            {/* renderDebugButton(false) */}
                           </div>
                         );
                       })()}
@@ -3534,7 +3593,7 @@ export function AppShell() {
                     </div>
                   );
                 })()}
-                <HeaderHelpMenu
+                {showHomeHelp && <HeaderHelpMenu
                   onOpenPluginMarket={() => {
                     setRightPanelExpanded(false);
                     setAutomationsViewOpen(false);
@@ -3545,7 +3604,7 @@ export function AppShell() {
                     setPluginMarketViewOpen(false);
                     setAutomationsViewOpen(true);
                   }}
-                />
+                />}
                 {!hideRightPanelForView && renderMainFileToggle(false)}
               </div>
             </div>
@@ -3941,6 +4000,10 @@ export function AppShell() {
               <button
                 type="button"
                 onClick={() => {
+                  if (startAtHome) {
+                    sidebarControlRef.current?.startNewSession();
+                    return;
+                  }
                   if (initialNavigation.requestedCwd) forgetRequestedCwd(initialNavigation.requestedCwd, router);
                   skipWorkspaceRestoreRef.current = true;
                   setInitialNavigation((navigation) => ({ ...navigation, requestedCwd: null }));
@@ -3990,7 +4053,8 @@ export function AppShell() {
       <div
         ref={rightPanelResizer.panelRef}
         id="file-panel"
-        className={`right-panel-container${effectiveRightPanelOpen ? " right-panel-open" : " right-panel-closed"}${rightPanelFullWidth ? " right-panel-full-width" : ""}${rightPanelResizer.isResizing ? " right-panel-resizing" : ""}`}
+        inert={!effectiveRightPanelOpen}
+        className={`right-panel-container${effectiveRightPanelOpen ? " right-panel-open" : " right-panel-closed"}${drawerFullWidth ? " right-panel-full-width" : ""}${rightPanelResizer.isResizing ? " right-panel-resizing" : ""}`}
         style={{
           "--right-panel-width": `${rightPanelResizer.width}px`,
           display: "flex",
@@ -4270,7 +4334,7 @@ export function AppShell() {
             </div>
           )}
           {allAppTabs.map((tab) => (
-            <McpAppTab key={tab.id} tab={tab} onRestore={finishRestore} visible={effectiveRightPanelOpen && tab.id === activeFileTabId && mcpAppTabs.includes(tab)}
+            <McpAppTab key={tab.id} tab={tab} onRestore={finishRestore} visible={drawerVisible && tab.id === activeFileTabId && mcpAppTabs.includes(tab)}
               onActiveDiagram={onActiveDiagram}
               onOpenInPlugin={(path, server) => handleOpenInPlugin(path, server, tab.sessionId)}
               onReference={(path, selection) => {
@@ -4298,7 +4362,7 @@ export function AppShell() {
               }}
             />
           )}
-          {activeFileTabId !== RIGHT_PANEL_FILES_TAB_ID && !activeFileTab?.filePath && !terminalTabs.some((tab) => tab.id === activeFileTabId) && !activeAgentTab && !activeLongLivedTab && !activePluginTab && !activeFileTabId?.startsWith(RIGHT_PANEL_MCP_APP_TAB_PREFIX) && (
+          {drawerVisible && activeFileTabId !== RIGHT_PANEL_FILES_TAB_ID && !activeFileTab?.filePath && !terminalTabs.some((tab) => tab.id === activeFileTabId) && !activeAgentTab && !activeLongLivedTab && !activePluginTab && !activeFileTabId?.startsWith(RIGHT_PANEL_MCP_APP_TAB_PREFIX) && (
             <div className="uwork-side-launcher scrollbar-subtle">
               <div className="uwork-side-launcher-inner">
                 <h2 className="uwork-side-launcher-title">打开新标签页</h2>

@@ -74,14 +74,17 @@ function invalidateQuickPluginsCache() {
   quickPluginsInFlight.clear();
 }
 
-function loadQuickPlugins(cwd: string | null | undefined, force = false): Promise<QuickPluginItem[]> {
-  const key = typeof cwd === "string" ? cwd.trim() : "";
-  if (!force && quickPluginsCache.has(key)) return Promise.resolve(quickPluginsCache.get(key)!);
-  if (force) quickPluginsInFlight.delete(key);
+function loadQuickPlugins(cwd: string | null | undefined, market = false): Promise<QuickPluginItem[]> {
+  const folder = typeof cwd === "string" ? cwd.trim() : "";
+  const key = market ? `market:${folder}` : folder;
+  if (!market && quickPluginsCache.has(key)) return Promise.resolve(quickPluginsCache.get(key)!);
   let pending = quickPluginsInFlight.get(key);
   if (!pending) {
     const epoch = quickPluginsEpoch;
-    const url = key ? `/api/claude-plugins?cwd=${encodeURIComponent(key)}` : "/api/claude-plugins";
+    const params = new URLSearchParams();
+    if (folder) params.set("cwd", folder);
+    if (!market) params.set("chat", "1");
+    const url = `/api/claude-plugins?${params}`;
     pending = fetch(url, { cache: "no-store" })
       .then((res) => (res.ok ? res.json() : null))
       .then((data: {
@@ -125,10 +128,8 @@ function loadQuickPlugins(cwd: string | null | undefined, force = false): Promis
         if (epoch === quickPluginsEpoch) quickPluginsCache.set(key, enabled);
         return enabled;
       })
-      .catch(() => {
-        if (epoch === quickPluginsEpoch) quickPluginsInFlight.delete(key);
-        return quickPluginsCache.get(key) ?? [];
-      });
+      .catch(() => quickPluginsCache.get(key) ?? [])
+      .finally(() => { if (epoch === quickPluginsEpoch) quickPluginsInFlight.delete(key); });
     quickPluginsInFlight.set(key, pending);
   }
   return pending;
@@ -198,28 +199,24 @@ export function NewSessionContextBar({
     let cancelled = false;
     const cached = quickPluginsCache.get(currentCwd?.trim() ?? "");
     setPlugins(cached ?? []);
-    const fetchNow = (force = false) => {
-      void loadQuickPlugins(currentCwd, force).then((list) => {
+    const fetchNow = () => {
+      void loadQuickPlugins(currentCwd, pluginMenuOpen).then((list) => {
         if (!cancelled) setPlugins(list);
       });
     };
-    fetchNow(false);
+    fetchNow();
     const unsub = subscribePluginVisualsRefresh(() => {
       invalidateQuickPluginsCache();
-      fetchNow(true);
+      fetchNow();
     });
     return () => {
       cancelled = true;
       unsub();
     };
-  }, [currentCwd]);
+  }, [currentCwd, pluginMenuOpen]);
 
   useEffect(() => {
     if (!pluginMenuOpen) return;
-    let cancelled = false;
-    void loadQuickPlugins(currentCwd, true).then((list) => {
-      if (!cancelled) setPlugins(list);
-    });
     requestAnimationFrame(() => searchInputRef.current?.focus());
 
     const onPointerDown = (event: MouseEvent) => {
@@ -235,7 +232,6 @@ export function NewSessionContextBar({
     document.addEventListener("mousedown", onPointerDown);
     document.addEventListener("keydown", onKeyDown);
     return () => {
-      cancelled = true;
       document.removeEventListener("mousedown", onPointerDown);
       document.removeEventListener("keydown", onKeyDown);
     };
@@ -267,7 +263,7 @@ export function NewSessionContextBar({
       try {
         const response = await fetch("/api/claude-plugins", {
           method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action: "install", source: { type: "bundled", id: plugin.id }, cwd: currentCwd }),
+          body: JSON.stringify({ action: "install", source: { type: "remote", id: plugin.id }, cwd: currentCwd }),
         });
         const result = await response.json();
         if (!response.ok) throw new Error(result.error || "启用失败");

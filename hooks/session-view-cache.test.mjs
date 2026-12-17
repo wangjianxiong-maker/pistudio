@@ -27,6 +27,7 @@ function setup() {
   mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
   const sources = [];
   const server = {
+    historyReads: 0,
     entries: [
       ["e1", user("one")],
       ["e2", assistant("two")],
@@ -63,6 +64,7 @@ function setup() {
     const url = new URL(requestUrl, "http://pi.test");
     if (url.pathname.startsWith("/api/models")) return json({ models: {}, modelList: [] });
     if (url.pathname === "/api/sessions/A") {
+      server.historyReads++;
       const start = Math.max(0, server.entries.length - 2);
       const ids = server.entries.map(([id]) => id).join(",");
       return json({
@@ -90,7 +92,7 @@ function setup() {
     return json({ success: true, data: null });
   };
 
-  const mount = async () => {
+  const mount = async ({ strict = false } = {}) => {
     const hook = renderHook(useAgentSession, {
       session: { id: "A", cwd: "/project", path: "/A.jsonl", name: "A" },
       newSessionCwd: null,
@@ -98,6 +100,7 @@ function setup() {
       t: (key) => key,
       onBranchDataChange: (_tree, _leaf, change) => { server.leafChange = change; },
     });
+    if (strict) hook.remount();
     const flush = async () => { await settle(); hook.flush(); };
     await flush();
     return { hook, flush };
@@ -112,6 +115,18 @@ function setup() {
 
   return { server, mount, texts, cleanup };
 }
+
+test("Strict Mode replays the mount without a second history read", async () => {
+  const env = setup();
+  const { hook } = await env.mount({ strict: true });
+  try {
+    assert.equal(env.server.historyReads, 1);
+    assert.deepEqual(env.texts(hook), ["three", "four"]);
+  } finally {
+    hook.unmount();
+    env.cleanup();
+  }
+});
 
 test("paging upward survives a session switch without corrupting cached entry alignment", async () => {
   const env = setup();

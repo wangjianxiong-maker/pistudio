@@ -108,7 +108,7 @@ function sessionRow(root, { context = "group", status = {}, rowProject = project
 
 function groupRow(extra = {}, projectExtra = {}) {
   const groupProject = { ...project, ...projectExtra };
-  return { kind: "group", key: `group:${groupProject.key}`, project: groupProject, expanded: true, running: 0, awaiting: 0, unread: 0, ...extra };
+  return { kind: "group", key: `group:${groupProject.key}`, project: groupProject, count: 3, expanded: true, running: 0, awaiting: 0, unread: 0, ...extra };
 }
 
 const footer = [{ kind: "footer-open", key: "footer-open" }];
@@ -176,6 +176,8 @@ test("a collapsed group shows its running and unread counts and labelled actions
 
   const expanded = rowMarkup(render({ rows: [groupRow({ expanded: true, running: 2, unread: 1 })] }), "group:/work/app");
   assert.match(expanded, /session-tree-group is-current/);
+  assert.match(expanded, /office-project-chevron is-open/);
+  assert.match(expanded, /office-project-count">3</);
   assert.match(expanded, /aria-expanded="true" data-hover-card="[^>]*\/work\/app"/);
   assert.doesNotMatch(expanded, /session-tree-summary/);
   assert.doesNotMatch(expanded, /session-tree-group-pin/);
@@ -194,7 +196,7 @@ test("a group's ⋯ shows its open menu; its + starts a session at once", () => 
 test("an idle session row shows its short time, branch and both actions", () => {
   const root = session("idle", { isWorktree: true, branch: "feat/rows" });
   const html = rowMarkup(render({ rows: [sessionRow(root)] }), "session:group:idle");
-  assert.match(html, /^<div class="session-tree-row session-tree-session" style="top:1px;height:32px" data-row-key="session:group:idle" draggable="true">/);
+  assert.match(html, /^<div class="session-tree-row session-tree-session" style="top:2px;height:28px" data-row-key="session:group:idle" draggable="true">/);
   // Nothing before the title: it gets the room; the time sits at the right.
   // A saved session's title is a real link to it (middle-click, Ctrl/Cmd-click).
   // The branch keeps the upstream icon and type; the tooltip keeps the ⑂ glyph.
@@ -386,7 +388,7 @@ test("a named project shows its name as plain text in its header, the path as th
 
 test("a project's rename swaps its header for a name field seeded with the name shown", () => {
   const html = rowMarkup(render({ rows: [groupRow({}, { name: "Thermal Models", customName: "Thermal Models" })], renamingProjectKey: "/work/app" }), "group:/work/app");
-  assert.match(html, /^<div class="session-tree-row session-tree-group is-current is-renaming" style="top:0;height:36px" data-row-key="group:\/work\/app">/);
+  assert.match(html, /^<div class="session-tree-row session-tree-group is-current is-renaming" style="top:0;height:34px" data-row-key="group:\/work\/app">/);
   assert.match(html, /<input class="session-tree-rename" aria-label="Project name" maxLength="80" value="Thermal Models"\/>/);
   assert.doesNotMatch(html, /session-tree-group-toggle|session-tree-group-actions/);
   // Another group, or none being renamed: the header as usual.
@@ -484,10 +486,10 @@ test("loading replaces the rows; the empty label shows only without session, gro
 test("only rows near the viewport are mounted, plus the ones that must stay", () => {
   const rows = Array.from({ length: 200 }, (_, index) => sessionRow(session(`s${index}`)));
   const plain = render({ rows });
-  assert.match(plain, /<div class="session-tree-inner" style="height:6800px">/);
+  assert.match(plain, /<div class="session-tree-inner" style="height:6400px">/);
   const keys = renderedKeys(plain);
   // An unmeasured viewport counts as 600px, plus 240px of overscan below.
-  assert.equal(keys.length, Math.ceil((600 + 240) / 34));
+  assert.equal(keys.length, Math.ceil((600 + 240) / 32));
   assert.equal(keys[0], "session:group:s0");
 
   const kept = renderedKeys(render({
@@ -643,13 +645,13 @@ test("headers lead with their chevron, and every row's text starts in one column
   // One rhythm: session rows, every header (a project's, the pinned
   // section's, a date's, the archive's projects), the empty note and the
   // footer are the regular size, 28px (44px on touch); "show more" is compact.
-  assert.deepEqual(SIDEBAR_ROW_HEIGHTS.desktop, { "pinned-header": 34, session: 34, "pinned-more": 28, group: 36, "group-more": 28, "group-empty": 34, "recent-header": 34, spacer: 6, "footer-open": 34, "footer-archived": 34, "archive-group": 34 });
+  assert.deepEqual(SIDEBAR_ROW_HEIGHTS.desktop, { "pinned-header": 34, session: 32, "pinned-more": 28, group: 34, "group-more": 28, "group-empty": 34, "recent-header": 34, spacer: 6, "footer-open": 34, "footer-archived": 34, "archive-group": 34 });
   for (const [layout, height] of [["desktop", 34], ["mobile", 44]]) {
-    for (const kind of ["session", "pinned-header", "recent-header", "group-empty", "footer-open", "footer-archived", "archive-group"]) {
+    for (const kind of ["group", "pinned-header", "recent-header", "group-empty", "footer-open", "footer-archived", "archive-group"]) {
       assert.equal(SIDEBAR_ROW_HEIGHTS[layout][kind], height, `${layout} ${kind}`);
     }
-    // On a desktop a project's header stands two pixels taller; touch has one size.
-    assert.equal(SIDEBAR_ROW_HEIGHTS[layout].group, layout === "desktop" ? height + 2 : height, `${layout} group`);
+    // On a desktop a task row is two pixels shorter; touch has one size.
+    assert.equal(SIDEBAR_ROW_HEIGHTS[layout].session, layout === "desktop" ? height - 2 : height, `${layout} session`);
   }
 });
 
@@ -666,7 +668,7 @@ test("group headers draw nothing for a drag while idle", () => {
   assert.match(html, /^<div class="session-tree">/);
   assert.doesNotMatch(html, /session-tree-drag-|session-tree-drop-line|is-group-dragging|is-drag-armed/);
   // Headers keep their markup: the drag adds listeners, no attributes (and never draggable="true").
-  assert.match(rowMarkup(html, "group:/work/b"), /^<div class="session-tree-row session-tree-group is-current" style="top:37px;height:32px" data-row-key="group:\/work\/b">/);
+  assert.match(rowMarkup(html, "group:/work/b"), /^<div class="session-tree-row session-tree-group is-current" style="top:35px;height:32px" data-row-key="group:\/work\/b">/);
   assert.doesNotMatch(html, /draggable/);
 });
 

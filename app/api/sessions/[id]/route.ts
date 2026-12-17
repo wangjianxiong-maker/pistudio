@@ -4,6 +4,7 @@ import {
   attachSessionProjectInfo,
   catalogFirstMessage,
   openSessionManager,
+  openSessionForBrowsing,
   resolveSessionPath,
   resolveSessionIdByPath,
   invalidateSessionListCache,
@@ -21,6 +22,14 @@ import { readSideRelation, sideOwnEntries } from "@/lib/side-session";
 import { readSessionToolSelection } from "@/lib/session-tool-selection";
 import { deleteSessions } from "@/lib/session-delete";
 import { attachTranscriptNotices, readSessionTranscriptNotices } from "@/lib/transcript-notices-server";
+
+// Disk managers are immutable, fingerprint-validated and evicted by session-reader.
+// Keep only small derived values with their manager. Live managers mutate in place.
+const diskSummaries = new WeakMap<object, {
+  tree: ReturnType<typeof toSummaryTree>;
+  stats: ReturnType<typeof computeSessionStats>;
+  totalActiveMs: number;
+}>();
 
 export async function GET(
   req: Request,
@@ -50,15 +59,15 @@ export async function GET(
       return NextResponse.json({ error: "Session not found" }, { status: 404 });
     }
 
-    const sm = liveRpc?.inner.sessionManager ?? openSessionManager(resolvedPath!);
+    const sm = liveRpc?.inner.sessionManager ?? await openSessionForBrowsing(resolvedPath!, req.signal);
     perf?.span("open");
     const filePath = liveRpc?.sessionFile || sm.getSessionFile() || resolvedPath || "";
     const entries = sm.getEntries();
     const leafId = sm.getLeafId();
     const summaryTree = searchParams.get("tree") === "summary";
-    const tree = summaryTree
-      ? toSummaryTree(projectTreeForResponse(sm.getTree()))
-      : projectTreeForResponse(sm.getTree());
+    const cached = !liveRpc && summaryTree ? diskSummaries.get(sm) : undefined;
+    const summary = summaryTree ? cached?.tree ?? toSummaryTree(projectTreeForResponse(sm.getTree(), true)) : null;
+    const tree = summary ?? projectTreeForResponse(sm.getTree());
     perf?.span("tree");
     const deferThinking = searchParams.has("deferThinking");
     const deferToolResultImages = searchParams.has("deferMedia");
@@ -78,12 +87,15 @@ export async function GET(
       sessionId: id, // local: lazy URLs for historical tool-result images
     }), transcriptNotices);
     perf?.span("context");
-    const ownEntries = sideOwnEntries(entries);
-    const totalActiveMs = computeSessionTotalActiveMs(ownEntries);
+    const ownEntries = cached ? [] : sideOwnEntries(entries);
+    const totalActiveMs = cached?.totalActiveMs ?? computeSessionTotalActiveMs(ownEntries);
     // Cumulative usage over ALL entries, including history compacted away —
     // the same aggregation the SDK's getSessionStats() uses. Lets the client
     // keep monotonic token/cost counters across compaction and page reloads.
-    const stats = computeSessionStats(ownEntries);
+    const stats = cached?.stats ?? computeSessionStats(ownEntries);
+    if (!cached && !liveRpc && summary && entries.length <= 50_000) {
+      diskSummaries.set(sm, { tree: summary, stats, totalActiveMs });
+    }
     perf?.span("stats");
     // Opaque freshness token for the session view cache. Derived from the
     // disk fingerprint and the actual read source; null tells the client the

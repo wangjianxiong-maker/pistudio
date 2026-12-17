@@ -161,7 +161,11 @@ export function McpAppTab({
       onRestore(tab, { ...tab, ...app, unread: false, restore: false, inputRevision: filePath ? 1 : 0, resultRevision: filePath ? 1 : 0 });
       retryConnection(0);
     };
-    void reconnect().catch(error => { if (!controller.signal.aborted) setFailure(error.message); });
+    queueMicrotask(() => {
+      if (!controller.signal.aborted) void reconnect().catch(error => {
+        if (!controller.signal.aborted) setFailure(error.message);
+      });
+    });
     return () => controller.abort();
   }, [restore, retry, visible, tab, sessionId, server, resourceUri, onRestore]);
   useEffect(() => {
@@ -173,22 +177,24 @@ export function McpAppTab({
   const doc = isRecord(structured) && isRecord(structured.document) ? structured.document : undefined;
   const kind = tab.filePath?.split(".").pop()?.toLowerCase();
   const units = kind === "xlsx" ? "个工作表" : kind === "pptx" ? "张幻灯片" : kind === "pdf" ? "页" : null;
+  // Document apps render only a non-interactive glance in inline mode.
+  const documentViewer = ["documents", "spreadsheets", "presentations", "pdf"].includes(server);
+  const { bust, size: watchedSize } = useFileWatch({ filePath: tab.filePath ?? "", sourceSessionId: sessionId,
+    enabled: visible && connected && documentViewer && Boolean(tab.filePath) });
   const [meta, setMeta] = useState<{ path: string; size: number }>();
-  const size = typeof doc?.bytes === "number" ? doc.bytes : meta && meta.path === tab.filePath ? meta.size : undefined;
+  const size = typeof doc?.bytes === "number" ? doc.bytes
+    : documentViewer ? watchedSize ?? undefined
+    : meta?.path === tab.filePath ? meta?.size : undefined;
   useEffect(() => {
     const path = tab.filePath;
-    if (!path || !visible || typeof doc?.bytes === "number") return;
+    if (documentViewer || !path || !visible || typeof doc?.bytes === "number") return;
     const controller = new AbortController();
     void fetch(getFileApiUrl(path, "meta", sessionId), { signal: controller.signal })
       .then(response => response.json())
       .then(data => { if (typeof data.size === "number") setMeta({ path, size: data.size }); })
       .catch(() => { /* A panel can also represent an unsaved document. */ });
     return () => controller.abort();
-  }, [tab.filePath, visible, sessionId, doc?.bytes]);
-  // Document apps render only a non-interactive glance in inline mode.
-  const documentViewer = ["documents", "spreadsheets", "presentations", "pdf"].includes(server);
-  const { bust } = useFileWatch({ filePath: tab.filePath ?? "", sourceSessionId: sessionId,
-    enabled: visible && connected && documentViewer && Boolean(tab.filePath) });
+  }, [documentViewer, tab.filePath, visible, sessionId, doc?.bytes]);
   const synced = useRef(1);
   useEffect(() => { synced.current = 1; }, [tab.filePath]);
   useEffect(() => {
@@ -494,6 +500,7 @@ export function McpAppTab({
   return (
     <div
       ref={containerRef}
+      aria-busy={!connected && !failure}
       style={{
         display: visible ? "flex" : "none",
         height: "100%",
@@ -516,12 +523,12 @@ export function McpAppTab({
           {units && typeof doc?.units === "number" && <span>{doc.units} {units}</span>}
           {size !== undefined && <span>{size < 1024 ? `${size} B` : `${(size / 1024).toFixed(1)} KB`}</span>}
         </>} />}
-      {(!connected || failure) && <div role="status" style={{ padding: 12, color: "var(--text-muted)", fontSize: 13, textAlign: "center" }}>
-        {failure || (restore ? "正在恢复工作区…" : "正在连接插件…")}
-        {failure && <button type="button" style={{ marginLeft: 10, color: "var(--accent)" }} onClick={() => {
+      {failure && <div role="alert" style={{ padding: 12, color: "var(--text-muted)", fontSize: 13, textAlign: "center" }}>
+        {failure}
+        <button type="button" style={{ marginLeft: 10, color: "var(--accent)" }} onClick={() => {
           if (connected && !window.confirm("重新连接会重新加载插件，未保存的修改可能丢失。继续吗？")) return;
           setFailure(""); setConnected(false); retryConnection(n => n + 1);
-        }}>重新连接</button>}
+        }}>重新连接</button>
       </div>}
       {listening && !restore && <iframe
         ref={iframeRef}

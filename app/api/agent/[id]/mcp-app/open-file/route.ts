@@ -38,14 +38,16 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     let activated = false;
     if (opener.tool === "open_document") {
       const overview = await listAllPluginsOverview(undefined, undefined, false, {
-        cwd: session.cwd, configScope: "workspace", allowedRoots: new Set([session.cwd]),
+        opener: opener.server, cwd: session.cwd, configScope: "workspace", allowedRoots: new Set([session.cwd]),
       });
       const entry = overview.marketplace.find(item => item.id === opener.server);
-      if (entry?.onDemand && entry.source.type === "bundled") {
+      if (entry?.onDemand && entry.source.type === "remote") {
         await installClaudePlugin({ source: entry.source });
         await reloadRpcSessionsForPluginScope("user");
         activated = true;
-      } else if (!entry?.enabled) {
+      } else if (overview.marketWarning && !entry) {
+        return Response.json({ error: overview.marketWarning }, { status: 503 });
+      } else if (!overview.installed.some(plugin => plugin.id === opener.server && plugin.enabled)) {
         return Response.json({ error: "请在插件市场启用对应的文档插件" }, { status: 409 });
       }
     }

@@ -73,21 +73,26 @@ export function SidePanePluginLauncher({
   const [busyIds, setBusyIds] = useState<Set<string>>(() => new Set());
   const [error, setError] = useState<string | null>(null);
   const loadSeqRef = useRef(0);
+  const activeRead = useRef<AbortController | null>(null);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (refresh = false) => {
     const seq = ++loadSeqRef.current;
+    activeRead.current?.abort();
+    const controller = new AbortController();
+    activeRead.current = controller;
     try {
       const url = cwd
         ? `/api/claude-plugins?cwd=${encodeURIComponent(cwd)}&configScope=workspace`
         : "/api/claude-plugins?configScope=user";
-      const res = await fetch(url, { cache: "no-store" });
-      if (!res.ok || seq !== loadSeqRef.current) return;
+      const res = await fetch(refresh ? `${url}&refresh=1` : url, { cache: "no-store", signal: controller.signal });
+      if (!res.ok) throw new Error("无法获取插件列表");
       const data = await res.json().catch(() => ({}));
       if (seq !== loadSeqRef.current) return;
+      setError(data.marketWarning ?? null);
       setInstalled(Array.isArray(data.installed) ? data.installed : []);
       setMarketplace(Array.isArray(data.marketplace) ? data.marketplace : []);
     } catch {
-      // ignore transient errors in launcher
+      if (seq === loadSeqRef.current) setError("无法获取插件列表");
     } finally {
       if (seq === loadSeqRef.current) setLoading(false);
     }
@@ -95,11 +100,17 @@ export function SidePanePluginLauncher({
 
   useEffect(() => {
     setInstalled([]);
+    setMarketplace([]);
     setLoading(true);
-    void load();
-    return subscribePluginVisualsRefresh(() => {
-      void load();
-    });
+    let active = true;
+    queueMicrotask(() => { if (active) void load(); });
+    const unsubscribe = subscribePluginVisualsRefresh(() => void load());
+    return () => {
+      active = false;
+      loadSeqRef.current++;
+      activeRead.current?.abort();
+      unsubscribe();
+    };
   }, [load]);
 
   const entries = useMemo<LauncherPluginEntry[]>(() => {
@@ -129,6 +140,13 @@ export function SidePanePluginLauncher({
       };
     });
 
+    // Installed applications remain usable even on the first offline launch.
+    const listed = new Set(list.map(item => item.id));
+    for (const plugin of installed) {
+      if (!listed.has(plugin.id) && plugin.resources.hasUi) {
+        list.push({ ...plugin, installed: plugin });
+      }
+    }
     return list.sort((a, b) => {
       const rank = (e: LauncherPluginEntry) => (e.installed ? (e.installed.enabled ? 0 : 1) : 2);
       return rank(a) - rank(b);
@@ -174,7 +192,6 @@ export function SidePanePluginLauncher({
         if (!res.ok) throw new Error(typeof data.error === "string" ? data.error : "启用插件失败");
         refreshPluginVisuals();
         if (data.overview?.installed) setInstalled(data.overview.installed);
-        else await load();
         return;
       }
 
@@ -204,7 +221,6 @@ export function SidePanePluginLauncher({
       if (!res.ok) throw new Error(typeof data.error === "string" ? data.error : "安装插件失败");
       refreshPluginVisuals();
       if (data.overview?.installed) setInstalled(data.overview.installed);
-      else await load();
       if (entry.onDemand) {
         const active = data.overview?.installed?.find((item: InstalledClaudePlugin) => item.id === entry.id && item.enabled);
         if (active) onOpenPlugin(toOpenedPlugin(entry, active));
@@ -219,7 +235,7 @@ export function SidePanePluginLauncher({
   return (
     <>
       <div className="uwork-side-launcher-divider" aria-hidden="true" />
-      <section className="uwork-side-launcher-section" aria-label="应用插件">
+      <section aria-busy={loading} className="uwork-side-launcher-section" aria-label="应用插件">
         <div className="uwork-side-launcher-section-head">
           <h3 className="uwork-side-launcher-section-title">应用插件</h3>
           <button
@@ -236,15 +252,11 @@ export function SidePanePluginLauncher({
 
         {error && (
           <div role="alert" style={{ fontSize: 12, color: "var(--danger)", padding: "0 8px 6px" }}>
-            {error}
+            {error} <button type="button" onClick={() => void load(true)}>刷新列表</button>
           </div>
         )}
 
-        {loading ? (
-          <div style={{ fontSize: 13, color: "var(--text-dim)", padding: "6px 10px" }}>
-            正在加载应用插件…
-          </div>
-        ) : entries.length === 0 ? (
+        {loading ? null : entries.length === 0 ? (
           <div style={{ fontSize: 13, color: "var(--text-dim)", padding: "6px 10px" }}>
             暂无可用应用插件，点击右上角前往插件市场浏览安装。
           </div>
@@ -255,7 +267,7 @@ export function SidePanePluginLauncher({
               const actionLabel = isBusy
                 ? "处理中…"
                 : !entry.installed
-                  ? entry.onDemand ? "打开" : entry.source?.type === "bundled" ? "启用内置" : "安装"
+                  ? entry.onDemand ? "打开" : "安装"
                   : !entry.installed.enabled
                     ? "启用"
                     : "打开";
@@ -272,6 +284,7 @@ export function SidePanePluginLauncher({
                     {entry.icon ? (
                       // eslint-disable-next-line @next/next/no-img-element
                       <img
+                        loading="lazy"
                         src={entry.icon}
                         alt=""
                         width={28}

@@ -69,7 +69,8 @@ import { streamRateKey } from "@/lib/stream-token-rate";
 import { useDragDrop } from "@/hooks/useDragDrop";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { useScrollbarVisibility } from "@/hooks/useScrollbarVisibility";
-import { useSkipOffscreenRows } from "@/hooks/useSkipOffscreenRows";
+import { TurnWindow } from "./TurnWindow";
+import { OfficeSuggestions } from "./OfficeSuggestions";
 import type { DebugClientSession } from "@/lib/debug-types";
 import type { AppUpdateResponse } from "@/lib/api-types";
 import type { ToolEntry } from "@/lib/tool-presets";
@@ -82,12 +83,10 @@ import {
   captureScrollDistance,
   forgetRequestedCursor,
   getPromptAnchorSpacerHeight,
-  getVisibleRenderWindow,
   isScrollAtTail,
   loadOlderHistoryPage,
   onHistorySentinel,
   restoreScrollTop,
-  VISIBLE_PAGE_SIZE,
 } from "@/lib/chat-lazy-load";
 import { errorMessage } from "@/lib/errors";
 import { WebCardContext, type WebCardContextValue } from "@/components/web-card-context";
@@ -337,6 +336,8 @@ function ProcessDetailsGroup({
   durationMs,
   cost,
   cacheMisses,
+  expansion,
+  expansionKey,
   defaultExpanded = false,
   reveal = false,
   children,
@@ -347,12 +348,15 @@ function ProcessDetailsGroup({
   durationMs?: number;
   cost?: number;
   cacheMisses?: CacheMissSummary;
+  expansion?: Map<string, boolean>;
+  expansionKey?: string;
   defaultExpanded?: boolean;
   reveal?: boolean;
-  children?: ReactNode;
+  children?: ReactNode | ((limit: number) => ReactNode);
   t: Translate;
 }) {
-  const [expanded, setExpanded] = useState(defaultExpanded);
+  const [expanded, setExpanded] = useState(() => expansion?.get(expansionKey ?? "") ?? defaultExpanded);
+  const [stepsShown, setStepsShown] = useState(40);
   useLayoutEffect(() => {
     if (reveal) setExpanded(true);
   }, [reveal]);
@@ -377,7 +381,10 @@ function ProcessDetailsGroup({
           className="uwork-turn-worked-btn"
           aria-expanded={isOpen}
           aria-label={[t("chat.processDetails"), ...parts, ...(cacheMissText ? [cacheMissText] : [])].join(" · ")}
-          onClick={() => setExpanded((v) => !v)}
+          onClick={() => {
+            if (expansionKey) expansion?.set(expansionKey, !expanded);
+            setExpanded(!expanded);
+          }}
           title={expanded ? t("chat.collapseProcess") : t("chat.expandProcess")}
         >
           <span>{workedLabel}</span>
@@ -405,7 +412,10 @@ function ProcessDetailsGroup({
       </div>
       {isOpen && children && (
         <div className="uwork-process-timeline uwork-process-timeline-root">
-          {children}
+          {typeof children === "function" && messageCount > stepsShown && !reveal && (
+            <button type="button" className="text-xs text-text-muted py-2" onClick={() => setStepsShown(n => n + 40)}>显示更早的步骤</button>
+          )}
+          {typeof children === "function" ? children(reveal ? Infinity : stepsShown) : children}
         </div>
       )}
     </div>
@@ -639,15 +649,13 @@ export function ChatWindow({ agentStrip, onLaunchPlugin, onOutputFiles, session,
   // --- Lazy-load historical messages ---
   // Only render the last N messages initially. When the user scrolls to the
   // top, load another page while keeping the scroll position stable.
-  const [visibleCount, setVisibleCount] = useState(VISIBLE_PAGE_SIZE);
+  const [minimapTarget, setMinimapTarget] = useState(-1);
+  const processExpansion = useMemo(() => new Map<string, boolean>(), []);
   // State, not a ref: the sentinel can appear with nothing else changing (a
   // finished turn regrouped into more rows), and must get an observer then.
   const [sentinel, setSentinel] = useState<HTMLDivElement | null>(null);
   const messageContentRef = useRef<HTMLDivElement | null>(null);
-  // The transcript's rows, each a direct child: the scroll position is kept by
-  // one of them, and rows far off screen skip layout (useSkipOffscreenRows).
-  const transcriptRowsRef = useRef<HTMLElement | null>(null);
-  const attachTranscriptRows = useSkipOffscreenRows(transcriptRowsRef);
+  const transcriptRowsRef = useRef<HTMLDivElement>(null);
   const prevScrollDistanceRef = useRef<number | null>(null);
   const loadingOlderRef = useRef(false);
   const restoreStartedRef = useRef(false);
@@ -684,7 +692,7 @@ export function ChatWindow({ agentStrip, onLaunchPlugin, onOutputFiles, session,
         return;
       }
       const viewportTop = container.getBoundingClientRect().top;
-      const candidates = Array.from(rows.children).flatMap((element) => {
+      const candidates = Array.from(rows.querySelectorAll("[data-entry-id]")).flatMap((element) => {
         if (!(element instanceof HTMLElement) || !element.dataset.entryId) return [];
         const rect = element.getBoundingClientRect();
         return [{ entryId: element.dataset.entryId, top: rect.top, bottom: rect.bottom }];
@@ -713,7 +721,6 @@ export function ChatWindow({ agentStrip, onLaunchPlugin, onOutputFiles, session,
     const locate = async () => {
       const initialHistory = searchHistoryRef.current;
       if (initialHistory.entryIds.includes(position.anchorEntryId)) {
-        setVisibleCount((current) => Math.max(current, initialHistory.entryIds.length * 2));
         setRestoreAnchorReady(true);
         return;
       }
@@ -730,7 +737,6 @@ export function ChatWindow({ agentStrip, onLaunchPlugin, onOutputFiles, session,
             setPendingScrollRestore(null);
             return;
           }
-          setVisibleCount((current) => current + Math.max(VISIBLE_PAGE_SIZE, context.messages.length * 2));
           if (context.entryIds.includes(position.anchorEntryId)) {
             setRestoreAnchorReady(true);
             return;
@@ -760,7 +766,7 @@ export function ChatWindow({ agentStrip, onLaunchPlugin, onOutputFiles, session,
     const position = pendingScrollRestore;
     const rows = transcriptRowsRef.current;
     if (!position || !rows || searchTarget) return;
-    const element = Array.from(rows.children).find((candidate) => (
+    const element = Array.from(rows.querySelectorAll("[data-entry-id]")).find((candidate) => (
       candidate instanceof HTMLElement && candidate.dataset.entryId === position.anchorEntryId
     ));
     if (element instanceof HTMLElement) {
@@ -772,7 +778,7 @@ export function ChatWindow({ agentStrip, onLaunchPlugin, onOutputFiles, session,
       scrollToBottom("instant");
       setPendingScrollRestore(null);
     }
-  }, [entryIds, pendingScrollRestore, restoreAnchorReady, scrollToBottom, scrollToMessage, searchTarget, visibleCount]);
+  }, [entryIds, pendingScrollRestore, restoreAnchorReady, scrollToBottom, scrollToMessage, searchTarget]);
 
   useEffect(() => {
     if (!searchTarget || loading) return;
@@ -792,7 +798,6 @@ export function ChatWindow({ agentStrip, onLaunchPlugin, onOutputFiles, session,
       if (controller.signal.aborted) return;
       if (found) {
         prevScrollDistanceRef.current = null;
-        setVisibleCount((current) => Math.max(current, (searchHistoryRef.current.entryIds.length + 200) * 2));
         setPendingSearchScroll(searchTarget);
       } else {
         onSearchTargetHandled?.(searchTarget);
@@ -823,38 +828,34 @@ export function ChatWindow({ agentStrip, onLaunchPlugin, onOutputFiles, session,
     const container = scrollContainerRef.current;
     if (!sentinel || !container) return;
     const observer = new IntersectionObserver(
-      (entries) => onHistorySentinel(entries, {
-        container,
-        loadingOlderRef,
-        prevScrollDistanceRef,
-        requestedCursorRef,
-        hasEarlierMessages,
-        historyCursor,
-        sessionId: () => session?.id ?? sessionIdRef.current,
-        setVisibleCount,
-        loadOlderPage,
-      }),
+      (entries) => {
+        // An observer report can arrive after the mount has scrolled to the tail.
+        if (container.scrollTop > sentinel.offsetHeight + 40 || !sentinel.isConnected) return;
+        onHistorySentinel(entries, {
+          container,
+          loadingOlderRef,
+          prevScrollDistanceRef,
+          requestedCursorRef,
+          hasEarlierMessages,
+          historyCursor,
+          sessionId: () => session?.id ?? sessionIdRef.current,
+          loadOlderPage: (sid, before) => loadOlderPage(sid, before, { tail: 20 }),
+        });
+      },
       { root: container, threshold: 0 }
     );
     observer.observe(sentinel);
     return () => observer.disconnect();
-  }, [sentinel, visibleCount, historyCursor, hasEarlierMessages, session, loadOlderPage, sessionIdRef, scrollContainerRef]);
+  }, [sentinel, historyCursor, hasEarlierMessages, session, loadOlderPage, sessionIdRef, scrollContainerRef]);
 
-  // Keep the rendered window at least as large as what's loaded, so prepended
-  // (older) pages stay visible instead of being sliced off the top.
-  useEffect(() => {
-    setVisibleCount((current) => Math.max(current, messages.length));
-  }, [messages.length]);
-
-  // After visibleCount increases (more messages prepended), restore the
-  // scroll position so the viewport doesn't jump.
-  useEffect(() => {
+  // Preserve the viewport before paint when older history lands.
+  useLayoutEffect(() => {
     if (prevScrollDistanceRef.current == null) return;
     const container = scrollContainerRef.current;
     if (!container) return;
     container.scrollTop = restoreScrollTop(container.scrollHeight, prevScrollDistanceRef.current);
     prevScrollDistanceRef.current = null;
-  }, [visibleCount, scrollContainerRef]);
+  }, [historyCursor, scrollContainerRef]);
   // Session stats for the toolbar's usage and Session info.
   // Compare scalar fields to avoid loops from new object identity each render.
   const statsKey = sessionStats
@@ -916,7 +917,13 @@ export function ChatWindow({ agentStrip, onLaunchPlugin, onOutputFiles, session,
   // While a run goes, an extension message that opened it anchors its turn before the reply lands.
   const openTail = agentRunning || isStreaming;
   const turnAnchors = useMemo(() => getTurnAnchors(messages, { openTail }), [messages, openTail]);
-  const turnRefCount = messages.reduce((count, message, idx) => count + (hasTurnRef(message, turnAnchors[idx]) ? 1 : 0), 0);
+  const visibleRefIndexByMessage = useMemo(() => {
+    const indices = new Map<number, number>();
+    messages.forEach((message, idx) => {
+      if (hasTurnRef(message, turnAnchors[idx])) indices.set(idx, indices.size);
+    });
+    return indices;
+  }, [messages, turnAnchors]);
   // Stable Map identity: `messages` doesn't change during streaming updates
   // (the streaming message lives in streamingStore), so memoized MessageViews
   // skip re-rendering on every message_update event. An inline `new Map()`
@@ -944,10 +951,8 @@ export function ChatWindow({ agentStrip, onLaunchPlugin, onOutputFiles, session,
     }
     return history.reverse();
   }, [messages]);
-  const messageRefs = useMessageRefs(turnRefCount);
-  const revealHistoryForMinimap = useCallback(() => {
-    setVisibleCount((current) => Math.max(current, messages.length * 2));
-  }, [messages.length]);
+  const messageRefs = useMessageRefs(visibleRefIndexByMessage.size);
+  const revealHistoryForMinimap = useCallback((index: number) => setMinimapTarget(index), []);
 
   const isEmptyNew = isNew && messages.length === 0 && !isStreaming && !sessionBusy;
   useScrollbarVisibility(scrollContainerRef, Boolean(session?.id) || !isEmptyNew);
@@ -1375,14 +1380,6 @@ export function ChatWindow({ agentStrip, onLaunchPlugin, onOutputFiles, session,
                 if (turnAnchors[i]) { lastAnchorIdx = i; break; }
               }
 
-              const visibleRefIndexByMessage = new Map<number, number>();
-              let refIdx = 0;
-              messages.forEach((msg, idx) => {
-                if (hasTurnRef(msg, turnAnchors[idx])) {
-                  visibleRefIndexByMessage.set(idx, refIdx++);
-                }
-              });
-
               const attachVisibleRef = (idx: number, refIndex: number) => (el: HTMLDivElement | null) => {
                 messageRefs.current[refIndex] = el;
                 if (idx === lastUserIdx) { (lastUserMsgRef as { current: HTMLDivElement | null }).current = el; }
@@ -1401,7 +1398,7 @@ export function ChatWindow({ agentStrip, onLaunchPlugin, onOutputFiles, session,
                 // gets its id only when the file is read again (#1184).
                 const messageKey = messageKeys[idx];
                 let showTimestamp = false;
-                if (msg.role === "assistant") {
+                if (options.showTimestamp === undefined && msg.role === "assistant") {
                   showTimestamp = true;
                   for (let j = idx + 1; j < messages.length; j++) {
                     if (turnAnchors[j]) break;
@@ -1457,224 +1454,210 @@ export function ChatWindow({ agentStrip, onLaunchPlugin, onOutputFiles, session,
                 );
               };
 
-              const rendered: ReactNode[] = [];
-              const appendPlanCards = (index: number, target = rendered, records?: ReactNode[]) => {
-                const files = plans.cards.get(index);
-                files?.forEach((file, pos) => {
-                  target.push(<PlanPreview key={`plan-${messageKeys[index]}-${file}`} file={file} sessionId={session?.id}
-                    records={pos === 0 ? records : undefined} live={file === planFile} content={planText}
-                    onOpenPlanDetail={onOpenPlanDetail} onOpenFile={onOpenFile} />);
-                });
-              };
-              for (let idx = 0; idx < messages.length;) {
-                const hasAnchor = turnAnchors[idx];
-                if (!hasAnchor && idx !== 0) {
-                  rendered.push(renderMessage(idx));
-                  appendPlanCards(idx);
-                  idx += 1;
-                  continue;
-                }
+              const targetId = pendingSearchScroll?.entryId ?? pendingScrollRestore?.anchorEntryId;
+              return <>
+                {hasEarlierMessages && <div ref={setSentinel} className="py-3 text-center text-xs text-text-muted">{t("chat.loadEarlier")}</div>}
+                <div ref={transcriptRowsRef}>
+                  <TurnWindow scroller={scrollContainerRef} anchors={turnAnchors} keys={messageKeys}
+                    target={targetId ? entryIds.indexOf(targetId) : minimapTarget}
+                    renderTurn={(idx, endIdx) => {
+                      const rendered: ReactNode[] = [];
+                      const appendPlanCards = (index: number, target: Array<ReactNode | (() => ReactNode)> = rendered, records?: ReactNode[]) => {
+                        const files = plans.cards.get(index);
+                        files?.forEach((file, pos) => {
+                          target.push(<PlanPreview key={`plan-${messageKeys[index]}-${file}`} file={file} sessionId={session?.id}
+                            records={pos === 0 ? records : undefined} live={file === planFile} content={planText}
+                            onOpenPlanDetail={onOpenPlanDetail} onOpenFile={onOpenFile} />);
+                        });
+                      };
+                      const hasAnchor = turnAnchors[idx];
+                      // The first history page starts at a fixed entry count, so a turn
+                      // longer than that page begins without its anchor. Group the
+                      // leading segment anyway instead of flattening the whole turn.
+                      const userIdx = hasAnchor ? idx : -1;
+                      const groupStartIdx = hasAnchor ? idx : 0;
 
-                // The first history page starts at a fixed entry count, so a turn
-                // longer than that page begins without its anchor. Group the
-                // leading segment anyway instead of flattening the whole turn.
-                const userIdx = hasAnchor ? idx : -1;
-                const groupStartIdx = hasAnchor ? idx : 0;
-                let endIdx = idx + 1;
-                while (endIdx < messages.length && !turnAnchors[endIdx]) endIdx += 1;
+                      const finalAssistantIdx = findFinalAssistantIndex(messages, userIdx, endIdx);
 
-                const finalAssistantIdx = findFinalAssistantIndex(messages, userIdx, endIdx);
+                      if (finalAssistantIdx === -1) {
+                        for (let renderIdx = groupStartIdx; renderIdx < endIdx; renderIdx++) {
+                          rendered.push(renderMessage(renderIdx));
+                          appendPlanCards(renderIdx);
+                        }
+                        return rendered;
+                      }
 
-                if (finalAssistantIdx === -1) {
-                  for (let renderIdx = groupStartIdx; renderIdx < endIdx; renderIdx++) {
-                    rendered.push(renderMessage(renderIdx));
-                    appendPlanCards(renderIdx);
-                  }
-                  idx = endIdx;
-                  continue;
-                }
+                      const isLiveTail = (sessionBusy || isStreaming) && endIdx === messages.length && userIdx === lastAnchorIdx;
+                      // Keep the plan at its submission point. Successful bookkeeping
+                      // calls stay accessible from that card; prose, errors and search
+                      // hits always remain in the timeline at their original positions.
+                      const recordRows = new Map<number, ReactNode[]>();
+                      const grouped = new Set<number>();
+                      let executionStart = -1;
+                      for (let i = groupStartIdx; i < endIdx; i++) {
+                        if (plans.executionStarts.has(i)) executionStart = i;
+                        if (!plans.cards.has(i) || pendingSearchScroll) continue;
+                        const rows: ReactNode[] = [];
+                        for (const resultIndex of plans.records.get(i) ?? []) {
+                          const callIndex = resultIndex - 1;
+                          const call = messages[callIndex];
+                          const result = messages[resultIndex];
+                          if (callIndex <= userIdx || resultIndex >= endIdx || call.role !== "assistant" || result.role !== "toolResult"
+                            || call.content.length !== 1 || call.content[0].type !== "toolCall" || call.content[0].toolCallId !== result.toolCallId
+                            || getTranscriptNotices(call).length || call.stopReason === "error" || call.stopReason === "aborted") continue;
+                          rows.push(renderMessage(callIndex, { attachRef: false, keyPrefix: "plan-record", processMode: "folded", showTimestamp: false }));
+                          grouped.add(callIndex);
+                        }
+                        recordRows.set(i, rows);
+                      }
 
-                const isLiveTail = (sessionBusy || isStreaming) && endIdx === messages.length && userIdx === lastAnchorIdx;
-                // Keep the plan at its submission point. Successful bookkeeping
-                // calls stay accessible from that card; prose, errors and search
-                // hits always remain in the timeline at their original positions.
-                const recordRows = new Map<number, ReactNode[]>();
-                const grouped = new Set<number>();
-                let executionStart = -1;
-                for (let i = groupStartIdx; i < endIdx; i++) {
-                  if (plans.executionStarts.has(i)) executionStart = i;
-                  if (!plans.cards.has(i) || pendingSearchScroll) continue;
-                  const rows: ReactNode[] = [];
-                  for (const resultIndex of plans.records.get(i) ?? []) {
-                    const callIndex = resultIndex - 1;
-                    const call = messages[callIndex];
-                    const result = messages[resultIndex];
-                    if (callIndex <= userIdx || resultIndex >= endIdx || call.role !== "assistant" || result.role !== "toolResult"
-                      || call.content.length !== 1 || call.content[0].type !== "toolCall" || call.content[0].toolCallId !== result.toolCallId
-                      || getTranscriptNotices(call).length || call.stopReason === "error" || call.stopReason === "aborted") continue;
-                    rows.push(renderMessage(callIndex, { attachRef: false, keyPrefix: "plan-record", processMode: "folded", showTimestamp: false }));
-                    grouped.add(callIndex);
-                  }
-                  recordRows.set(i, rows);
-                }
+                      if (isLiveTail) {
+                        for (let renderIdx = groupStartIdx; renderIdx < endIdx; renderIdx++) {
+                          if (grouped.has(renderIdx)) continue;
+                          rendered.push(renderMessage(renderIdx, { processMode: "live" }));
+                          appendPlanCards(renderIdx, rendered, recordRows.get(renderIdx));
+                        }
+                        return rendered;
+                      }
 
-                if (isLiveTail) {
-                  for (let renderIdx = groupStartIdx; renderIdx < endIdx; renderIdx++) {
-                    if (grouped.has(renderIdx)) continue;
-                    rendered.push(renderMessage(renderIdx, { processMode: "live" }));
-                    appendPlanCards(renderIdx, rendered, recordRows.get(renderIdx));
-                  }
-                  idx = endIdx;
-                  continue;
-                }
-
-                if (hasAnchor) rendered.push(renderMessage(userIdx));
+                      if (hasAnchor) rendered.push(renderMessage(userIdx));
 
 
-                // Prefer pi's authoritative turn duration, falling back to recorded
-                // assistant durationMs or timestamp span so every finished turn —
-                // including plain text answers — shows how long it thought/worked.
-                const turnDurationMs = hasAnchor
-                  ? (entryIds[userIdx] ? getTurnDurationMs(messages, userIdx, endIdx) : undefined)
-                    ?? getFallbackTurnDurationMs(messages, userIdx, endIdx)
-                  : undefined;
+                      // Prefer pi's authoritative turn duration, falling back to recorded
+                      // assistant durationMs or timestamp span so every finished turn —
+                      // including plain text answers — shows how long it thought/worked.
+                      const turnDurationMs = hasAnchor
+                        ? (entryIds[userIdx] ? getTurnDurationMs(messages, userIdx, endIdx) : undefined)
+                          ?? getFallbackTurnDurationMs(messages, userIdx, endIdx)
+                        : undefined;
 
-                const finalViews = getFinalAnswerViews(finalAnswerViewCache, messages[finalAssistantIdx] as AssistantMessage);
-                const finalAnswerMessage = finalViews.answer;
+                      const finalViews = getFinalAnswerViews(finalAnswerViewCache, messages[finalAssistantIdx] as AssistantMessage);
+                      const finalAnswerMessage = finalViews.answer;
 
-                const processViews: ReactNode[] = [];
-                // processViews also holds the notice lines of steps that show nothing else.
-                let processMessageCount = 0;
-                let processToolCount = grouped.size;
-                let processRefIdx: number | undefined;
-                let revealProcess = false;
+                      const processViews: Array<ReactNode | (() => ReactNode)> = [];
+                      const renderSteps = (limit = Infinity) => processViews.slice(-limit).map(step => typeof step === "function" ? step() : step);
+                      // processViews also holds the notice lines of steps that show nothing else.
+                      let processMessageCount = 0;
+                      let processToolCount = grouped.size;
+                      let processRefIdx: number | undefined;
+                      let revealProcess = false;
 
-                for (let processIdx = userIdx + 1; processIdx <= finalAssistantIdx; processIdx++) {
-                  if (plans.cards.has(processIdx)) {
-                    appendPlanCards(processIdx, processViews, recordRows.get(processIdx));
-                    processMessageCount++;
-                  }
-                  if (grouped.has(processIdx)) continue;
-                  const processMessage = messages[processIdx];
-                  if (processMessage.role === "custom") {
-                    // Not counted either: a turn whose only extra is a hidden message has no process details.
-                    if (isHiddenCustomMessage(processMessage)) continue;
-                    revealProcess ||= Boolean(pendingSearchScroll && pendingSearchScroll.entryId === entryIds[processIdx]);
-                    processMessageCount += 1;
-                    processViews.push(renderMessage(processIdx, { attachRef: false, keyPrefix: "process" }));
-                    continue;
-                  }
-                  if (processMessage.role !== "assistant") continue;
-                  const message = processIdx === finalAssistantIdx ? finalViews.process : processMessage;
-                  // The final message's notices go under its answer when it has one.
-                  const withNotices = processIdx !== finalAssistantIdx || !finalAnswerMessage;
-                  const blocks = getDisplayableAssistantBlocks(message);
-                  if (blocks.length === 0) {
-                    const notices = withNotices ? getTranscriptNotices(processMessage) : [];
-                    if (notices.length > 0) processViews.push(<TranscriptNoticeLines key={`process-notices-${messageKeys[processIdx]}`} notices={notices} />);
-                    continue;
-                  }
-                  processRefIdx ??= visibleRefIndexByMessage.get(processIdx);
-                  processToolCount += countToolCallBlocks(blocks);
-                  processMessageCount += 1;
-                  revealProcess ||= Boolean(pendingSearchScroll && entryIds[processIdx] === pendingSearchScroll.entryId && (!searchBlock || blocks.includes(searchBlock)));
-                  processViews.push(renderMessage(processIdx, {
-                    attachRef: false,
-                    keyPrefix: "process",
-                    messageOverride: message,
-                    showTimestamp: false,
-                    withNotices,
-                    processMode: "folded",
-                  }));
-                }
+                      for (let processIdx = userIdx + 1; processIdx <= finalAssistantIdx; processIdx++) {
+                        if (plans.cards.has(processIdx)) {
+                          appendPlanCards(processIdx, processViews, recordRows.get(processIdx));
+                          processMessageCount++;
+                        }
+                        if (grouped.has(processIdx)) continue;
+                        const processMessage = messages[processIdx];
+                        if (processMessage.role === "custom") {
+                          // Not counted either: a turn whose only extra is a hidden message has no process details.
+                          if (isHiddenCustomMessage(processMessage)) continue;
+                          revealProcess ||= Boolean(pendingSearchScroll && pendingSearchScroll.entryId === entryIds[processIdx]);
+                          processMessageCount += 1;
+                          processViews.push(() => renderMessage(processIdx, { attachRef: false, keyPrefix: "process" }));
+                          continue;
+                        }
+                        if (processMessage.role !== "assistant") continue;
+                        const message = processIdx === finalAssistantIdx ? finalViews.process : processMessage;
+                        // The final message's notices go under its answer when it has one.
+                        const withNotices = processIdx !== finalAssistantIdx || !finalAnswerMessage;
+                        const blocks = getDisplayableAssistantBlocks(message);
+                        if (blocks.length === 0) {
+                          const notices = withNotices ? getTranscriptNotices(processMessage) : [];
+                          if (notices.length > 0) processViews.push(<TranscriptNoticeLines key={`process-notices-${messageKeys[processIdx]}`} notices={notices} />);
+                          continue;
+                        }
+                        processRefIdx ??= visibleRefIndexByMessage.get(processIdx);
+                        processToolCount += countToolCallBlocks(blocks);
+                        processMessageCount += 1;
+                        revealProcess ||= Boolean(pendingSearchScroll && entryIds[processIdx] === pendingSearchScroll.entryId && (!searchBlock || blocks.includes(searchBlock)));
+                        processViews.push(() => renderMessage(processIdx, {
+                          attachRef: false,
+                          keyPrefix: "process",
+                          messageOverride: message,
+                          showTimestamp: false,
+                          withNotices,
+                          processMode: "folded",
+                        }));
+                      }
 
-                // A tool result may be the last entry of an interrupted turn.
-                for (let i = finalAssistantIdx + 1; i < endIdx; i++) {
-                  if (!plans.cards.has(i)) continue;
-                  appendPlanCards(i, processViews, recordRows.get(i));
-                  processMessageCount++;
-                }
-                if (processMessageCount === 0) {
-                  rendered.push(...processViews);
-                  if (finalAnswerMessage && hasAnchor) {
-                    rendered.push(
-                      <div key={`process-duration-${messageKeys[groupStartIdx]}`}>
-                        <ProcessDetailsGroup
-                          messageCount={0}
-                          toolCallCount={0}
-                          durationMs={turnDurationMs}
-                          t={t}
-                        />
-                      </div>,
-                    );
-                  }
-                } else if (processViews.length > 0) {
-                  const answered = collapsesProcessDetails(finalAnswerMessage);
-                  // The steps inside the fold: the final message's own notices and usage go under its answer.
-                  const foldedMessages = messages.slice(userIdx + 1, finalAnswerMessage ? finalAssistantIdx : finalAssistantIdx + 1);
-                  rendered.push(
-                    <div
-                      key={`process-group-${messageKeys[groupStartIdx]}`}
-                      ref={processRefIdx === undefined ? undefined : (el) => { messageRefs.current[processRefIdx] = el; }}
-                    >
-                      {/* Re-key on answer availability: useState reads defaultExpanded only
-                          on mount, so a turn first rendered without an answer (expanded)
-                          would otherwise stay open once its answer shows up, e.g. when
-                          switching between an answered and an unanswered leaf of the same
-                          turn. Manual toggles survive every other re-render. */}
-                      <ProcessDetailsGroup key={answered ? "answered" : "unanswered"} messageCount={processMessageCount} toolCallCount={processToolCount} durationMs={turnDurationMs} cost={sumCost(foldedMessages)} cacheMisses={summarizeCacheMisses(foldedMessages)} defaultExpanded={!answered} reveal={revealProcess} t={t}>
-                        {processViews}
-                      </ProcessDetailsGroup>
-                    </div>,
-                  );
-                }
+                      // A tool result may be the last entry of an interrupted turn.
+                      for (let i = finalAssistantIdx + 1; i < endIdx; i++) {
+                        if (!plans.cards.has(i)) continue;
+                        appendPlanCards(i, processViews, recordRows.get(i));
+                        processMessageCount++;
+                      }
+                      if (processMessageCount === 0) {
+                        rendered.push(...renderSteps());
+                        if (finalAnswerMessage && hasAnchor) {
+                          rendered.push(
+                            <div key={`process-duration-${messageKeys[groupStartIdx]}`}>
+                              <ProcessDetailsGroup
+                                messageCount={0}
+                                toolCallCount={0}
+                                durationMs={turnDurationMs}
+                                t={t}
+                              />
+                            </div>,
+                          );
+                        }
+                      } else if (processViews.length > 0) {
+                        const answered = collapsesProcessDetails(finalAnswerMessage);
+                        // The steps inside the fold: the final message's own notices and usage go under its answer.
+                        const foldedMessages = messages.slice(userIdx + 1, finalAnswerMessage ? finalAssistantIdx : finalAssistantIdx + 1);
+                        rendered.push(
+                          <div
+                            key={`process-group-${messageKeys[groupStartIdx]}`}
+                            ref={processRefIdx === undefined ? undefined : (el) => { messageRefs.current[processRefIdx] = el; }}
+                          >
+                            {/* Re-key on answer availability: useState reads defaultExpanded only
+                                on mount, so a turn first rendered without an answer (expanded)
+                                would otherwise stay open once its answer shows up, e.g. when
+                                switching between an answered and an unanswered leaf of the same
+                                turn. Manual toggles survive every other re-render. */}
+                            <ProcessDetailsGroup expansion={processExpansion} expansionKey={`${messageKeys[groupStartIdx]}-${answered}`} key={answered ? "answered" : "unanswered"} messageCount={processMessageCount} toolCallCount={processToolCount} durationMs={turnDurationMs} cost={sumCost(foldedMessages)} cacheMisses={summarizeCacheMisses(foldedMessages)} defaultExpanded={!answered} reveal={revealProcess} t={t}>
+                              {renderSteps}
+                            </ProcessDetailsGroup>
+                          </div>,
+                        );
+                      }
 
-                if (finalAnswerMessage) {
-                  // Each tool call is stored as its own assistant entry, so the
-                  // final answer alone carries no record of what the turn wrote.
-                  // Gather the turn's assistant blocks and derive the file list
-                  // from the write/edit calls among them.
-                  const turnContent: AssistantContentBlock[] = [];
-                  for (let i = Math.max(userIdx, executionStart) + 1; i <= finalAssistantIdx; i++) {
-                    const m = messages[i];
-                    if (m?.role === "assistant") {
-                      for (const b of (m as AssistantMessage).content ?? []) turnContent.push(b);
-                    }
-                  }
-                  const answerText = (finalAnswerMessage.content ?? [])
-                    .filter((b): b is { type: "text"; text: string } => b.type === "text")
-                    .map((b) => b.text)
-                    .join("\n");
-                  const submittedPlan = [...plans.submissions].some(i => i >= groupStartIdx && i > executionStart && i < endIdx);
-                  const writtenFiles = submittedPlan ? undefined : keepWrittenFiles(
-                    finalViews,
-                    collectTurnDisplayFiles(turnContent, toolResultsMap, answerText, messageCwd).filter(f => !plans.documents.has(f.filePath)),
-                  );
-                  rendered.push(renderMessage(finalAssistantIdx, {
-                    messageOverride: finalAnswerMessage,
-                    writtenFiles,
-                    // Duration is now shown consistently on the ZCode worked/thought divider above.
-                    turnDurationMs: undefined,
-                    recoverTruncation: endIdx === messages.length && !isStreaming && !hasAssistantAnswer(finalAnswerMessage),
-                  }));
-                }
-                for (let renderIdx = finalAssistantIdx + 1; renderIdx < endIdx; renderIdx++) {
-                  if (!grouped.has(renderIdx)) rendered.push(renderMessage(renderIdx));
-                }
-                idx = endIdx;
-              }
-              const { startIndex } = getVisibleRenderWindow(rendered.length, visibleCount);
-              const hasMore = startIndex > 0 || hasEarlierMessages;
-              return (
-                <>
-                  {hasMore && (
-                     <div ref={setSentinel} className="py-3 text-center text-xs text-text-muted">
-                       {t("chat.loadEarlier")}
-                    </div>
-                  )}
-                  <div ref={attachTranscriptRows} className="transcript-rows">{rendered.slice(startIndex)}</div>
-                </>
-              );
+                      if (finalAnswerMessage) {
+                        // Each tool call is stored as its own assistant entry, so the
+                        // final answer alone carries no record of what the turn wrote.
+                        // Gather the turn's assistant blocks and derive the file list
+                        // from the write/edit calls among them.
+                        const turnContent: AssistantContentBlock[] = [];
+                        for (let i = Math.max(userIdx, executionStart) + 1; i <= finalAssistantIdx; i++) {
+                          const m = messages[i];
+                          if (m?.role === "assistant") {
+                            for (const b of (m as AssistantMessage).content ?? []) turnContent.push(b);
+                          }
+                        }
+                        const answerText = (finalAnswerMessage.content ?? [])
+                          .filter((b): b is { type: "text"; text: string } => b.type === "text")
+                          .map((b) => b.text)
+                          .join("\n");
+                        const submittedPlan = [...plans.submissions].some(i => i >= groupStartIdx && i > executionStart && i < endIdx);
+                        const writtenFiles = submittedPlan ? undefined : keepWrittenFiles(
+                          finalViews,
+                          collectTurnDisplayFiles(turnContent, toolResultsMap, answerText, messageCwd).filter(f => !plans.documents.has(f.filePath)),
+                        );
+                        rendered.push(renderMessage(finalAssistantIdx, {
+                          messageOverride: finalAnswerMessage,
+                          writtenFiles,
+                          // Duration is now shown consistently on the ZCode worked/thought divider above.
+                          turnDurationMs: undefined,
+                          recoverTruncation: endIdx === messages.length && !isStreaming && !hasAssistantAnswer(finalAnswerMessage),
+                        }));
+                      }
+                      for (let renderIdx = finalAssistantIdx + 1; renderIdx < endIdx; renderIdx++) {
+                        if (!grouped.has(renderIdx)) rendered.push(renderMessage(renderIdx));
+                      }
+                      return rendered;
+                  }} />
+                </div>
+              </>;
             })()}
             {isStreaming && hasStreamingContent && (
               <StreamingReply store={streamingStore} onCommit={updatePromptAnchor} toolResults={toolResultsMap} modelNames={modelNames} cwd={messageCwd} onOpenFile={onOpenFile} onOpenSubagent={onOpenSubagent} onOpenPluginByServer={onOpenPluginByServer} />
@@ -1773,7 +1756,7 @@ export function ChatWindow({ agentStrip, onLaunchPlugin, onOutputFiles, session,
         />
       )}
 
-      <div className="relative flex min-h-0 flex-col">
+      <div className={`relative flex min-h-0 flex-col${isEmptyNew ? " office-home" : ""}`}>
         {!isEmptyNew && (
           <div
             style={{
@@ -1810,6 +1793,11 @@ export function ChatWindow({ agentStrip, onLaunchPlugin, onOutputFiles, session,
         {isEmptyNew && <UWorkDraftEmptyState />}
         {!planning && progressView}
         {chatInputElement}
+        {isEmptyNew && !panel && <OfficeSuggestions mobile={isMobile} onPick={prompt => {
+          const input = chatInputRef?.current;
+          input?.focus();
+          input?.setText(prompt);
+        }} />}
         <ExtensionStatusBar
           statuses={extensionStatuses.filter(keepDisplay)}
           widgets={extensionWidgets.filter(keepDisplay)}

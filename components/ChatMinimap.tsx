@@ -20,7 +20,7 @@ interface Props {
   getStreamingMessage: () => Partial<AgentMessage> | null;
   scrollContainer: RefObject<HTMLDivElement | null>;
   messageRefs: RefObject<(HTMLDivElement | null)[]>;
-  onRevealHistory: () => void;
+  onRevealHistory: (messageIndex: number) => void;
   /** Turns of the branch the server has not sent yet: numbers continue from it (#791). */
   turnsBefore: number;
   /** ChatWindow's getTurnAnchors() over `messages`: the minimap groups and reads refs as it renders. */
@@ -38,6 +38,8 @@ interface AssistantPreview {
 }
 
 interface TurnInfo {
+  messageIndex: number;
+  element: HTMLDivElement | null;
   userMessage: UserMessage | CustomMessage;
   assistantPreviews: AssistantPreview[];
   scrollTop: number | null;
@@ -226,6 +228,7 @@ export const ChatMinimap = memo(function ChatMinimap({
 }: Props) {
   const { t } = useI18n();
   const [visible, setVisible] = useState(false);
+  const [railCapacity, setRailCapacity] = useState(60);
   const [allNodes, setAllNodes] = useState<NodeInfo[]>([]);
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
   const [minimapHovered, setMinimapHovered] = useState(false);
@@ -298,6 +301,7 @@ export const ChatMinimap = memo(function ChatMinimap({
 
       const refs = messageRefs.current;
       const containerRect = scrollEl.getBoundingClientRect();
+      setRailCapacity(Math.max(2, Math.floor(containerRect.height / ROW_HEIGHT)));
       const turns: TurnInfo[] = [];
       let refIndex = 0;
       let currentTurn: TurnInfo | null = null;
@@ -321,6 +325,7 @@ export const ChatMinimap = memo(function ChatMinimap({
           currentTurn = null;
           const elementRect = element?.getBoundingClientRect();
           currentTurn = {
+            messageIndex: messageIdx, element,
             userMessage: message as UserMessage | CustomMessage,
             assistantPreviews: [],
             scrollTop: elementRect
@@ -429,9 +434,10 @@ export const ChatMinimap = memo(function ChatMinimap({
     if (!scrollEl) return;
     pendingNavigationRef.current = null;
     lockActiveNode(node.index);
-    if (node.targetTurn.scrollTop === null) {
+    if (node.targetTurn.scrollTop === null || !node.targetTurn.element?.isConnected) {
       pendingNavigationRef.current = { nodeIndex: node.index, target: "user" };
-      onRevealHistory();
+      onRevealHistory(node.targetTurn.messageIndex);
+      measureNodes();
       return;
     }
     const targetTop = Math.max(
@@ -439,19 +445,20 @@ export const ChatMinimap = memo(function ChatMinimap({
       node.targetTurn.scrollTop - scrollEl.clientHeight * 0.3,
     );
     scrollEl.scrollTo({ top: targetTop, behavior });
-  }, [lockActiveNode, onRevealHistory, scrollContainer]);
+  }, [lockActiveNode, measureNodes, onRevealHistory, scrollContainer]);
 
   const scrollToAssistant = useCallback((node: NodeInfo, assistantIndex: number) => {
     const scrollEl = scrollContainer.current;
     if (!scrollEl) return;
     const assistantElement = node.targetTurn.assistantPreviews[assistantIndex]?.element;
-    if (!assistantElement) {
+    if (!assistantElement?.isConnected) {
       pendingNavigationRef.current = {
         nodeIndex: node.index,
         target: "assistant",
         assistantIndex,
       };
-      onRevealHistory();
+      onRevealHistory(node.targetTurn.messageIndex);
+      measureNodes();
       return;
     }
     const containerRect = scrollEl.getBoundingClientRect();
@@ -464,7 +471,7 @@ export const ChatMinimap = memo(function ChatMinimap({
     );
     lockActiveNode(node.index);
     scrollEl.scrollTo({ top: Math.max(0, targetTop), behavior: "smooth" });
-  }, [lockActiveNode, onRevealHistory, scrollContainer]);
+  }, [lockActiveNode, measureNodes, onRevealHistory, scrollContainer]);
 
   const scrollToHeading = useCallback((
     node: NodeInfo,
@@ -474,14 +481,15 @@ export const ChatMinimap = memo(function ChatMinimap({
     const scrollEl = scrollContainer.current;
     if (!scrollEl) return;
     const answerElement = node.targetTurn.assistantPreviews[assistantIndex]?.element;
-    if (!answerElement) {
+    if (!answerElement?.isConnected) {
       pendingNavigationRef.current = {
         nodeIndex: node.index,
         target: "heading",
         assistantIndex,
         headingIndex,
       };
-      onRevealHistory();
+      onRevealHistory(node.targetTurn.messageIndex);
+      measureNodes();
       return;
     }
     const heading = answerElement.querySelectorAll<HTMLElement>("h1, h2, h3").item(headingIndex);
@@ -496,7 +504,7 @@ export const ChatMinimap = memo(function ChatMinimap({
     );
     lockActiveNode(node.index);
     scrollEl.scrollTo({ top: Math.max(0, targetTop), behavior: "smooth" });
-  }, [lockActiveNode, onRevealHistory, scrollContainer]);
+  }, [lockActiveNode, measureNodes, onRevealHistory, scrollContainer]);
 
   const cancelPreviewHide = useCallback(() => {
     if (!previewHideTimerRef.current) return;
@@ -576,8 +584,11 @@ export const ChatMinimap = memo(function ChatMinimap({
 
   if (!visible) return null;
 
-  const hoverFocusIdx = minimapHovered && nearestNode ? nearestNode.index : null;
-  const compactTotalHeight = Math.max(ROW_HEIGHT, allNodes.length * ROW_HEIGHT);
+  // One bar per available row. Pointer navigation still uses the full turn list.
+  const slots = Math.min(railCapacity, allNodes.length);
+  const slotFor = (index: number) => Math.floor(index * slots / allNodes.length);
+  const hoverFocusIdx = minimapHovered && nearestNode ? slotFor(nearestNode.index) : null;
+  const compactTotalHeight = Math.max(ROW_HEIGHT, slots * ROW_HEIGHT);
 
   return (
     <div
@@ -601,12 +612,13 @@ export const ChatMinimap = memo(function ChatMinimap({
         pointerEvents: "auto",
       }}
     >
-      {allNodes.map((node, idx) => {
-        const isActive = activeIndex === node.index;
+      {Array.from({ length: slots }, (_, idx) => {
+        const isActive = activeIndex !== null && slotFor(activeIndex) === idx;
+        const node = allNodes[Math.ceil(idx * allNodes.length / slots)];
         // Exact ZCode ConversationTurnNavigator math:
         // Idle (mouse away): all bars stay uniform 8px (scaleX = 1), active turn is dark (0.9), others muted (0.58).
         // Hover (mouse over): wave expands left-aligned from 8px up to 24px (scaleX: 3 / 2.55 / 1.875 / 1).
-        const distance = hoverFocusIdx !== null ? Math.abs(node.index - hoverFocusIdx) : null;
+        const distance = hoverFocusIdx !== null ? Math.abs(idx - hoverFocusIdx) : null;
         let scaleX = 1;
         let opacity = isActive ? 0.9 : 0.58;
         let isFocusBar = false;
@@ -632,7 +644,11 @@ export const ChatMinimap = memo(function ChatMinimap({
             type="button"
             aria-label={`${turnsBefore + node.index + 1}. ${getUserPreview(node.targetTurn.userMessage).slice(0, 100)}`}
             onClick={(event) => {
-              if (event.detail === 0 || !draggingRef.current) scrollToNode(node, "smooth");
+              if (event.detail === 0) scrollToNode(node, "smooth");
+              else if (!draggingRef.current) {
+                const rect = event.currentTarget.parentElement!.getBoundingClientRect();
+                scrollToNode(nodeAtRatio(allNodes, (event.clientY - rect.top) / rect.height) ?? node, "smooth");
+              }
             }}
             key={node.index}
             data-minimap-node-index={node.index}
@@ -671,7 +687,7 @@ export const ChatMinimap = memo(function ChatMinimap({
       })}
 
       {minimapHovered && nearestNode && (() => {
-        const hoveredPosIdx = allNodes.findIndex((n) => n.index === nearestNode.index);
+        const hoveredPosIdx = slotFor(nearestNode.index);
         const cardTop = Math.max(0, (hoveredPosIdx >= 0 ? hoveredPosIdx : 0) * ROW_HEIGHT - 4);
         const userText = isHiddenCustomMessage(nearestNode.targetTurn.userMessage)
           ? t("chatMinimap.extensionTurn", { type: (nearestNode.targetTurn.userMessage as CustomMessage).customType })
@@ -712,6 +728,6 @@ export const ChatMinimap = memo(function ChatMinimap({
 // Hook to create a stable array of refs for messages
 export function useMessageRefs(count: number): RefObject<(HTMLDivElement | null)[]> {
   const refs = useRef<(HTMLDivElement | null)[]>([]);
-  refs.current = Array(count).fill(null).map((_, i) => refs.current[i] ?? null);
+  if (refs.current.length !== count) refs.current.length = count;
   return refs;
 }

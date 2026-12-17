@@ -529,7 +529,7 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
     if (!plusMenuOpen && !hasPluginQuery) return;
     let cancelled = false;
     setPlusPluginsLoading(true);
-    const url = cwd ? `/api/claude-plugins?cwd=${encodeURIComponent(cwd)}` : "/api/claude-plugins";
+    const url = cwd ? `/api/claude-plugins?chat=1&cwd=${encodeURIComponent(cwd)}` : "/api/claude-plugins?chat=1";
     fetch(url, { cache: "no-store" })
       .then((res) => (res.ok ? res.json() : null))
       .then((data: {

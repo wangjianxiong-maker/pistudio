@@ -1,4 +1,5 @@
-import { bundledIcon, bundledPlugins, extractBundledPlugin, unavailableReason } from "./bundled-plugins";
+import { remoteCatalog, remoteIcon, extractRemotePlugin, unavailableReason } from "./remote-plugins";
+import { cp } from "node:fs/promises";
 import {
   normalizePluginProjectCwd,
   pluginMcpEntryFingerprint,
@@ -17,7 +18,7 @@ import {
   writeWorkspacePluginOverrides,
 } from "./plugin-display-catalog";
 import { execFile } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -51,12 +52,13 @@ export type ClaudePluginScope = "global" | "project";
 export type ClaudePluginConfigScope = "user" | "workspace";
 
 export type ClaudePluginSourceSpec =
-  | { type: "bundled"; id: string }
+  | { type: "remote"; id: string }
   | { type: "local"; path: string }
   | { type: "zip"; url: string; subdir?: string }
   | { type: "git"; url: string; subdir?: string; ref?: string };
 
 export interface ClaudePluginResourceSummary {
+  hasUi?: boolean;
   skills: string[];
   commands: string[];
   mcpServers: string[];
@@ -119,6 +121,7 @@ export interface ClaudePluginsOverview {
   installed: InstalledClaudePlugin[];
   configScope: ClaudePluginConfigScope;
   cwd: string | null;
+  marketWarning?: string;
   marketplace: MarketplacePluginEntry[];
   marketplaces: Array<{ id: string; name: string; count: number }>;
 }
@@ -519,163 +522,6 @@ async function restoreGlobalPackageSetting(target: WritableGlobalTarget, previou
   await settingsManager.flush();
 }
 
-const IWORK_OFFICIAL_MARKETPLACE_URL = "https://cdn-zcode.z.ai/zcode/official-plugin/marketplace.json";
-const IWORK_CACHE_TTL_MS = 15 * 60 * 1000;
-
-let cachedIWorkMarketplace: { fetchedAt: number; data: Record<string, unknown> } | null = null;
-
-function iworkCacheFilePath(agentDir = getAgentDir()): string {
-  return path.join(claudePluginsRoot(agentDir), "iwork-marketplace-cache.json");
-}
-
-function pickZhOrDefault(i18n: unknown, fallback: string): string {
-  if (i18n && typeof i18n === "object" && !Array.isArray(i18n)) {
-    const rec = i18n as Record<string, unknown>;
-    if (typeof rec["zh-CN"] === "string" && rec["zh-CN"].trim()) return rec["zh-CN"].trim();
-    if (typeof rec.zh === "string" && rec.zh.trim()) return rec.zh.trim();
-    if (typeof rec.en === "string" && rec.en.trim()) return rec.en.trim();
-  }
-  return fallback;
-}
-
-async function fetchIWorkMarketplace(agentDir = getAgentDir(), forceRefresh = false): Promise<Record<string, unknown> | null> {
-  const now = Date.now();
-  if (!forceRefresh && cachedIWorkMarketplace && now - cachedIWorkMarketplace.fetchedAt < IWORK_CACHE_TTL_MS) {
-    return cachedIWorkMarketplace.data;
-  }
-
-  const cacheFile = iworkCacheFilePath(agentDir);
-  if (!forceRefresh && existsSync(cacheFile)) {
-    try {
-      const stat = statSync(cacheFile);
-      if (now - stat.mtimeMs < IWORK_CACHE_TTL_MS) {
-        const disk = readJsonSafe(cacheFile);
-        if (disk) {
-          cachedIWorkMarketplace = { fetchedAt: stat.mtimeMs, data: disk };
-          return disk;
-        }
-      }
-    } catch {
-      // Fall through to network fetch
-    }
-  }
-
-  try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 8000);
-    const res = await fetch(IWORK_OFFICIAL_MARKETPLACE_URL, {
-      signal: controller.signal,
-      headers: { Accept: "application/json" },
-    });
-    clearTimeout(timer);
-    if (res.ok) {
-      const json = (await res.json()) as unknown;
-      if (json && typeof json === "object" && !Array.isArray(json)) {
-        const data = json as Record<string, unknown>;
-        cachedIWorkMarketplace = { fetchedAt: now, data };
-        try {
-          mkdirSync(path.dirname(cacheFile), { recursive: true });
-          writeFileSync(cacheFile, JSON.stringify(data), "utf8");
-        } catch {
-          // Cache write failure is non-fatal
-        }
-        return data;
-      }
-    }
-  } catch {
-    // Offline or timeout: fall back to stale disk cache if any
-  }
-
-  return readJsonSafe(cacheFile);
-}
-
-function parseIWorkMarketplaceEntries(
-  marketJson: Record<string, unknown> | null,
-  installedById: Map<string, InstalledClaudePlugin>,
-): MarketplacePluginEntry[] {
-  if (!marketJson || !Array.isArray(marketJson.plugins)) return [];
-  const marketId = typeof marketJson.name === "string" ? marketJson.name : "zcode-plugins-official";
-  const entries: MarketplacePluginEntry[] = [];
-
-  for (const rawPlugin of marketJson.plugins) {
-    if (!rawPlugin || typeof rawPlugin !== "object") continue;
-    const p = rawPlugin as Record<string, unknown>;
-    const name = typeof p.name === "string" ? p.name.trim() : "";
-    if (!name) continue;
-    const id = sanitizeId(name);
-
-    let source: ClaudePluginSourceSpec | null = null;
-    if (p.source && typeof p.source === "object") {
-      const src = p.source as Record<string, unknown>;
-      if (src.type === "zip" && typeof src.url === "string") {
-        source = {
-          type: "zip",
-          url: src.url,
-          subdir: typeof src.path === "string" ? src.path : undefined,
-        };
-      } else if (typeof src.url === "string") {
-        source = {
-          type: src.url.endsWith(".zip") ? "zip" : "git",
-          url: src.url,
-          subdir: typeof src.path === "string" ? src.path : undefined,
-          ref: typeof src.ref === "string" ? src.ref : undefined,
-        };
-      }
-    }
-    if (!source) continue;
-
-    const fallbackName = typeof p.displayName === "string" && p.displayName.trim() ? p.displayName.trim() : name;
-    const fallbackDesc = typeof p.description === "string" ? p.description.trim() : "";
-    const existing = installedById.get(id);
-    const componentTypes = Array.isArray(p.componentTypes)
-      ? p.componentTypes.filter((c): c is string => typeof c === "string")
-      : undefined;
-    const keywords = Array.isArray(p.keywords)
-      ? p.keywords.filter((k): k is string => typeof k === "string")
-      : undefined;
-    const examplePromptsI18n =
-      p.examplePrompts_i18n && typeof p.examplePrompts_i18n === "object" && !Array.isArray(p.examplePrompts_i18n)
-        ? (p.examplePrompts_i18n as Record<string, unknown>)
-        : null;
-    const rawPrompts =
-      (Array.isArray(examplePromptsI18n?.["zh-CN"]) ? examplePromptsI18n["zh-CN"] : null) ??
-      (Array.isArray(examplePromptsI18n?.en) ? examplePromptsI18n.en : null) ??
-      (Array.isArray(p.examplePrompts) ? p.examplePrompts : null);
-    const examplePrompts = rawPrompts
-      ? rawPrompts.filter((s): s is string => typeof s === "string" && s.trim().length > 0)
-      : undefined;
-
-    const localized = localizePluginMeta(
-      id,
-      pickZhOrDefault(p.displayName_i18n, fallbackName),
-      pickZhOrDefault(p.description_i18n, fallbackDesc),
-    );
-
-    entries.push({
-      id,
-      name,
-      displayName: localized.displayName,
-      description: localized.description,
-      version: typeof p.version === "string" ? p.version : undefined,
-      author: readAuthor(p.author) || "iWork",
-      category: typeof p.category === "string" && p.category.trim() ? p.category.trim() : "general",
-      marketplace: marketId,
-      origin: "iwork",
-      icon: typeof p.icon === "string" && p.icon.trim() ? p.icon.trim() : undefined,
-      heroImage: typeof p.heroImage === "string" && p.heroImage.trim() ? p.heroImage.trim() : undefined,
-      examplePrompts,
-      keywords,
-      componentTypes,
-      homepage: typeof p.homepage === "string" ? p.homepage : undefined,
-      source,
-      localReady: false,
-      installed: Boolean(existing),
-      enabled: existing?.enabled ?? false,
-    });
-  }
-  return entries;
-}
-
 /** Discover Claude / iWork plugins from local ~/.claude/plugins/marketplaces & cache. */
 export function discoverMarketplacePlugins(home = homedir(), installed: InstalledClaudePlugin[] = []): {
   entries: MarketplacePluginEntry[];
@@ -874,122 +720,13 @@ export function listClaudePluginsOverview(
   };
 }
 
-const ZCODE_ICON_ASSETS_BASE_URL = "https://cdn-zcode.z.ai/zcode/official-plugin/assets/";
-
-function loadZCodeIconSourceMap(home: string): Map<string, string> {
-  const iconMap = new Map<string, string>();
-  const file = path.join(home, ".zcode", "cli", "plugins", "icon-sources.json");
-  if (!existsSync(file)) return iconMap;
-  try {
-    const parsed = JSON.parse(readFileSync(file, "utf8")) as unknown;
-    if (!Array.isArray(parsed)) return iconMap;
-    for (const entry of parsed) {
-      if (!entry || typeof entry !== "object") continue;
-      const e = entry as { name?: unknown; icon?: unknown };
-      if (typeof e.name === "string" && typeof e.icon === "string" && e.name.trim() && e.icon.trim()) {
-        const rawIcon = e.icon.trim();
-        const url = /^https?:\/\//i.test(rawIcon) ? rawIcon : ZCODE_ICON_ASSETS_BASE_URL + rawIcon.replace(/^\/+/, "");
-        iconMap.set(e.name.trim(), url);
-      }
-    }
-  } catch {
-    // ignore
-  }
-  return iconMap;
-}
-
-function parseZCodeBundledEntries(
-  home: string,
-  installedById: Map<string, InstalledClaudePlugin>,
-  iconMap: Map<string, string>,
-): MarketplacePluginEntry[] {
-  const bundledFile = path.join(
-    home,
-    ".zcode",
-    "cli",
-    "plugins",
-    "marketplaces",
-    "zcode-plugins-official",
-    "bundled-marketplace.json",
-  );
-  const raw = readJsonSafe(bundledFile);
-  if (!raw) return [];
-  const manifest = raw.manifest && typeof raw.manifest === "object" && !Array.isArray(raw.manifest)
-    ? (raw.manifest as Record<string, unknown>)
-    : raw;
-  const plugins = Array.isArray(manifest.plugins) ? manifest.plugins : [];
-  const entries: MarketplacePluginEntry[] = [];
-  // Match ZCode plugin-store-visibility.ts: hide internal runtime/retired entries
-  const HIDDEN_INTERNAL_NAMES = new Set(["node-repl-host", "restore-legacy-sessions"]);
-  for (const item of plugins) {
-    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
-    const p = item as Record<string, unknown>;
-    const name = typeof p.name === "string" ? p.name.trim() : "";
-    if (!name || HIDDEN_INTERNAL_NAMES.has(name)) continue;
-    const cachePath = typeof p.cachePath === "string" ? p.cachePath.trim() : "";
-    if (!cachePath || !existsSync(cachePath)) continue;
-    const id = sanitizeId(name);
-    const existing = installedById.get(id);
-    const displayNameI18n =
-      p.displayName_i18n && typeof p.displayName_i18n === "object" && !Array.isArray(p.displayName_i18n)
-        ? (p.displayName_i18n as Record<string, unknown>)
-        : null;
-    const descI18n =
-      p.description_i18n && typeof p.description_i18n === "object" && !Array.isArray(p.description_i18n)
-        ? (p.description_i18n as Record<string, unknown>)
-        : null;
-    const fallbackName = typeof p.displayName === "string" && p.displayName.trim() ? p.displayName.trim() : name;
-    const fallbackDesc = typeof p.description === "string" ? p.description.trim() : "";
-    const zhName = typeof displayNameI18n?.["zh-CN"] === "string" ? (displayNameI18n["zh-CN"] as string).trim() : "";
-    const zhDesc = typeof descI18n?.["zh-CN"] === "string" ? (descI18n["zh-CN"] as string).trim() : "";
-    const componentTypes = Array.isArray(p.componentTypes)
-      ? p.componentTypes.filter((c): c is string => typeof c === "string")
-      : undefined;
-    const keywords = Array.isArray(p.keywords)
-      ? p.keywords.filter((k): k is string => typeof k === "string")
-      : undefined;
-    const examplePromptsI18n =
-      p.examplePrompts_i18n && typeof p.examplePrompts_i18n === "object" && !Array.isArray(p.examplePrompts_i18n)
-        ? (p.examplePrompts_i18n as Record<string, unknown>)
-        : null;
-    const rawPrompts =
-      Array.isArray(examplePromptsI18n?.["zh-CN"])
-        ? examplePromptsI18n["zh-CN"]
-        : Array.isArray(p.examplePrompts)
-          ? p.examplePrompts
-          : [];
-    const examplePrompts = rawPrompts.filter((s): s is string => typeof s === "string" && s.trim().length > 0);
-
-    entries.push({
-      id,
-      name,
-      displayName: zhName || fallbackName,
-      description: zhDesc || fallbackDesc,
-      version: typeof p.version === "string" ? p.version : undefined,
-      author: readAuthor(p.author) || "Z.ai",
-      category: typeof p.category === "string" && p.category.trim() ? p.category.trim() : "other",
-      marketplace: "zcode-plugins-official",
-      origin: "iwork",
-      icon: iconMap.get(name) || (typeof p.icon === "string" && p.icon.trim() ? p.icon.trim() : undefined),
-      heroImage: typeof p.heroImage === "string" && p.heroImage.trim() ? p.heroImage.trim() : undefined,
-      examplePrompts: examplePrompts.length > 0 ? examplePrompts : undefined,
-      keywords,
-      componentTypes,
-      homepage: typeof p.homepage === "string" ? p.homepage : undefined,
-      source: { type: "local", path: cachePath },
-      localReady: true,
-      installed: Boolean(existing),
-      enabled: existing?.enabled ?? false,
-    });
-  }
-  return entries;
-}
+const DOCUMENT_OPENERS = new Set(["documents", "spreadsheets", "presentations", "pdf"]);
 
 export async function listAllPluginsOverview(
   agentDir = getAgentDir(),
-  home = homedir(),
+  _home = homedir(),
   forceRefresh = false,
-  options: { cwd?: string | null; configScope?: ClaudePluginConfigScope; allowedRoots?: Set<string> } = {},
+  options: { cwd?: string | null; configScope?: ClaudePluginConfigScope; allowedRoots?: Set<string>; installedOnly?: boolean; opener?: string } = {},
 ): Promise<ClaudePluginsOverview> {
   const trimmedCwd = typeof options.cwd === "string" && options.cwd.trim() ? options.cwd.trim() : null;
   const configScope: ClaudePluginConfigScope = options.configScope ?? (trimmedCwd ? "workspace" : "user");
@@ -999,55 +736,36 @@ export async function listAllPluginsOverview(
     configScope,
     allowedRoots: options.allowedRoots,
   });
-  const installed = resolved.effectiveInstalled;
-  const installedById = new Map(installed.map((p) => [p.id, p]));
-  const iconMap = loadZCodeIconSourceMap(home);
-  const [iworkJson, bundledEntries] = await Promise.all([
-    forceRefresh ? fetchIWorkMarketplace(agentDir, true) : cachedIWorkMarketplace?.data ?? readJsonSafe(iworkCacheFilePath(agentDir)),
-    Promise.resolve(parseZCodeBundledEntries(home, installedById, iconMap)),
-  ]);
-
-  const cdnEntries = parseIWorkMarketplaceEntries(iworkJson, installedById).map((entry) => ({
-    ...entry,
-    icon: entry.icon || iconMap.get(entry.name),
+  const installed = resolved.effectiveInstalled.map(plugin => ({
+    ...plugin,
+    icon: plugin.icon?.startsWith("/plugin-icons/") ? remoteIcon(plugin.id) : plugin.icon,
+    resources: {
+      ...plugin.resources,
+      hasUi: plugin.resources.mcpServers.length > 0 && Boolean(readPluginManifest(plugin.installPath)?.ui),
+    },
   }));
-  const builtins: MarketplacePluginEntry[] = Array.from(bundledPlugins.values(), entry => ({
+  const overview: ClaudePluginsOverview = {
+    installed, configScope, cwd: trimmedCwd ? normalizePluginProjectCwd(trimmedCwd) : null,
+    marketplace: [], marketplaces: [],
+  };
+  const installedById = new Map(installed.map(p => [p.id, p]));
+  const canInstallOnDemand = (id: string) => DOCUMENT_OPENERS.has(id) && !installedById.has(id)
+    && resolved.workspaceOverrides[id] !== false && !existsSync(path.join(globalPluginsRoot(agentDir), `.removed-${id}`));
+  if (options.installedOnly || (options.opener && !canInstallOnDemand(options.opener))) return overview;
+  const { entries, warning } = await remoteCatalog(agentDir, forceRefresh);
+  overview.marketWarning = warning;
+  overview.marketplace = entries.map(entry => ({
     id: entry.id, name: entry.name, displayName: entry.displayName,
     description: [entry.description, entry.requirements].filter(Boolean).join(" · "),
     author: entry.author, version: entry.version, category: entry.category,
     componentTypes: entry.componentTypes, keywords: entry.keywords, homepage: entry.homepage,
-    icon: bundledIcon(entry.id), marketplace: "pistudio", origin: "iwork",
-    source: { type: "bundled", id: entry.id }, localReady: true,
-    installed: false, enabled: false, unavailableReason: unavailableReason(entry.id),
-    onDemand: ["documents", "spreadsheets", "presentations", "pdf"].includes(entry.id)
-      && !installedById.has(entry.id) && resolved.workspaceOverrides[entry.id] !== false
-      && !existsSync(path.join(globalPluginsRoot(agentDir), `.removed-${entry.id}`)),
+    icon: entry.iconSha256 ? remoteIcon(entry.id) : undefined, marketplace: "pistudio", origin: "iwork",
+    source: { type: "remote", id: entry.id }, localReady: false,
+    installed: installedById.has(entry.id), enabled: installedById.get(entry.id)?.enabled ?? false,
+    unavailableReason: unavailableReason(entry), onDemand: canInstallOnDemand(entry.id),
   }));
-  const seenIds = new Set<string>();
-  const mergedEntries: MarketplacePluginEntry[] = [];
-  for (const entry of [...builtins, ...bundledEntries, ...cdnEntries]) {
-    if (seenIds.has(entry.id)) continue;
-    seenIds.add(entry.id);
-    const existing = installedById.get(entry.id);
-    mergedEntries.push({
-      ...entry,
-      installed: Boolean(existing),
-      enabled: existing?.enabled ?? false,
-    });
-  }
-
-  const marketplaces: Array<{ id: string; name: string; count: number }> = [];
-  if (mergedEntries.length > 0) {
-    marketplaces.push({ id: "zcode-plugins-official", name: "公开插件市场", count: mergedEntries.length });
-  }
-
-  return {
-    installed,
-    configScope,
-    cwd: trimmedCwd ? normalizePluginProjectCwd(trimmedCwd) : null,
-    marketplace: mergedEntries,
-    marketplaces,
-  };
+  if (entries.length) overview.marketplaces.push({ id: "pistudio", name: "PiStudio 插件市场", count: entries.length });
+  return overview;
 }
 
 function expandHome(rawPath: string): string {
@@ -1120,16 +838,14 @@ export async function installClaudePlugin(
     let sourceDir: string;
     let sourceLabel: string;
 
-    if (input.source.type === "bundled") {
+    if (input.source.type === "remote") {
       const id = input.source.id;
-      if (!bundledPlugins.has(id) || (input.id && input.id !== id)) throw refusal("内置插件标识无效", 400);
-      const reason = unavailableReason(id);
-      if (reason) throw refusal(reason, 400);
-      tempDir = mkdtempSync(path.join(tmpdir(), "pistudio-builtin-"));
+      if (input.id && input.id !== id) throw refusal("插件标识无效", 400);
+      tempDir = mkdtempSync(path.join(tmpdir(), "pistudio-remote-"));
       sourceDir = tempDir;
-      const entry = await extractBundledPlugin(id, sourceDir);
-      input = { ...entry, id, source: input.source, marketplace: "pistudio", icon: bundledIcon(id) };
-      sourceLabel = `builtin:${id}@${entry.version}`;
+      const entry = await extractRemotePlugin(id, sourceDir, agentDir);
+      input = { ...entry, id, source: input.source, marketplace: "pistudio", icon: entry.iconSha256 ? remoteIcon(id) : undefined };
+      sourceLabel = `remote:${id}@${entry.version}`;
     } else if (input.source.type === "local") {
       const localTarget = expandHome(input.source.path);
       if (!existsSync(localTarget)) {
@@ -1198,12 +914,12 @@ export async function installClaudePlugin(
       const installPath = resolveSafePluginInstallDir(target, id);
       const registry = readRegistry(agentDir);
       const previous = registry.find((p) => p.id === id);
-      if (!previous && input.source.type === "bundled" && existsSync(installPath)) {
+      if (!previous && input.source.type === "remote" && existsSync(installPath)) {
         throw refusal("已有同名插件目录，请先检查本地文件", 409);
       }
-      if (previous && input.source.type === "bundled") {
+      if (previous && input.source.type === "remote") {
         if (previous.sourceLabel === sourceLabel && existsSync(previous.installPath)) return previous;
-        if (!previous.sourceLabel?.startsWith(`builtin:${id}@`) || !previous.enabled) {
+        if ((!previous.sourceLabel?.startsWith(`builtin:${id}@`) && !previous.sourceLabel?.startsWith(`remote:${id}@`)) || !previous.enabled) {
           throw refusal("请先处理已有插件或已停用的版本", 409);
         }
       }
@@ -1218,7 +934,7 @@ export async function installClaudePlugin(
 
       try {
         mkdirSync(stagingDir, { recursive: true });
-        cpSync(sourceDir, stagingDir, {
+        await cp(sourceDir, stagingDir, {
           recursive: true,
           filter: (src) => path.basename(src) !== ".git",
         });
@@ -1640,7 +1356,7 @@ export async function uninstallClaudePlugin(
         }
       }
 
-      if (bundledPlugins.has(id)) mkdirSync(path.join(target.rootDir, `.removed-${id}`), { recursive: true });
+      if (DOCUMENT_OPENERS.has(id)) mkdirSync(path.join(target.rootDir, `.removed-${id}`), { recursive: true });
       previousPackages = await syncGlobalPackageSetting(target, safeInstallPath, "remove");
       rmSync(safeInstallPath, { recursive: true, force: true });
 

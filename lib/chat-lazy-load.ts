@@ -1,18 +1,18 @@
-export const VISIBLE_PAGE_SIZE = 50;
 export const CHAT_SCROLL_TAIL_TOLERANCE = 8;
 export const CHAT_SCROLL_REATTACH_TOLERANCE = 96;
 
-export function getVisibleRenderWindow(totalCount: number, visibleCount: number): {
-  startIndex: number;
-  hasMore: boolean;
-} {
-  const clampedVisibleCount = Math.min(Math.max(visibleCount, 0), Math.max(totalCount, 0));
-  const startIndex = Math.max(0, totalCount - clampedVisibleCount);
-  return { startIndex, hasMore: startIndex > 0 };
+/** A page may begin halfway through a turn. Keep that prefix addressable. */
+export function historyTurnStarts(anchors: readonly boolean[]): number[] {
+  const starts: number[] = [];
+  for (let i = 0; i < anchors.length; i++) if (i === 0 || anchors[i]) starts.push(i);
+  return starts;
 }
 
-export function getNextVisibleCount(currentVisibleCount: number, pageSize = VISIBLE_PAGE_SIZE): number {
-  return currentVisibleCount + pageSize;
+/** Keep only the viewport, a requested destination, and the active prompt. */
+export function historyWindow(indices: number[], count: number, pinned: number): number[] {
+  if (pinned >= 0 && pinned < count && !indices.includes(pinned)) indices.push(pinned);
+  if (count && !indices.includes(count - 1)) indices.push(count - 1);
+  return indices.sort((a, b) => a - b);
 }
 
 export function captureScrollDistance(scrollHeight: number, scrollTop: number): number {
@@ -107,25 +107,16 @@ export interface HistorySentinelState {
   historyCursor: string | null | undefined;
   /** Read when the sentinel shows. */
   sessionId: () => string | null | undefined;
-  setVisibleCount: (update: (current: number) => number) => void;
   loadOlderPage: (sessionId: string, before: string) => Promise<unknown>;
 }
 
-/** The sentinel's IntersectionObserver report: widen the window, or load the next page of older messages. */
+/** The sentinel's IntersectionObserver report: load the next page of older messages. */
 export function onHistorySentinel(entries: readonly { isIntersecting: boolean }[], state: HistorySentinelState): void {
   const { container, loadingOlderRef, prevScrollDistanceRef } = state;
   if (!entries[0]?.isIntersecting) return;
   // Skip while a page is already loading.
   if (loadingOlderRef.current) return;
-  if (!state.hasEarlierMessages) {
-    // Everything is loaded, yet the sentinel shows: the messages render as
-    // more rows than the window holds (an answer and its thinking are
-    // two), so widen the window. The observer is renewed with it, in case
-    // the sentinel stays in view.
-    prevScrollDistanceRef.current = captureScrollDistance(container.scrollHeight, container.scrollTop);
-    state.setVisibleCount((current) => getNextVisibleCount(current));
-    return;
-  }
+  if (!state.hasEarlierMessages) return;
   // Fetch the previous page from the server and prepend it (loadContext
   // handles prepend + scroll anchoring).
   const oldestId = state.historyCursor;

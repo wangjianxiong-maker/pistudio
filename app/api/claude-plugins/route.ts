@@ -47,6 +47,7 @@ export async function GET(req: Request) {
       cwd,
       configScope,
       allowedRoots,
+      installedOnly: url.searchParams.has("chat"),
     });
     if (url.searchParams.has("chat")) {
       return NextResponse.json(

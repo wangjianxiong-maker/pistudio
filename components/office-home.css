@@ -1,0 +1,18 @@
+/* The list shares the centered composer's 760px column. */
+.office-home > * { flex-shrink: 0; }
+.office-suggestions > div { max-width: 760px; margin-inline: auto; padding: 16px 8px; }
+.office-suggestions header { display: flex; align-items: center; gap: 10px; padding: 0 12px 8px; font-size: 13px; color: var(--text-muted); }
+.office-suggestions header span { margin-right: auto; }
+.office-suggestions header button { min-height: 24px; }
+.office-suggestions button { cursor: pointer; }
+.office-suggestions header button:hover { color: var(--text); }
+.office-suggestions > div > button { display: flex; align-items: center; gap: 12px; padding: 12px; width: 100%; text-align: left; font-size: 14px; border-radius: 12px; color: var(--text); }
+.office-suggestions > div > button:hover { background: var(--bg-hover); }
+.office-suggestions > div > button svg { flex: none; padding: 2px; border-radius: 6px; background: var(--bg-panel); color: var(--text-muted); }
+.chat-content:has(.office-home) { overflow-y: auto; }
+.chat-content .office-home { flex: none; padding-top: 12px; }
+.transcript-rows > [data-index] { display: flow-root; }
+@media (max-height: 550px) {
+  .office-home .uwork-draft-empty-state { margin-bottom: 12px; }
+  .office-suggestions > div { padding-block: 4px; }
+}

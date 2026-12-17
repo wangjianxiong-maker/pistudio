@@ -323,10 +323,19 @@ export class McpAppTransportBridge {
   }
 }
 
-// Chromium fails to fetch a blob module worker from the opaque sandbox origin.
-// The bundled XLSX reader has no imports or exports. Its only module syntax
-// supplies the fallback WASM base URL. Keep the sandbox and CSP intact.
+const WORD_CANVAS_PADDING = 4;
+
 export function adaptDocumentAsset(uri: string, text: string): string {
+  // The Word viewer uses the same inset for fitting pages and anchoring zoom.
+  if (uri === "ui://documents/assets/panel.css") {
+    return text.replace(/(\.docx-scroll\s*\{\s*padding:\s*)16px/, `$1${WORD_CANVAS_PADDING}px`);
+  }
+  if (/^ui:\/\/documents\/assets\/bundle-\d+\.txt$/.test(uri)) {
+    return text.replace(/(var (\w+)=)16(?=,\w+=\(0,\w+\.forwardRef\)[\s\S]{0,600}\.width-\2\*2\))/, `$1${WORD_CANVAS_PADDING}`);
+  }
+  // Chromium fails to fetch a blob module worker from the opaque sandbox origin.
+  // The bundled XLSX reader has no imports or exports. Its only module syntax
+  // supplies the fallback WASM base URL. Keep the sandbox and CSP intact.
   if (/^ui:\/\/pdf\/assets\/bundle-\d+\.txt$/.test(uri)) {
     return text.replace(/(port:new Worker\(\w+),\{type:"module"\}\)/, "$1)");
   }

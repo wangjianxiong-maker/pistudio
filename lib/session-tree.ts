@@ -47,8 +47,8 @@ export const ROW_SIZES: Record<SidebarLayout, { regular: number; compact: number
 };
 
 function rowHeightsFor({ regular, compact }: { regular: number; compact: number }): Record<SidebarRowKind, number> {
-  const groupHeight = regular === 34 ? 36 : regular;
-  return { "pinned-header": regular, session: regular, "pinned-more": compact, group: groupHeight, "group-more": compact, "group-empty": regular, "recent-header": regular, spacer: 6, "footer-open": regular, "footer-archived": regular, "archive-group": regular };
+  const sessionHeight = regular === 34 ? 32 : regular;
+  return { "pinned-header": regular, session: sessionHeight, "pinned-more": compact, group: regular, "group-more": compact, "group-empty": regular, "recent-header": regular, spacer: 6, "footer-open": regular, "footer-archived": regular, "archive-group": regular };
 }
 
 /**
@@ -84,7 +84,7 @@ export type SidebarRow =
   | { kind: "pinned-header"; key: "pinned-header"; count: number; collapsed: boolean; running: number; awaiting: number; unread: number }
   | { kind: "session"; key: string; family: SessionFamily; context: SessionRowContext; project: SidebarProject; status: SidebarFamilyStatus }
   | { kind: "pinned-more"; key: "pinned-more"; hidden: number; canShowLess: boolean; nextShown: number }
-  | { kind: "group"; key: string; project: SidebarProject; expanded: boolean; running: number; awaiting: number; unread: number }
+  | { kind: "group"; key: string; project: SidebarProject; count: number; expanded: boolean; running: number; awaiting: number; unread: number }
   | { kind: "group-more"; key: string; projectKey: string; hidden: number; canShowLess: boolean; nextShown: number }
   | { kind: "group-empty"; key: string; project: SidebarProject }
   | { kind: "recent-header"; key: `recent:${RecentSection}`; section: RecentSection; count: number; collapsed: boolean; running: number; awaiting: number; unread: number }
@@ -609,7 +609,7 @@ export function buildSessionTree(input: SessionTreeInput): SessionTreeModel {
     const groupFamilies = projectFamilies.get(project.key) ?? [];
     const expanded = isGroupExpanded(project, input.groupExpansion);
     const { running, awaiting, unread } = activityCounts(groupFamilies, input);
-    rows.push({ kind: "group", key: `group:${project.key}`, project, expanded, running, awaiting, unread });
+    rows.push({ kind: "group", key: `group:${project.key}`, project, count: groupFamilies.length, expanded, running, awaiting, unread });
 
     if (expanded) {
       if (groupFamilies.length === 0) {

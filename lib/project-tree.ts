@@ -81,7 +81,13 @@ type ProjectableTreeNode<T> = {
 
 function appendPreviewText(current: string, value: unknown): string {
   if (typeof value !== "string" || current.length > MAX_BRANCH_PREVIEW_LENGTH) return current;
-  const normalized = value.replace(/\s+/g, " ").trim();
+  // A multi-megabyte tool result only needs a short preview. Stop once it fits.
+  let normalized = "";
+  for (const match of value.matchAll(/\S{1,41}/g)) {
+    if (normalized) normalized += " ";
+    normalized += match[0].slice(0, MAX_BRANCH_PREVIEW_LENGTH + 1 - normalized.length);
+    if (normalized.length >= MAX_BRANCH_PREVIEW_LENGTH + 1) break;
+  }
   if (!normalized) return current;
   const separator = current ? " " : "";
   const prefix = current + separator;
@@ -138,7 +144,8 @@ function previewForEntry(entry: ProjectableEntry): BranchPreview | undefined {
  * visible node so the UI can still recognize an active leaf inside the chain.
  */
 export function projectTreeForResponse<T extends ProjectableTreeNode<T>>(
-  nodes: T[]
+  nodes: T[],
+  summary = false,
 ): T[] {
   const keep = new Set<T>();
   const roots = new Set(nodes);
@@ -163,7 +170,7 @@ export function projectTreeForResponse<T extends ProjectableTreeNode<T>>(
   }
 
   const cloneNode = (node: T, compressedEntryIds?: string[], branchPreview?: BranchPreview): T => {
-    const message = node.entry.type === "message"
+    const message = !summary && node.entry.type === "message"
       ? withoutMessageSignatures(node.entry.message)
       : node.entry.message;
     return {
@@ -197,14 +204,15 @@ export function projectTreeForResponse<T extends ProjectableTreeNode<T>>(
 
       if (keep.has(node)) {
         projectedParent.children.push(cloneNode(node, compressedEntryIds, nextPreview));
+      } else {
+        // Contracted nodes have exactly one child, so the chain can reuse its array.
+        compressedEntryIds.push(node.entry.id);
       }
 
       for (let i = node.children.length - 1; i >= 0; i--) {
         pending.push({
           node: node.children[i],
-          compressedEntryIds: keep.has(node)
-            ? []
-            : [...compressedEntryIds, node.entry.id],
+          compressedEntryIds: keep.has(node) ? [] : compressedEntryIds,
           branchPreview: keep.has(node) ? undefined : nextPreview,
         });
       }

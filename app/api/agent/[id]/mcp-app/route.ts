@@ -88,7 +88,7 @@ export async function POST(req: Request, { params }: Context) {
   }
   try {
     const result = await wrapper.callMcpAppJsonRpc(app.server, body.method, body.params, { signal: req.signal });
-    if (["ui://spreadsheets/panel.html", "ui://pdf/panel.html"].includes(app.resourceUri) && body.method === "resources/read") {
+    if (["ui://documents/panel.html", "ui://spreadsheets/panel.html", "ui://pdf/panel.html"].includes(app.resourceUri) && body.method === "resources/read") {
       const { contents } = result as { contents?: { uri: string; text?: string }[] };
       for (const item of contents ?? []) {
         if (typeof item.text === "string") item.text = adaptDocumentAsset(item.uri, item.text);

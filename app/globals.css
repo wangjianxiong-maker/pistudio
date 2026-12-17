@@ -378,25 +378,12 @@ html[data-theme="zenburn"],
 .catppuccin-file-icon {
   display: block;
   flex-shrink: 0;
+}
+.catppuccin-file-icon.is-colored {
   background: center / contain no-repeat var(--catppuccin-icon-light);
 }
-html.dark .catppuccin-file-icon {
+html.dark .catppuccin-file-icon.is-colored {
   background-image: var(--catppuccin-icon-dark);
-}
-
-/* Use the SVG alpha channel as a mask so file icons follow the app's
-   restrained text palette instead of Catppuccin's language-specific colors. */
-@supports (mask-image: url("mask.svg")) or (-webkit-mask-image: url("mask.svg")) {
-  .catppuccin-file-icon {
-    background: var(--text-dim);
-    mask: center / contain no-repeat var(--catppuccin-icon-light);
-    -webkit-mask: center / contain no-repeat var(--catppuccin-icon-light);
-  }
-  html.dark .catppuccin-file-icon {
-    background: var(--text-dim);
-    mask-image: var(--catppuccin-icon-dark);
-    -webkit-mask-image: var(--catppuccin-icon-dark);
-  }
 }
 
 /* Theme toggle: circular wipe via View Transitions API.
@@ -3061,7 +3048,7 @@ span.token.table {
   --workspace-shell-inset: 6px;
   --workspace-panel-radius: 12px;
   --workspace-panel-gap: 6px;
-  --panel-motion: 210ms cubic-bezier(.22, .72, .25, 1);
+  --panel-motion: 420ms cubic-bezier(.32, 0, .18, 1);
 }
 
 .app-shell-root {
@@ -3132,6 +3119,8 @@ html[data-theme="iwork"] .uwork-sidebar {
     display: none !important;
   }
   .sidebar-container {
+    /* Anchor the full-width content to the moving edge of the drawer. */
+    align-items: flex-end;
     position: relative;
     overflow: hidden;
     transition: width var(--panel-motion), min-width var(--panel-motion);
@@ -3191,20 +3180,22 @@ html[data-theme="iwork"] .uwork-sidebar {
   }
 }
 
-/* Wide desktop file panel: participate in the split layout as a rounded card. */
+/* Wide desktop file panel: extend to the viewport while retaining the chat inset. */
 @media (min-width: 960px) {
   .right-panel-container {
     overflow: hidden;
-    border-radius: var(--workspace-panel-radius);
+    --panel-outset: calc(-1 * var(--workspace-shell-inset));
+    margin: var(--panel-outset) var(--panel-outset) var(--panel-outset) 0;
     transition: width var(--panel-motion), min-width var(--panel-motion);
     flex-shrink: 0;
   }
   .right-panel-container.right-panel-open {
     width: var(--right-panel-width, 50%);
     min-width: 300px;
-    border: 1px solid var(--border);
+    box-shadow: -1px 0 var(--border);
   }
   .right-panel-container.right-panel-closed {
+    margin-left: var(--workspace-shell-inset);
     width: 0;
     min-width: 0;
     border: none !important;
@@ -3233,7 +3224,7 @@ html[data-theme="iwork"] .uwork-sidebar {
     background: rgba(0, 0, 0, 0.24);
     opacity: 0;
     pointer-events: none;
-    transition: opacity 0.2s ease;
+    transition: opacity var(--panel-motion);
   }
   .right-panel-overlay-backdrop.is-open {
     opacity: 1;
@@ -3241,17 +3232,13 @@ html[data-theme="iwork"] .uwork-sidebar {
   }
   .right-panel-container {
     position: fixed;
-    top: var(--workspace-shell-inset);
-    right: calc(var(--workspace-shell-inset) + env(safe-area-inset-right));
-    bottom: var(--workspace-shell-inset);
+    inset: 0 env(safe-area-inset-right) 0 auto;
     z-index: 250;
     width: min(560px, calc(100vw - 48px));
     min-width: 300px;
     overflow: hidden;
-    border: 1px solid var(--border);
-    border-radius: var(--workspace-panel-radius);
     box-shadow: -12px 0 32px rgba(0, 0, 0, 0.18);
-    transition: transform 0.2s ease;
+    transition: transform var(--panel-motion);
   }
   .right-panel-container.right-panel-open {
     transform: translateX(0);
@@ -3268,19 +3255,21 @@ html[data-theme="iwork"] .uwork-sidebar {
 
 /* Full-width mode keeps the mounted viewer and saved split width intact. */
 @media (min-width: 641px) {
-  .right-panel-container.right-panel-open.right-panel-full-width {
+  .right-panel-container.right-panel-full-width {
     position: fixed;
-    inset: var(--workspace-shell-inset, 6px) calc(var(--workspace-shell-inset, 6px) + env(safe-area-inset-right)) var(--workspace-shell-inset, 6px) calc(var(--workspace-shell-inset, 6px) + env(safe-area-inset-left));
+    inset: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left);
+    margin: 0;
     z-index: 250;
     width: auto;
     min-width: 0;
-    height: calc(var(--app-viewport-height, 100dvh) - var(--workspace-shell-inset, 6px) * 2);
-    border: 1px solid var(--border) !important;
-    border-radius: var(--workspace-panel-radius, 12px);
-    box-shadow: 0 0 0 8px var(--bg-panel);
+    height: var(--app-viewport-height, 100dvh);
+    box-shadow: none;
     transform: none;
-    transition: none;
+    transition: transform var(--panel-motion);
     overflow: hidden;
+  }
+  .right-panel-container.right-panel-closed.right-panel-full-width {
+    transform: translateX(100%);
   }
   .right-panel-container.right-panel-full-width > * {
     width: 100%;
@@ -3333,7 +3322,7 @@ html[data-theme="iwork"] .uwork-sidebar {
     max-width: 85vw;
     height: var(--app-viewport-height, 100dvh);
     border-right: 1px solid var(--border);
-    transition: transform 0.25s ease, box-shadow 0.25s ease;
+    transition: transform var(--panel-motion), box-shadow var(--panel-motion);
   }
   .sidebar-container.sidebar-open {
     transform: translateX(0);
@@ -3350,17 +3339,15 @@ html[data-theme="iwork"] .uwork-sidebar {
     height: var(--app-viewport-height, 100dvh);
     z-index: 250;
     overflow: hidden;
-    transition: transform 0.2s ease;
+    transition: transform var(--panel-motion);
   }
   .right-panel-container.right-panel-open {
     width: auto;
     min-width: 0;
   }
   .right-panel-container.right-panel-closed {
-    width: 0 !important;
-    min-width: 0 !important;
-    border-left: none !important;
-    display: none !important;
+    transform: translateX(calc(100% + env(safe-area-inset-right)));
+    pointer-events: none;
   }
   .right-panel-container > * {
     width: 100%;
@@ -4663,11 +4650,24 @@ html[data-theme="iwork"] .uwork-sidebar {
   font-size: calc(13.5px + var(--chat-font-size-offset, 0px));
   line-height: 1.5;
   text-align: left;
+  vertical-align: middle;
+}
+
+.uwork-command-status {
+  cursor: default;
+}
+
+.uwork-command-status .uwork-process-meta {
+  flex: 0 1 auto;
+  color: inherit;
+}
+
+button.uwork-process-row {
   cursor: pointer;
   transition: color 0.12s ease;
 }
 
-.uwork-process-row:hover {
+button.uwork-process-row:hover {
   color: var(--text);
 }
 
@@ -4681,7 +4681,7 @@ html[data-theme="iwork"] .uwork-sidebar {
   color: var(--text-dim);
 }
 
-.uwork-process-row:hover .uwork-process-icon {
+button.uwork-process-row:hover .uwork-process-icon {
   color: var(--text-muted);
 }
 
@@ -4691,7 +4691,7 @@ html[data-theme="iwork"] .uwork-sidebar {
   font-weight: 400;
 }
 
-.uwork-process-row:hover .uwork-process-label {
+button.uwork-process-row:hover .uwork-process-label {
   color: var(--text);
 }
 
@@ -4704,6 +4704,18 @@ html[data-theme="iwork"] .uwork-sidebar {
   color: var(--text-dim);
   font-size: calc(13.5px + var(--chat-font-size-offset, 0px));
   line-height: 1.5;
+}
+
+.uwork-process-file {
+  color: var(--text-muted);
+  text-decoration: underline;
+  text-decoration-color: var(--border);
+  text-underline-offset: 3px;
+}
+
+.uwork-process-row:is(:hover, :focus-visible) .uwork-process-file {
+  color: var(--accent);
+  text-decoration-color: currentColor;
 }
 
 .uwork-process-meta.is-mono {
@@ -8152,7 +8164,7 @@ html.dark .markdown-body button.uwork-inline-file-link:hover {
   color: var(--text-muted);
 }
 
-/* 4. ZCode MCP side-panel opener card (e.g. "documents / 已在侧栏打开 / [打开]") */
+/* 4. ZCode MCP side-panel opener card (e.g. "documents / [打开]") */
 .uwork-mcp-sidecard {
   display: flex;
   align-items: center;
@@ -8196,12 +8208,6 @@ html.dark .markdown-body button.uwork-inline-file-link:hover {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.uwork-mcp-sidecard-sub {
-  font-size: 12.5px;
-  line-height: 1.35;
-  color: var(--text-dim);
 }
 
 .uwork-mcp-sidecard-btn {
@@ -8251,7 +8257,7 @@ html.dark .markdown-body button.uwork-inline-file-link:hover {
   font-weight: 400;
 }
 
-.uwork-process-row:hover .uwork-process-mcp-part {
+button.uwork-process-row:hover .uwork-process-mcp-part {
   color: var(--text);
 }
 
@@ -8262,7 +8268,7 @@ html.dark .markdown-body button.uwork-inline-file-link:hover {
   transition: transform 0.16s ease, opacity 0.14s ease;
 }
 
-.uwork-process-row:hover .uwork-process-chevron {
+button.uwork-process-row:hover .uwork-process-chevron {
   opacity: 1;
 }
 
@@ -8317,12 +8323,11 @@ html.dark .markdown-body button.uwork-inline-file-link:hover {
 }
 
 .uwork-process-spinner {
-  color: var(--accent);
+  color: var(--text-dim);
   animation: uwork-spin 0.9s linear infinite;
 }
 
 .uwork-process-icon.is-thinking-pulse {
-  color: var(--accent);
   animation: uwork-thinking-pulse 1.8s ease-in-out infinite;
 }
 

@@ -56,6 +56,49 @@ test("a collapsed grep card shows what was searched for", () => {
   assert.doesNotMatch(html, />src<\/span>/);
 });
 
+test("browse and search independently disclose results without input parameters", (t) => {
+  const calls = [
+    ["ls", { path: "/project" }, "(empty directory)"],
+    ["grep", { pattern: "useState", path: "/project/src" }, "No matches found"],
+    ["find", { pattern: "*.md" }, "hidden file list"],
+  ];
+  const content = calls.map(([toolName, input]) => ({ type: "toolCall", toolName, toolCallId: toolName, input }));
+  const toolResults = new Map(calls.map(([name, , text]) => [name, { role: "toolResult", toolName: name, toolCallId: name, content: [{ type: "text", text }] }]));
+  clearExpandedToolCalls();
+  t.after(clearExpandedToolCalls);
+  const html = renderMessage({ role: "assistant", content }, { toolResults, cwd: "/project" });
+  assert.match(textOf(html), /浏览当前目录空目录/);
+  assert.match(textOf(html), /搜索useState在 src 中无匹配/);
+  assert.match(textOf(html), /搜索\*\.md/);
+  assert.equal(html.match(/aria-expanded="false"/g)?.length, 3);
+  assert.doesNotMatch(html, /hidden file list|uwork-query-results/);
+  setToolCallExpanded("find", true);
+  setToolCallExpanded("ls", true);
+  const opened = renderMessage({ role: "assistant", content }, { toolResults, cwd: "/project" });
+  assert.equal(opened.match(/aria-expanded="true"/g)?.length, 2);
+  assert.match(opened, /hidden file list/);
+  assert.match(opened, /uwork-query-results[^>]*>空目录/);
+  assert.doesNotMatch(opened, /<table|No matches found/);
+  setToolCallExpanded("grep", true);
+  toolResults.get("grep").content = [{ type: "text", text: "src/a.ts:42: useState" }, { type: "text", text: "src/b.ts:3: useState" }];
+  const matches = renderMessage({ role: "assistant", content }, { toolResults, cwd: "/project" });
+  assert.match(matches, /src\/a.ts:42: useState\nsrc\/b.ts:3: useState/);
+});
+
+test("edits and patch destinations open as individual file links", (t) => {
+  const content = [
+    { type: "toolCall", toolCallId: "edit", toolName: "edit", input: { path: "lib/a.ts", edits: [{ oldText: "hidden old", newText: "hidden new" }] } },
+    { type: "toolCall", toolCallId: "patch", toolName: "apply_patch", input: { input: "*** Begin Patch\n*** Update File: old.ts\n*** Move to: b.ts\n@@\n-x\n+y\n*** Add File: c.ts\n+z\n*** Delete File: gone.ts\n*** End Patch" } },
+  ];
+  const toolResults = new Map(content.map(({ toolName, toolCallId }) => [toolCallId, { role: "toolResult", toolName, toolCallId, content: [], details: { firstChangedLine: 12 } }]));
+  for (const block of content) setToolCallExpanded(block.toolCallId, true);
+  t.after(clearExpandedToolCalls);
+  const html = renderMessage({ role: "assistant", content }, { toolResults, cwd: "/project", onOpenFile() {} });
+  assert.equal(html.match(/uwork-process-file/g)?.length, 3);
+  for (const path of ["lib/a.ts", "b.ts", "c.ts"]) assert.ok(html.includes(`title="/project/${path}"`));
+  assert.doesNotMatch(html, /hidden old|hidden new|gone.ts|old.ts|aria-expanded|uwork-process-chevron/);
+});
+
 test("updates a reused message when its written files change", () => {
   const props = { message: { role: "assistant", content: [] } };
   assert.equal(MessageView.compare(props, props), true);
@@ -155,7 +198,7 @@ test("renders long expanded thinking in pieces and short thinking as one text no
       null,
       React.createElement(ThinkingBlock, { block: { type: "thinking", thinking }, blockIndex: 0 }),
     ));
-    return html.match(/overflow-wrap:anywhere">([\s\S]*)<\/div><\/div>$/)[1];
+    return html.match(/class="uwork-process-expanded-body"[^>]*>([\s\S]*)<\/div><\/div>$/)[1];
   };
   const piecesOf = (thinking) => {
     const content = contentOf(thinking);
@@ -268,6 +311,25 @@ test("keeps streamed tool input out of collapsed markup while counting it", () =
   assert.equal(getTokenEstimateText(block), block.rawInput);
 });
 
+test("writes open their file directly even with a remembered expansion and adjacent reads", (t) => {
+  const content = ["write", "write_file", "read"].map((toolName, i) => ({
+    type: "toolCall", toolName, toolCallId: `fs-${i}`,
+    input: i === 1 ? { file_path: "src/b.ts", content: "hidden write" } : { path: `src/${i}.ts`, content: "hidden write" },
+  }));
+  setToolCallExpanded("fs-0", true);
+  t.after(clearExpandedToolCalls);
+  const toolResults = new Map(content.map(({ toolCallId, toolName }) => [toolCallId, {
+    role: "toolResult", toolCallId, toolName, content: [{ type: "text", text: "hidden result" }],
+  }]));
+  const html = renderMessage({ role: "assistant", content }, { cwd: "/project", onOpenFile() {}, toolResults });
+  assert.equal(html.match(/uwork-process-file/g)?.length, 3);
+  assert.equal(html.match(/>写入</g)?.length, 2);
+  assert.doesNotMatch(html, /catppuccin-file-icon|fill="#|stroke="#/);
+  assert.match(html, /title="\/project\/src\/b.ts"/);
+  assert.match(html, />b.ts<\/span>/);
+  assert.doesNotMatch(html, /hidden write|hidden result|aria-expanded|uwork-process-chevron/);
+});
+
 test("renders write tool content as readable file text", () => {
   const block = {
     type: "toolCall",
@@ -316,10 +378,10 @@ test("a write with another argument or an empty file shows every argument as a r
 test("streaming input shows the rows pi's partial parse has so far, else its raw text", () => {
   const cases = [
     // A multi-line command cut mid-escape: its lines, not `\n` escapes.
-    { id: "call-bash-streaming", toolName: "bash", rawInput: "{\"command\":\"cd /tmp\\nls -l\\", rows: ["command", "cd /tmp\nls -l"] },
-    { id: "call-bash-timeout", toolName: "bash", rawInput: "{\"command\":\"sleep 5\",\"timeout\":3", rows: ["timeout", "3"] },
+    { id: "call-generic-streaming", toolName: "custom_tool", rawInput: "{\"command\":\"cd /tmp\\nls -l\\", rows: ["command", "cd /tmp\nls -l"] },
+    { id: "call-generic-timeout", toolName: "custom_tool", rawInput: "{\"command\":\"sleep 5\",\"timeout\":3", rows: ["timeout", "3"] },
     // Nothing parsed yet, or a nested argument begun: the raw text, as before.
-    { id: "call-bash-empty", toolName: "bash", rawInput: "{\"comm", rows: null },
+    { id: "call-generic-empty", toolName: "custom_tool", rawInput: "{\"comm", rows: null },
     { id: "call-edit-streaming", toolName: "edit", rawInput: "{\"path\":\"a.ts\",\"edits\":[{\"oldText\":\"x", rows: null },
   ];
   for (const { id, toolName, rawInput, rows } of cases) {
@@ -525,14 +587,35 @@ test("renders subagents as standard tool calls with only an extra side-panel but
   assert.doesNotMatch(ordinaryHtml, /View sub-agent work in side panel/);
 });
 
-test("a finished tool row names what it ran, without a timing line", () => {
+test("file reads stay directly clickable without inline arguments or file contents", () => {
+  const content = ["src/demo.ts", "src/example.ts"].map((path, index) => ({
+    type: "toolCall", toolCallId: `file-${index}`, toolName: "read", input: { path, offset: 42, limit: 10 },
+  }));
+  const toolResults = new Map(content.map(({ toolCallId }) => [toolCallId, {
+    role: "toolResult", toolCallId, toolName: "read", content: [{ type: "text", text: "file body" }],
+  }]));
+  const html = renderMessage({ role: "assistant", content }, { cwd: "/project", onOpenFile() {}, toolResults });
+  assert.equal(html.match(/uwork-process-file/g)?.length, 2);
+  assert.match(html, /title="\/project\/src\/demo.ts"/);
+  assert.match(html, />demo.ts<\/span>/);
+  assert.doesNotMatch(html, /file body|>offset<|>limit<|uwork-process-chevron/);
+  toolResults.get("file-0").isError = true;
+  const failed = renderMessage({ role: "assistant", content: content.slice(0, 1) }, { cwd: "/project", onOpenFile() {}, toolResults });
+  assert.match(failed, /aria-expanded="false"/);
+  assert.doesNotMatch(failed, /uwork-process-file/);
+});
+
+test("a command stays static even when its id was previously expanded", (t) => {
   const block = { type: "toolCall", toolCallId: "call-duration-1", toolName: "bash", input: { command: "make" } };
   const message = { role: "assistant", provider: "anthropic", model: "claude-test", content: [block], timestamp: 1_000_000, durationMs: 4_000 };
   const row = (result) => renderMessage(message, { toolResults: new Map([[block.toolCallId, result]]) });
   const result = { role: "toolResult", toolCallId: block.toolCallId, toolName: "bash", content: [], isError: false };
   const finished = row({ ...result, timestamp: 1_006_400, durationMs: 2_400 });
   assert.match(finished, /执行/);
-  assert.match(finished, /make/);
+  assert.doesNotMatch(finished, /make/);
+  setToolCallExpanded(block.toolCallId, true);
+  t.after(() => setToolCallExpanded(block.toolCallId, false));
+  assert.doesNotMatch(row(result), /make|aria-expanded|uwork-process-chevron|<button/);
   assert.doesNotMatch(finished, /\d+\.\ds/);
 });
 
@@ -959,114 +1042,39 @@ function renderCodemode(block, result) {
 
 const CODEMODE_SCRIPT = "// @options: {\"timeoutMs\": 5000}\nconst files = await tools.ls({ path: \".\" });\nreturn files.length;";
 
-test("collapses a codemode call to its first script line and call count", (t) => {
-  const block = codemodeCall("call-codemode-collapsed", CODEMODE_SCRIPT);
-  t.after(() => setToolCallExpanded(block.toolCallId, false));
-  const html = renderCodemode(block, {
-    role: "toolResult",
-    toolCallId: block.toolCallId,
-    content: [{ type: "text", text: "Script completed\nWall time 0.1 seconds\nOutput:\n" }, { type: "text", text: "3" }],
-    details: {
-      calls: [
-        { id: "call-codemode-collapsed/1", name: "ls", args: "{\"path\":\".\"}", status: "ok", durationMs: 4 },
-        { id: "call-codemode-collapsed/2", name: "read", args: "{\"path\":\"a\"}", status: "ok", durationMs: 2 },
-      ],
-    },
-  });
-  const text = textOf(html);
-  assert.match(text, /查看目录/);
-  assert.match(text, /2 calls/);
-  assert.doesNotMatch(text, /const files = await tools/);
-  assert.doesNotMatch(text, /@options/);
-  assert.doesNotMatch(text, /"code"/);
-  assert.doesNotMatch(text, /Tool calls/);
-});
-
-test("expands a codemode call into its script, its calls, and the output without the header", (t) => {
-  const block = codemodeCall("call-codemode-expanded", CODEMODE_SCRIPT);
-  setToolCallExpanded(block.toolCallId, true);
-  t.after(() => setToolCallExpanded(block.toolCallId, false));
-  const calls = Array.from({ length: 23 }, (_, index) => ({
-    id: `call-codemode-expanded/${index + 1}`,
-    name: index === 22 ? "bash" : "read",
-    args: `{"path":"file-${index + 1}"}`,
-    status: index === 22 ? "error" : "ok",
-    durationMs: 1500,
-    ...(index === 22 ? { error: "exit code 2" } : {}),
+test("commands have no disclosure while streaming, grouped, failed or manually run", (t) => {
+  const content = ["bash", "powershell", "shell"].map((toolName) => ({
+    type: "toolCall", toolName, toolCallId: toolName, input: { command: "private-command", displaySummary: "检查文件" },
   }));
-  calls.push(
-    { id: "call-codemode-expanded/24", name: "models.classify", args: "", status: "ok", cost: 0.004 },
-    { id: "call-codemode-expanded/25", name: "models.classify", args: "", status: "ok", cost: 0.006 },
-  );
-  const html = renderCodemode(block, {
-    role: "toolResult",
-    toolCallId: block.toolCallId,
-    isError: true,
-    content: [
-      { type: "text", text: "Script failed\nWall time 4.2 seconds\nOutput:\n" },
-      { type: "text", text: "Script error:\nError: exit code 2" },
-    ],
-    details: { calls },
-  });
-  const text = textOf(html);
-
-  // The script sits in the plain box any tool's input uses, not a highlighted code block.
-  assert.doesNotMatch(html, /markdown-code-block/);
-  assert.equal(textOf(html.match(/<pre[^>]*>([\s\S]*?)<\/pre>/)[1]), CODEMODE_SCRIPT);
-  assert.match(text, /Tool calls/);
-  assert.match(text, /Show 5 earlier calls/);
-  // The newest 20 of 25 calls are listed; the 5 oldest are folded.
-  assert.doesNotMatch(text, /"file-5"/);
-  assert.match(text, /"file-6"/);
-  assert.match(text, /bash\{"path":"file-23"\}1\.5s/);
-  assert.match(text, /exit code 2/);
-  assert.match(html, /aria-label="Failed"/);
-  assert.match(text, /Model calls: \$0\.01/);
-  assert.match(text, /Script error:\nError: exit code 2/);
-  assert.doesNotMatch(text, /Wall time/);
-  assert.doesNotMatch(text, /"code":/);
+  content[0].rawInput = '{"command":"private-command';
+  for (const block of content) setToolCallExpanded(block.toolCallId, true);
+  t.after(clearExpandedToolCalls);
+  const toolResults = new Map(content.slice(1).map(({ toolCallId }, index) => [toolCallId, {
+    role: "toolResult", toolCallId, toolName: toolCallId, isError: index === 0,
+    content: [{ type: "text", text: "private-output" }],
+  }]));
+  const html = renderMessage({ role: "assistant", content }, { toolResults });
+  assert.equal(html.match(/uwork-command-status/g)?.length, 3);
+  assert.match(html, /正在检查文件/);
+  assert.match(html, /失败/);
+  const manual = renderMessage({ role: "bashExecution", command: "private-command", output: "private-output",
+    truncated: true, fullOutputPath: "/tmp/output", exitCode: 0 }, { sessionId: "s" });
+  assert.match(manual, /执行命令/);
+  assert.doesNotMatch(html + manual, /<button|<a |aria-expanded|tabindex|uwork-process-chevron|private-command|private-output/i);
 });
 
-test("shows a running script's calls without an empty output", (t) => {
-  const block = codemodeCall("call-codemode-running", "await tools.read({ path: \"a\" })");
+test("codemode shows only activity even for failed and previously expanded scripts", (t) => {
+  const block = codemodeCall("script", CODEMODE_SCRIPT);
   setToolCallExpanded(block.toolCallId, true);
-  t.after(() => setToolCallExpanded(block.toolCallId, false));
-  const html = renderCodemode(block, {
-    role: "toolResult",
-    toolCallId: block.toolCallId,
-    content: [],
-    details: {
-      calls: [{ id: "call-codemode-running/201", name: "read", args: "{\"path\":\"a\"}", status: "running" }],
-      omittedCalls: 200,
-    },
-  });
-  const text = textOf(html);
-  assert.match(text, /201 calls/);
-  assert.match(text, /200 earlier calls not shown/);
-  assert.match(html, /aria-label="Running"/);
-  assert.doesNotMatch(text, /No output/i);
-});
-
-test("a codemode call with no script or streaming input falls back to a plain body", (t) => {
-  const streaming = { ...codemodeCall("call-codemode-streaming", ""), input: {}, rawInput: "{\"code\":\"const secret" };
-  setToolCallExpanded(streaming.toolCallId, true);
-  t.after(() => setToolCallExpanded(streaming.toolCallId, false));
-  const streamingText = textOf(renderCodemode(streaming));
-  assert.match(streamingText, /Generating parameters/);
-  // The script so far, through the partial parse, rather than its JSON.
-  assert.match(streamingText, /codeconst secret/);
-  assert.doesNotMatch(streamingText, /\{"code"/);
-  assert.doesNotMatch(streamingText, /Tool calls/);
-
-  const other = { type: "toolCall", toolCallId: "call-codemode-other", toolName: "codemode", input: { script: "x" } };
-  setToolCallExpanded(other.toolCallId, true);
-  t.after(() => setToolCallExpanded(other.toolCallId, false));
-  // An argument this view does not understand is still an argument: no script box,
-  // but the flat row shows it.
-  const otherHtml = renderCodemode(other);
-  assert.match(otherHtml, /<table/);
-  assert.match(otherHtml, />x<\/td>/);
-  assert.doesNotMatch(textOf(otherHtml), /"script": "x"/);
+  t.after(clearExpandedToolCalls);
+  const details = { calls: [{ id: "script/1", name: "ls", args: "{}", status: "ok" }] };
+  const running = renderCodemode(block, { role: "toolResult", content: [], details });
+  assert.match(running, /正在查看目录/);
+  const failed = renderCodemode(block, { role: "toolResult", isError: true, details,
+    content: [{ type: "text", text: "private-output" }] });
+  assert.match(failed, /失败/);
+  const streaming = renderCodemode({ ...block, input: {}, rawInput: '{"code":"private-script' });
+  assert.doesNotMatch(running + failed + streaming, /<button|aria-expanded|<pre|<table|private-script|private-output|@options|Tool calls/);
 });
 
 test("labels an MCP call server/tool and indents a JSON result", (t) => {
@@ -1118,7 +1126,8 @@ test("keeps the registered name where no result names the server and tool", (t) 
     content: [{ type: "text", text: "Script completed\nWall time 0.1 seconds\nOutput:\n" }],
     details: { calls: [{ id: "call-codemode-mcp/1", name: "mcp__docs_v2__search_pages", args: "{}", status: "ok" }] },
   });
-  assert.match(textOf(html), /mcp__docs_v2__search_pages\{\}/);
+  assert.match(textOf(html), /使用 docs_v2/);
+  assert.doesNotMatch(html, /mcp__docs_v2__search_pages|aria-expanded/);
 });
 
 test("collapses the compaction summary to its title and token count, as pi's TUI does (#1026)", () => {

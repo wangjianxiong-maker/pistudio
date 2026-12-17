@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, memo, useCallback, useState, useRef, useEffect, useMemo, type CSSProperties, type ReactNode } from "react";
+import { Fragment, memo, useCallback, useState, useRef, useEffect, useMemo, type CSSProperties } from "react";
 import ReactMarkdown from "react-markdown";
 import { MarkdownBody } from "./MarkdownBody";
 import { SessionReferenceBlock } from "./SessionReferenceBlock";
@@ -24,7 +24,8 @@ import { isApplyPatchToolName, isEditToolName, isWriteToolName } from "@/lib/too
 import { isToolCallExpanded, setToolCallExpanded } from "@/lib/tool-call-expansion";
 import { isThinkingExpandedByDefault, THINKING_EXPANDED_EVENT } from "@/lib/thinking-expansion-preference";
 import { TurnWrittenFiles } from "./TurnWrittenFiles";
-import type { WrittenFile } from "@/lib/turn-written-files";
+import { extractTurnWrittenFiles, type WrittenFile } from "@/lib/turn-written-files";
+import { getFileName } from "@/lib/file-paths";
 import { resolveLocalFilePath, type FileLinkTarget } from "@/lib/file-links";
 import { GoalIcon, GoalMarker } from "./GoalMarker";
 import { goalDraftDisplay, goalModes } from "@/lib/goal-mode";
@@ -35,8 +36,7 @@ import { findPluginVisualByName, MessageMentionChip, usePluginVisuals } from "./
 import { ZCodeMcpAppIcon } from "./ZCodeFileIcon";
 import type { SubagentToolDetails } from "@/lib/subagent-extension";
 import { toolActivity } from "@/lib/tool-activity";
-import { CODEMODE_TOOL_NAME, codemodeCalls, codemodeScript, stripCodemodeHeader } from "@/lib/codemode-view";
-import { CodemodeCallList } from "./CodemodeToolView";
+import { CODEMODE_TOOL_NAME, codemodeCalls, codemodeScript } from "@/lib/codemode-view";
 import { PluginToolCard } from "./PluginToolCard";
 import { useWebCardForCall } from "./web-card-context";
 import type { WebCardTool } from "@/lib/web-card-shell";
@@ -390,7 +390,7 @@ export const MessageView = memo(function MessageView({ message, isStreaming, too
     return <CustomMessageView message={message as CustomMessage} cwd={cwd} onOpenFile={onOpenFile} />;
   }
   if (message.role === "bashExecution") {
-    return <BashExecutionView message={message as BashExecutionMessage} sessionId={sessionId} />;
+    return <BashExecutionView message={message as BashExecutionMessage} />;
   }
   return null;
 }, (prev, next) => {
@@ -775,13 +775,17 @@ function AssistantMessageView({
   const toolCallDurations = useMemo<Map<string, number>>(() => {
     const map = new Map<string, number>();
     if (!toolResults) return map;
-    for (const [callId, result] of toolResults) {
+    for (const block of blocks) {
+      if (block.type !== "toolCall") continue;
+      const callId = block.toolCallId;
+      const result = toolResults.get(callId);
+      if (!result) continue;
       const ms = recordedMs(result.durationMs)
         ?? (result.timestamp && message.timestamp ? result.timestamp - message.timestamp : undefined);
       if (ms !== undefined && ms >= TOOL_DURATION_MIN_MS) map.set(callId, ms);
     }
     return map;
-  }, [toolResults, message.timestamp]);
+  }, [blocks, toolResults, message.timestamp]);
 
   const textContent = blocks
     .filter((b): b is TextContent => b.type === "text")
@@ -870,7 +874,11 @@ function AssistantMessageView({
           const isGroupableTool = (block: AssistantContentBlock): boolean => {
             if (block.type !== "toolCall") return false;
             const tc = block as ToolCallContent;
+            // Keep file links and one-line activities outside expandable groups.
             const mcp = mcpToolLabel(tc.toolName, toolResults?.get(tc.toolCallId)?.details);
+            const category = classifyZCodeTool(tc.toolName, Boolean(mcp));
+            if (category === "command" || category === "browse" || category === "search") return false;
+            if (onOpenFile && (category === "edit" || category === "write" || category === "inspect")) return false;
             return !isMcpSidePanelCall(mcp);
           };
           const segments: RenderSegment[] = [];
@@ -1102,6 +1110,12 @@ function BlockView({ block, searchTarget, toolResults, toolsNotRun, isStreaming,
   if (block.type === "toolCall") {
     const tc = block as ToolCallContent;
     const result = toolResults?.get(tc.toolCallId);
+    if (classifyZCodeTool(tc.toolName, Boolean(mcpToolLabel(tc.toolName, result?.details))) === "command") {
+      const script = tc.toolName === CODEMODE_TOOL_NAME ? codemodeScript(tc.input) : null;
+      const label = script ? toolActivity(codemodeCalls(result?.details).calls, script) : commandSummary(tc.input);
+      const running = !toolsNotRun && !result?.isError && (!result || (script !== null && !result.content.length));
+      return <CommandStatus label={label} running={running} failed={result?.isError} skipped={toolsNotRun && !result} />;
+    }
     const duration = toolCallDurations?.get(tc.toolCallId);
     return <ToolCallBlock block={tc} result={result} notRun={toolsNotRun} duration={duration} clock={toolClocks?.get(tc.toolCallId)} cwd={cwd} onOpenFile={onOpenFile} onOpenSubagent={onOpenSubagent} onOpenPluginByServer={onOpenPluginByServer} />;
   }
@@ -1127,6 +1141,27 @@ function ThinkingText({ text: rawText }: { text: string }) {
   // bailout keeps the old props, each a slice pinning the whole thinking of
   // its chunk (995 MB retained streaming 2M Chinese characters).
   return pieces.map((piece, index) => <div key={index}>{piece.text}</div>);
+}
+
+const processBodyStyle: CSSProperties = {
+  marginTop: 6,
+  marginLeft: 7,
+  paddingLeft: 14,
+  borderLeft: "2px solid color-mix(in srgb, var(--border) 80%, transparent)",
+  fontSize: "calc(12.5px + var(--chat-font-size-offset, 0px))",
+  lineHeight: 1.6,
+  whiteSpace: "pre-wrap",
+  overflowWrap: "anywhere",
+};
+
+function ProcessChevron({ expanded }: { expanded: boolean }) {
+  return (
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"
+      className="uwork-process-chevron" style={{ transform: expanded ? "rotate(90deg)" : "none" }}>
+      <polyline points="9 18 15 12 9 6" />
+    </svg>
+  );
 }
 
 export function ThinkingBlock({ block, duration, isActive, sessionId, entryId, blockIndex }: {
@@ -1204,53 +1239,17 @@ export function ThinkingBlock({ block, duration, isActive, sessionId, entryId, b
         onClick={() => setExpanded((v) => !v)}
       >
         <span className={`uwork-process-icon${isActive ? " is-thinking-pulse" : ""}`} aria-hidden="true">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z" />
-            <path d="M12 5a3 3 0 1 1 5.997.125 4 4 0 0 1 2.526 5.77 4 4 0 0 1-.556 6.588A4 4 0 1 1 12 18Z" />
-            <path d="M15 13a4.5 4.5 0 0 1-3-4 4.5 4.5 0 0 1-3 4" />
-            <path d="M17.599 6.5a3 3 0 0 0 .399-1.375" />
-            <path d="M6.003 5.125A3 3 0 0 0 6.401 6.5" />
-            <path d="M3.477 10.896a4 4 0 0 1 .585-.396" />
-            <path d="M19.938 10.5a4 4 0 0 1 .585.396" />
-            <path d="M6 18a4 4 0 0 1-1.967-.516" />
-            <path d="M19.967 17.484A4 4 0 0 1 18 18" />
-          </svg>
+          <ThinkingIcon size={16} />
         </span>
         <span className={`uwork-process-label${isActive ? " uwork-shimmer-text" : ""}`}>
           {isActive ? "正在思考" : t("i18n.thinking")}
         </span>
-        <svg
-          width="13"
-          height="13"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.9"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          className="uwork-process-chevron"
-          style={{
-            transform: expanded ? "rotate(90deg)" : "none",
-          }}
-          aria-hidden="true"
-        >
-          <polyline points="9 18 15 12 9 6" />
-        </svg>
+        <ProcessChevron expanded={expanded} />
       </button>
       {expanded && (
         <div
           className="uwork-process-expanded-body"
-          style={{
-            marginTop: 6,
-            marginLeft: 7,
-            paddingLeft: 14,
-            borderLeft: "2px solid color-mix(in srgb, var(--border) 80%, transparent)",
-            color: error ? "var(--danger)" : "var(--text-muted)",
-            fontSize: "calc(12.5px + var(--chat-font-size-offset, 0px))",
-            lineHeight: 1.6,
-            whiteSpace: "pre-wrap",
-            overflowWrap: "anywhere",
-          }}
+          style={{ ...processBodyStyle, color: error ? "var(--danger)" : "var(--text-muted)" }}
         >
           {loading ? t("i18n.loadingThinking") : error ?? <ThinkingText text={(block.deferred ? content : block.thinking) ?? ""} />}
         </div>
@@ -1269,7 +1268,7 @@ function classifyZCodeTool(toolName: string, hasMcpLabel = false): ZCodeToolCate
   if (n === "write" || n === "write_file" || n.includes("create_file")) return "write";
   if (n === "edit" || n.includes("edit") || n.includes("patch") || n.includes("replace")) return "edit";
   if (n === "bash" || n === "shell" || n === "powershell" || n === "codemode" || n.includes("bash") || n.includes("command") || n.includes("exec")) return "command";
-  if (n === "grep" || n === "find" || n.includes("grep") || n.includes("find") || n.includes("search")) return "search";
+  if (n === "glob" || n === "grep" || n === "find" || n.includes("grep") || n.includes("find") || n.includes("search")) return "search";
   if (n === "ls" || n.includes("list_dir") || n.includes("list_files")) return "browse";
   if (n === "read" || n.includes("read") || n.includes("inspect")) return "inspect";
   return "other";
@@ -1311,51 +1310,21 @@ function simplifyProcessPath(raw: string, cwd?: string): string {
   return text;
 }
 
-function simplifyProcessCommand(block: ToolCallContent, raw: string, cwd?: string): { text: string; isSummary: boolean } {
-  const input = block.input;
-  if (input && typeof input === "object") {
-    for (const key of ["displaySummary", "description", "toolSummary"]) {
-      const val = (input as Record<string, unknown>)[key];
-      if (typeof val === "string" && val.trim()) {
-        return { text: val.trim(), isSummary: true };
-      }
-    }
+function commandSummary(input: ToolCallContent["input"]): string {
+  for (const key of ["displaySummary", "description", "toolSummary"]) {
+    const value = input[key];
+    if (typeof value === "string" && value.trim()) return value.trim().split(/\r?\n/, 1)[0];
   }
+  return "执行命令";
+}
 
-  let cmd = raw.replace(/\r\n?/g, "\n").trim();
-  if (!cmd) return { text: "", isSummary: false };
-  // Drop leading `cd <dir> && ` or `cd <dir>; ` boilerplate when another command follows.
-  const cdStrip = /^cd\s+(?:"[^"]*"|'[^']*'|[^\s;&|]+)\s*(?:&&|;)\s*/.exec(cmd);
-  if (cdStrip && cmd.length > cdStrip[0].length) {
-    cmd = cmd.slice(cdStrip[0].length).trim();
-  }
-  // Keep only the first line for multi-line / heredoc scripts.
-  const firstLine = cmd.split("\n")[0]?.trim() ?? cmd;
-  let clean = firstLine.replace(/\s+/g, " ");
-  // Trim heredoc markers like `<<'EOF'` or `<<EOF`.
-  const heredocIdx = clean.indexOf("<<");
-  if (heredocIdx > 0) {
-    clean = clean.slice(0, heredocIdx).replace(/\s+-\s*$/, "").trim();
-  }
-  // Strip cwd prefix and shorten home directories inside command arguments.
-  if (cwd) {
-    const normCwd = cwd.replace(/[\\/]+$/, "");
-    if (normCwd) {
-      clean = clean.split(`${normCwd}/`).join("");
-    }
-  }
-  clean = clean.replace(/\/Users\/[^/\s]+\//g, "~/").replace(/\/home\/[^/\s]+\//g, "~/");
-  // When chained with `&&`, drop trailing noisy echo/ls checks if the full line is long.
-  if (clean.length > 56) {
-    const firstChain = clean.split(" && ")[0]?.trim();
-    if (firstChain && firstChain.length >= 8 && firstChain.length <= 56) {
-      clean = firstChain;
-    }
-  }
-  if (clean.length > 56) {
-    return { text: `${clean.slice(0, 55).trimEnd()}…`, isSummary: false };
-  }
-  return { text: clean, isSummary: false };
+function toolFilePath(block: ToolCallContent, cwd?: string, patchPath?: string | null): string | null {
+  if (block.rawInput !== undefined) return null;
+  const category = classifyZCodeTool(block.toolName);
+  if (category !== "write" && category !== "edit" && !/^(read|read_file)$/i.test(block.toolName) && !patchPath) return null;
+  const path = block.input.path ?? block.input.file_path ?? block.input.filePath ?? patchPath;
+  if (typeof path !== "string" || !path.trim() || /^~[\\/]|^\w+:\/\//.test(path)) return null;
+  return resolveLocalFilePath(path, cwd);
 }
 
 function extractMcpToolFilePath(input: Record<string, unknown> | undefined, cwd?: string): string | undefined {
@@ -1388,9 +1357,9 @@ function ProcessSpinnerIcon({ size = 15 }: { size?: number }) {
   );
 }
 
-function ZCodeToolIcon({ category, isError, running }: { category: ZCodeToolCategory; isError?: boolean; running?: boolean }) {
+function ZCodeToolIcon({ category, running }: { category: ZCodeToolCategory; running?: boolean }) {
   if (running) return <ProcessSpinnerIcon size={15} />;
-  const color = isError ? "var(--danger)" : "currentColor";
+  const color = "currentColor";
   if (category === "command") {
     return (
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
@@ -1471,7 +1440,6 @@ function summarizeToolGroup(
 } {
   let inspectCount = 0;
   let searchCount = 0;
-  let commandCount = 0;
   let editCount = 0;
   let otherCount = 0;
   for (const item of items) {
@@ -1479,7 +1447,6 @@ function summarizeToolGroup(
     const cat = classifyZCodeTool((item.block as ToolCallContent).toolName);
     if (cat === "inspect" || cat === "browse") inspectCount += 1;
     else if (cat === "search") searchCount += 1;
-    else if (cat === "command") commandCount += 1;
     else if (cat === "edit" || cat === "write") editCount += 1;
     else otherCount += 1;
   }
@@ -1487,19 +1454,16 @@ function summarizeToolGroup(
   const parts: string[] = [];
   if (inspectCount > 0) parts.push(`${verb}查阅 ${inspectCount} 项`);
   if (searchCount > 0) parts.push(`${verb}搜索 ${searchCount} 项`);
-  if (commandCount > 0) parts.push(`${verb}执行 ${commandCount} 命令`);
   if (editCount > 0) parts.push(`${verb}修改 ${editCount} 文件`);
   if (otherCount > 0) parts.push(`${verb}调用 ${otherCount} 工具`);
   const icon: ZCodeToolCategory =
     editCount > 0
       ? "edit"
-      : commandCount > 0
-        ? "command"
-        : searchCount > 0
-          ? "search"
-          : inspectCount > 0
-            ? "inspect"
-            : "other";
+      : searchCount > 0
+        ? "search"
+        : inspectCount > 0
+          ? "inspect"
+          : "other";
   return { label: parts.join("，") || `${verb}执行 ${items.length} 项操作`, icon };
 }
 
@@ -1556,7 +1520,7 @@ function ToolCallGroupView({
         onClick={() => setExpanded((v) => !v)}
       >
         <span className="uwork-process-icon" aria-hidden="true">
-          <ZCodeToolIcon category={icon} isError={hasError} running={anyRunning} />
+          <ZCodeToolIcon category={icon} running={anyRunning} />
         </span>
         <span
           className={`uwork-process-label${anyRunning ? " uwork-shimmer-text" : ""}`}
@@ -1647,11 +1611,27 @@ function ToolClockTime({ clock }: { clock: ToolClock }) {
   return <span style={{ fontSize: 11, color: "var(--text-dim)", flexShrink: 0, fontVariantNumeric: "tabular-nums" }}>{formatToolDuration(ms)}</span>;
 }
 
-// `resultFooter` is drawn under the result, so only while the card is expanded:
-// what it offers acts on the result the reader is looking at.
+// Commands are status text. Never mount a disclosure, even for a remembered open call.
+function CommandStatus({ label, running, failed, skipped }: {
+  label: string; running: boolean; failed?: boolean; skipped?: boolean;
+}) {
+  return (
+    <div className="uwork-process-step-enter uwork-process-row uwork-command-status">
+      <span className="uwork-process-icon" aria-hidden="true">
+        <ZCodeToolIcon category="command" running={running} />
+      </span>
+      <span className={`uwork-process-meta${running ? " uwork-shimmer-text" : ""}`}>
+        {running && !label.startsWith("正在") ? "正在" : ""}{label}
+      </span>
+      {failed && <span style={{ color: "var(--danger)" }}>失败</span>}
+      {skipped && <span>未执行</span>}
+    </div>
+  );
+}
+
 // `notRun`: the message ended aborted or in an error, so pi ran none of its
 // calls and no result will come (pi-agent-core's agent loop).
-function ToolCallBlock({ block, result, notRun, duration, clock, cwd, onOpenFile, onOpenSubagent, onOpenPluginByServer, resultFooter }: { block: ToolCallContent; result?: ToolResultMessage; notRun?: boolean; duration?: number; clock?: ToolClock; cwd?: string; onOpenFile?: (filePath: string, target?: FileLinkTarget) => void; onOpenSubagent?: (sessionId: string, label: string) => void; onOpenPluginByServer?: (serverName: string, filePath?: string) => void; resultFooter?: ReactNode }) {
+function ToolCallBlock({ block, result, notRun, duration, clock, cwd, onOpenFile, onOpenSubagent, onOpenPluginByServer }: { block: ToolCallContent; result?: ToolResultMessage; notRun?: boolean; duration?: number; clock?: ToolClock; cwd?: string; onOpenFile?: (filePath: string, target?: FileLinkTarget) => void; onOpenSubagent?: (sessionId: string, label: string) => void; onOpenPluginByServer?: (serverName: string, filePath?: string) => void }) {
   const { t } = useI18n();
   // A web plugin's card (ADR 0008) takes the body's place; the header stays this card's.
   const webCard = useWebCardForCall(block.toolName, block.toolCallId);
@@ -1665,22 +1645,31 @@ function ToolCallBlock({ block, result, notRun, duration, clock, cwd, onOpenFile
     status: webCardStatus,
     ...(result ? { result: { content: result.content, details: result.details } } : {}),
   }), [block.toolCallId, block.toolName, block.input, webCardStatus, result]);
-  const [expanded, setExpanded] = useState(() => isToolCallExpanded(block.toolCallId));
-  const toggleExpanded = () => {
-    const next = !expanded;
-    setToolCallExpanded(block.toolCallId, next);
-    setExpanded(next);
-  };
-  const writtenFileText = getWrittenFileText(block);
-  const inputStr = writtenFileText ?? getToolCallInputText(block);
-  const isStreamingInput = block.rawInput !== undefined;
-  const isEditTool = isEditToolName(block.toolName);
   const resultDiff = result && !result.isError ? getResultDiff(result) : null;
   // A call that names no file (an anchor-addressed edit) is labelled with the
   // one file its result's patch changed, the path its TUI renderer shows.
   const resultDiffText = resultDiff?.text;
   const resultPatchPath = useMemo(() => singlePatchPath(resultDiffText), [resultDiffText]);
-  const patchFiles = getApplyPatchFiles(block, result);
+  const isPatch = isApplyPatchToolName(block.toolName);
+  const isError = Boolean(result?.isError || (isPatch && applyPatchResultHasFailures(result?.details)));
+  const linkFiles = Boolean(onOpenFile && !webCard && !notRun && !isError);
+  const patchedFiles = useMemo(() => {
+    if (!linkFiles || !isPatch || !result) return [];
+    return extractTurnWrittenFiles([block], new Map([[block.toolCallId, result]]), cwd);
+  }, [linkFiles, isPatch, block, result, cwd]);
+  const fileLinkPath = linkFiles && !isPatch ? toolFilePath(block, cwd, resultPatchPath) : null;
+  const [detailsOpen, setExpanded] = useState(() => isToolCallExpanded(block.toolCallId));
+  const expanded = !fileLinkPath && !patchedFiles.length && detailsOpen;
+  const patchFiles = expanded ? getApplyPatchFiles(block, result) : null;
+  const toggleExpanded = () => {
+    const next = !expanded;
+    setToolCallExpanded(block.toolCallId, next);
+    setExpanded(next);
+  };
+  const writtenFileText = expanded ? getWrittenFileText(block) : null;
+  const inputStr = expanded ? writtenFileText ?? getToolCallInputText(block) : null;
+  const isStreamingInput = block.rawInput !== undefined;
+  const isEditTool = isEditToolName(block.toolName);
   // An edit whose arguments are complete and whose result has not arrived yet:
   // the diff its edits make, until the result's own diff replaces it (#1625).
   // A call that will never run (its message aborted or failed) gets none: pi's
@@ -1690,22 +1679,11 @@ function ToolCallBlock({ block, result, notRun, duration, clock, cwd, onOpenFile
     const file = editPreviewInput === null ? null : editPreviewFile(editPreviewInput);
     return file ? [file] : null;
   }, [editPreviewInput]);
-  const patchLabel = isApplyPatchToolName(block.toolName)
+  const patchLabel = isPatch && !patchedFiles.length
     ? summarizeApplyPatchInput(block)
     : null;
-  // A script and the calls it made, instead of the input JSON. Streamed input is
-  // still incomplete JSON and keeps the generic view.
-  const codemodeCode = block.toolName === CODEMODE_TOOL_NAME && !isStreamingInput ? codemodeScript(block.input) : null;
-  const codemode = codemodeCode === null ? null : { code: codemodeCode, ...codemodeCalls(result?.details) };
-  // A running script's progress snapshot has calls but no content yet.
-  const codemodeRunning = codemode !== null && result !== undefined && result.content.length === 0;
-
-  // Flat arguments as rows instead of a JSON blob, unless the card has a view of
-  // its own (a write's file text, codemode, an applied patch). See `lib/tool-fields.ts`.
-  // Input still streaming goes through pi's own partial parse, the arguments its
-  // TUI draws live, so a multi-line command shows its lines before the call ends.
   const toolFields =
-    expanded && writtenFileText === null && codemode === null && patchFiles === null
+    expanded && writtenFileText === null && patchFiles === null
       ? toolFieldsOfInput(isStreamingInput ? parseStreamingJson(block.rawInput) : block.input)
       : null;
 
@@ -1713,22 +1691,19 @@ function ToolCallBlock({ block, result, notRun, duration, clock, cwd, onOpenFile
   const mcpLabel = mcpToolLabel(block.toolName, result?.details);
 
   // Result display
-  const resultContent = result ? (codemode ? stripCodemodeHeader(result.content) : result.content) : [];
-  const joinedResultText = result
+  const resultContent = result?.content ?? [];
+  const joinedResultText = expanded && result
     ? resultContent.filter((b): b is { type: "text"; text: string } => b.type === "text").map((b) => b.text).join("\n")
     : null;
   const resultText = mcpLabel && joinedResultText !== null ? prettyMcpResultText(joinedResultText) : joinedResultText;
-  const resultImages = getMessageImages(resultContent);
+  const toolCategory = classifyZCodeTool(block.toolName, Boolean(mcpLabel));
+  const resultImages = fileLinkPath ? [] : getMessageImages(resultContent);
   const resultIsEmpty = resultText === null ? false : (resultText.trim() === "(no output)" || resultText.trim() === "");
-  const isError = (result?.isError ?? false)
-    || (isApplyPatchToolName(block.toolName) && applyPatchResultHasFailures(result?.details));
   const subagent = isSubagentToolDetails(result?.details) ? result.details : null;
   const imageUnsupportedBy = readImageUnsupportedModel(block.toolName, result?.details);
-  const codemodeCallCount = codemode ? codemode.calls.length + codemode.omitted : 0;
   const showWebCard = webCard !== null && !webCardFailed && !isStreamingInput;
 
-  const toolCategory = classifyZCodeTool(block.toolName, Boolean(mcpLabel));
-  const isToolRunning = (!result && !notRun) || codemodeRunning;
+  const isToolRunning = !result && !notRun;
   const mcpSidePanel = isMcpSidePanelCall(mcpLabel) && !isError && !notRun;
   const mcpFilePath = mcpSidePanel ? extractMcpToolFilePath(block.input, cwd) : undefined;
   const cardOpen = expanded || (showWebCard && webCard.requestId !== null);
@@ -1736,35 +1711,21 @@ function ToolCallBlock({ block, result, notRun, duration, clock, cwd, onOpenFile
     : block.input.action === "register-doc" ? "保存计划记录"
     : block.input.action === "complete" ? "开始执行计划"
     : block.input.action === "abort" ? "退出计划" : "更新计划";
-  const activity = block.toolName === "plan" ? planAction
+  const summary = block.toolName === "plan" ? planAction
     : block.toolName === "goal_control" && block.input.action === "complete" ? "核验完成情况"
     : block.toolName === "read" && typeof block.input.path === "string" && /(?:^|\/)\.tmp\/plans\/[^/]+\/[^/]+\.md$/.test(block.input.path) ? "查看计划内容"
     : block.toolName === "goal_control" ? (block.input.action === "create" ? "设定目标" : "核对目标")
-    : codemode ? toolActivity(codemode.calls, codemode.code)
     : mcpLabel || block.toolName.startsWith("mcp__") ? toolActivity([{
       name: mcpLabel ? `mcp__${mcpLabel.server}__${mcpLabel.tool}` : block.toolName,
     }]) : null;
-  const rawPreviewText = isStreamingInput
-    ? t("chat.generatingToolInput")
-    : mcpSidePanel
-      ? ""
-      : (patchLabel ?? toolInputPreview(block.input, resultPatchPath, block.toolName));
-  const simplifiedCommand = !isStreamingInput && !mcpSidePanel && toolCategory === "command"
-    ? simplifyProcessCommand(block, rawPreviewText, cwd)
-    : null;
-  const summary = activity || (simplifiedCommand?.isSummary ? simplifiedCommand.text : null);
-  const previewText = summary ? "" : isStreamingInput || mcpSidePanel
-    ? rawPreviewText
-    : simplifiedCommand
-      ? simplifiedCommand.text
-      : (toolCategory === "inspect" || toolCategory === "edit" || toolCategory === "write" || toolCategory === "browse")
-        ? simplifyProcessPath(rawPreviewText, cwd)
-        : rawPreviewText;
-  const useMonoPreview = !simplifiedCommand?.isSummary
-    && (toolCategory === "command" || toolCategory === "edit" || toolCategory === "write");
-  const actionVerb = summary ? `${isToolRunning && !summary.startsWith("正在") ? "正在" : ""}${summary}` : toolCategory === "command"
-      ? (isToolRunning ? "正在执行" : "执行")
-      : toolCategory === "inspect"
+  const rawPreviewText = summary || mcpSidePanel ? ""
+    : fileLinkPath ? getFileName(fileLinkPath)
+    : isStreamingInput ? t("chat.generatingToolInput")
+    : patchLabel ?? toolInputPreview(block.input, resultPatchPath, block.toolName);
+  const previewText = !isStreamingInput && ["inspect", "edit", "write", "browse"].includes(toolCategory)
+    ? simplifyProcessPath(rawPreviewText, cwd) : rawPreviewText;
+  const useMonoPreview = !fileLinkPath && (toolCategory === "edit" || toolCategory === "write");
+  const actionVerb = summary ? `${isToolRunning && !summary.startsWith("正在") ? "正在" : ""}${summary}` : toolCategory === "inspect"
         ? (isToolRunning ? "正在查阅" : "查阅")
         : toolCategory === "search"
           ? (isToolRunning ? "正在搜索" : "搜索")
@@ -1779,6 +1740,66 @@ function ToolCallBlock({ block, result, notRun, duration, clock, cwd, onOpenFile
                   : toolCategory === "subagent"
                     ? (isToolRunning ? "正在运行子代理" : "子代理")
                     : block.toolName;
+
+  if (patchedFiles.length && onOpenFile) {
+    return (
+      <div className="uwork-process-step-enter" style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", minWidth: 0 }}>
+        {patchedFiles.map(({ filePath }) => (
+          <button key={filePath} type="button" className="uwork-process-row" title={filePath} onClick={() => onOpenFile(filePath)}>
+            <span className="uwork-process-icon" aria-hidden="true"><ZCodeToolIcon category="edit" /></span>
+            <span className="uwork-process-label">修改</span>
+            <span className="uwork-process-meta uwork-process-file">{getFileName(filePath)}</span>
+          </button>
+        ))}
+      </div>
+    );
+  }
+
+  if (!webCard && (toolCategory === "browse" || toolCategory === "search")) {
+    const browsing = toolCategory === "browse";
+    const { path, pattern, query, queries, glob } = block.input;
+    const folder = typeof path === "string" && path.trim() ? simplifyProcessPath(path, cwd) : ".";
+    const scope = folder === "." || folder === "./" ? "当前目录" : folder;
+    const term = toolInputPreview({ pattern, query, queries, glob });
+    const first = result?.content[0];
+    const output = first?.type === "text" ? first.text : "";
+    const empty = browsing ? output === "(empty directory)" : output === "No matches found" || output === "No files found matching pattern";
+    const emptyText = browsing ? "空目录" : "无匹配";
+    const status = isError ? "失败" : notRun && !result ? "未执行" : empty ? emptyText : "";
+    const body = !expanded ? null : empty ? emptyText : resultText && !resultIsEmpty ? stripAnsi(resultText)
+      : isToolRunning ? (browsing ? "正在读取目录…" : "正在搜索…")
+      : status || (resultImages.length ? null : t("i18n.noOutput"));
+    return (
+      <div className="uwork-process-step-enter" style={{ minWidth: 0 }}>
+        <button type="button" className="uwork-process-row uwork-query-status" aria-expanded={expanded} onClick={toggleExpanded}>
+          <span className="uwork-process-icon" aria-hidden="true">
+            <ZCodeToolIcon category={toolCategory} running={isToolRunning} />
+          </span>
+          <span className={`uwork-process-label${isToolRunning ? " uwork-shimmer-text" : ""}`}>
+            {isToolRunning ? "正在" : ""}{browsing ? "浏览" : "搜索"}
+          </span>
+          <span className="uwork-process-meta" title={browsing && typeof path === "string" ? path : term || undefined}>
+            {browsing ? scope : term}
+          </span>
+          {!browsing && folder !== "." && folder !== "./" && <span className="uwork-process-meta" title={String(path)}>在 {scope} 中</span>}
+          {status && <span className="uwork-process-label" style={isError ? { color: "var(--danger)" } : undefined}>{status}</span>}
+          <ProcessChevron expanded={expanded} />
+        </button>
+        {expanded && (
+          <div className="uwork-process-expanded-body uwork-query-results" style={{
+            ...processBodyStyle,
+            color: isError ? "var(--danger)" : "var(--text-muted)",
+            fontFamily: "var(--font-mono)",
+            maxHeight: "min(360px, 45vh)",
+            overflow: "auto",
+          }}>
+            {body}
+            {resultImages.length > 0 && <ResultImages images={resultImages} isError={isError} />}
+          </div>
+        )}
+      </div>
+    );
+  }
 
   const handleOpenMcpSideCard = () => {
     if (!mcpLabel) return;
@@ -1807,8 +1828,15 @@ function ToolCallBlock({ block, result, notRun, duration, clock, cwd, onOpenFile
         <button
           type="button"
           className={cardOpen ? undefined : `uwork-process-row${isToolRunning ? " is-running" : ""}`}
-          onClick={toggleExpanded}
-          aria-expanded={cardOpen}
+          onClick={fileLinkPath && onOpenFile ? () => {
+            const line = toolCategory === "inspect" ? block.input.offset
+              : toolCategory === "edit" && isRecord(result?.details) ? result.details.firstChangedLine : undefined;
+            const target = typeof line === "number" && Number.isSafeInteger(line) && line > 0
+              ? { lines: { start: line, end: line } } : undefined;
+            onOpenFile(fileLinkPath, target);
+          } : toggleExpanded}
+          title={fileLinkPath && !summary ? fileLinkPath : undefined}
+          aria-expanded={fileLinkPath ? undefined : cardOpen}
           style={cardOpen ? {
             display: "flex",
             alignItems: "center",
@@ -1826,7 +1854,7 @@ function ToolCallBlock({ block, result, notRun, duration, clock, cwd, onOpenFile
         >
           <span className="uwork-process-icon" aria-hidden="true">
             {block.toolName === "plan" && !isError && !isToolRunning ? <GoalIcon mode="plan"/>
-              : <ZCodeToolIcon category={toolCategory} isError={isError} running={isToolRunning} />}
+              : <ZCodeToolIcon category={toolCategory} running={isToolRunning} />}
           </span>
           <span
             title={mcpLabel ? block.toolName : undefined}
@@ -1839,17 +1867,12 @@ function ToolCallBlock({ block, result, notRun, duration, clock, cwd, onOpenFile
           {previewText && (
             <span
               title={rawPreviewText && rawPreviewText !== previewText ? rawPreviewText : undefined}
-              className={`uwork-process-meta${useMonoPreview ? " is-mono" : ""}`}
+              className={`uwork-process-meta${useMonoPreview ? " is-mono" : ""}${fileLinkPath ? " uwork-process-file" : ""}`}
             >
               {previewText}
             </span>
           )}
-          {codemodeCallCount > 0 && (
-            <span className="uwork-process-meta" style={{ flex: "none", fontVariantNumeric: "tabular-nums" }}>
-              {codemodeCallCount === 1 ? t("codemode.callCountOne") : t("codemode.callCount", { count: codemodeCallCount })}
-            </span>
-          )}
-          {!mcpSidePanel && (
+          {!mcpSidePanel && !fileLinkPath && (
             <svg
               width="13"
               height="13"
@@ -1898,7 +1921,7 @@ function ToolCallBlock({ block, result, notRun, duration, clock, cwd, onOpenFile
       )}
 
       {!showWebCard && (<>
-      {/* ── Expanded: input args (only when no richer view exists); a codemode script in place of its JSON ── */}
+      {/* ── Expanded: input args (only when no richer view exists) ── */}
       {expanded && (isStreamingInput || !isEditTool || (!result && !notRun && !editPreview)) && !patchFiles && (
         toolFields ? (
           <div
@@ -1925,14 +1948,9 @@ function ToolCallBlock({ block, result, notRun, duration, clock, cwd, onOpenFile
               wordBreak: "break-all",
             }}
           >
-            {codemode ? codemode.code.replace(/\r/g, "").trimEnd() : inputStr}
+            {inputStr}
           </pre>
         )
-      )}
-
-      {/* ── Expanded: the calls a codemode script made ── */}
-      {expanded && codemode && (
-        <CodemodeCallList calls={codemode.calls} omitted={codemode.omitted} isError={isError} />
       )}
 
       {/* ── Result images — always visible, independent of the collapsed details ── */}
@@ -1977,7 +1995,7 @@ function ToolCallBlock({ block, result, notRun, duration, clock, cwd, onOpenFile
           isError={isError}
         />
       )}
-      {expanded && result && !patchFiles && !codemodeRunning && (
+      {expanded && result && !patchFiles && (
         resultDiff ? (
           <PairedDiffResult
             diff={resultDiff}
@@ -1991,7 +2009,6 @@ function ToolCallBlock({ block, result, notRun, duration, clock, cwd, onOpenFile
         )
       )}
       </>)}
-      {expanded && result && resultFooter}
     </div>
     {mcpSidePanel && mcpLabel && (
       <div className="uwork-mcp-sidecard">
@@ -1999,9 +2016,6 @@ function ToolCallBlock({ block, result, notRun, duration, clock, cwd, onOpenFile
           <ZCodeMcpAppIcon serverName={mcpLabel.server} size={38} />
           <div className="uwork-mcp-sidecard-info">
             <div className="uwork-mcp-sidecard-title">{mcpLabel.server}</div>
-            <div className="uwork-mcp-sidecard-sub">
-              {isToolRunning ? "正在侧栏打开…" : "已在侧栏打开"}
-            </div>
           </div>
         </div>
         {(onOpenPluginByServer || (mcpFilePath && onOpenFile)) && (
@@ -2908,108 +2922,12 @@ function UsagePart({ part }: { part: StatPart }) {
   );
 }
 
-function BashExecutionView({ message, sessionId }: { message: BashExecutionMessage; sessionId?: string }) {
-  const { t } = useI18n();
-  const [fullOutput, setFullOutput] = useState<string | null>(null);
-  const [loadingFull, setLoadingFull] = useState(false);
-  const [fullError, setFullError] = useState<string | null>(null);
-
-  const isPending = !message.output && message.exitCode === undefined && !message.cancelled;
-  const isError = message.cancelled || (message.exitCode !== undefined && message.exitCode !== 0);
-  const fullOutputUrl = sessionId && message.fullOutputPath
-    ? `/api/agent/${encodeURIComponent(sessionId)}/bash-output?path=${encodeURIComponent(message.fullOutputPath)}`
-    : null;
-  const fullShown = fullOutput !== null;
-  const displayOutput = fullOutput ?? message.output;
-
-  async function loadFullOutput() {
-    if (!fullOutputUrl) return;
-    setLoadingFull(true);
-    setFullError(null);
-    try {
-      const res = await fetch(fullOutputUrl);
-      const d = await res.json().catch(() => null) as { success?: boolean; data?: { output?: string } } | null;
-      if (d?.success) {
-        setFullOutput(d.data?.output ?? "");
-      } else {
-        // 413: past the inline limit, the download still streams it.
-        setFullError(t(res.status === 413 ? "chat.fullOutputTooLarge" : "chat.fullOutputUnavailable"));
-      }
-    } catch {
-      setFullError(t("chat.fullOutputUnavailable"));
-    } finally {
-      setLoadingFull(false);
-    }
-  }
-
-  // Reuse the existing ToolCallBlock so user-run bash looks identical to an
-  // agent-run bash tool call: same header, collapse behavior, result pane.
-  // Synthesize an equivalent ToolCallContent + ToolResultMessage pair.
-  const toolName = message.excludeFromContext ? "bash (local)" : "bash";
-  const block: ToolCallContent = {
-    type: "toolCall",
-    toolCallId: `bash-${message.timestamp ?? ""}`,
-    toolName,
-    input: { command: message.command },
-  };
-  const result: ToolResultMessage | undefined = isPending
-    ? undefined
-    : {
-        role: "toolResult",
-        toolCallId: block.toolCallId,
-        toolName,
-        content: displayOutput ? [{ type: "text", text: displayOutput }] : [],
-        isError,
-        timestamp: message.timestamp,
-      };
-
-  // pi keeps the end of a long output (2000 lines or 50KB) and writes all of it
-  // to a temp file. The card's result is that end, so the line under it says so
-  // and offers the rest, or says why pi could not save it, as pi's
-  // `bashTruncationNote()`. It sits inside the expanded card: loading the file
-  // changes the text right above it.
-  const linkStyle: CSSProperties = { color: "var(--accent)", fontSize: 11, textDecoration: "underline" };
-  const truncationNote = fullError
-    ?? (fullShown ? t("chat.fullOutputShown")
-      : !fullOutputUrl && message.fullOutputError ? t("chat.fullOutputNotSaved", { error: message.fullOutputError })
-      : t("chat.outputTruncated"));
-  const fullOutputFooter = message.truncated ? (
-    <div
-      style={{
-        display: "flex",
-        flexWrap: "wrap",
-        alignItems: "baseline",
-        gap: "2px 10px",
-        padding: "5px 10px",
-        fontSize: 11,
-        color: "var(--text-dim)",
-        borderTop: `1px solid ${isError ? "rgba(248,113,113,0.3)" : "rgba(34,197,94,0.15)"}`,
-      }}
-    >
-      <span role="status">{truncationNote}</span>
-      {fullOutputUrl && !fullShown && (
-        <button
-          type="button"
-          onClick={loadFullOutput}
-          disabled={loadingFull}
-          style={{ ...linkStyle, background: "none", border: "none", cursor: loadingFull ? "default" : "pointer", padding: 0 }}
-        >
-          {loadingFull ? t("chat.loadingFullOutput") : t("chat.viewFullOutput")}
-        </button>
-      )}
-      {fullOutputUrl && (
-        <a href={`${fullOutputUrl}&download=1`} style={linkStyle}>
-          {t("chat.downloadFullOutput")}
-        </a>
-      )}
-    </div>
-  ) : null;
-
-  // No top margin: transcript rows keep their margins inside (useSkipOffscreenRows),
-  // so the row above already ends in its gap.
+function BashExecutionView({ message }: { message: BashExecutionMessage }) {
+  const running = message.exitCode === undefined && !message.cancelled && !message.output;
   return (
     <div style={{ marginBottom: 6 }}>
-      <ToolCallBlock block={block} result={result} resultFooter={fullOutputFooter} />
+      <CommandStatus label={message.cancelled ? "已取消命令" : "执行命令"} running={running}
+        failed={!message.cancelled && message.exitCode !== undefined && message.exitCode !== 0} />
     </div>
   );
 }

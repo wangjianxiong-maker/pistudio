@@ -29,6 +29,20 @@ test("renders a button per file showing the basename and full path", () => {
   assert.match(html, /title="\/abs\/out\/data\.json"/);
 });
 
+test("only the final cards opt into colored language and document badges", async () => {
+  const { ZCodeFileBadgeIcon } = await jiti.import("./ZCodeFileIcon.tsx");
+  const files = ["app.ts", "report.docx", "notes.txt"].map(filePath => ({ filePath }));
+  for (const { filePath } of files) {
+    const inline = renderToStaticMarkup(React.createElement(ZCodeFileBadgeIcon, { fileName: filePath }));
+    assert.match(inline, /class="catppuccin-file-icon"/);
+    assert.match(inline, /mask:.*catppuccin/);
+    assert.doesNotMatch(inline, /is-colored|fill="#/);
+  }
+  const cards = render({ files, onOpenFile() {} });
+  assert.match(cards, /catppuccin-file-icon is-colored/);
+  assert.equal(cards.match(/fill="#/g)?.length, 2);
+});
+
 test("renders nothing when no files were written", () => {
   assert.equal(render({ files: [], onOpenFile() {} }), "");
 });

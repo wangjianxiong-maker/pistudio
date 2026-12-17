@@ -112,7 +112,7 @@ test("New restores the draft after session navigation and workspace auto-restore
         queueMicrotask,
         requestAnimationFrame: () => {},
         URLSearchParams,
-        window: { location: { pathname: "/", search: "" } },
+        window: { history: { replaceState() {} }, location: { pathname: "/", search: "" } },
         router: { replace() {} },
         fetch: () => response.promise,
         getLastOpenSession: (key) => key === cwd ? session.id : null,
@@ -152,6 +152,7 @@ test("New restores the draft after session navigation and workspace auto-restore
       `), context);
       // Run the actual hook cleanup with the outgoing mount's captured draft key.
       const makeCleanup = vm.runInContext(stripTypeScriptTypes(`((isNew, newSessionDraftKey) => {
+        const mount = { abort() {} };
         const sessionHookMountedRef = { current: true };
         const newSessionPromotedRef = { current: false };
         const releaseUnconfirmedSendRef = { current() {} };
@@ -220,7 +221,7 @@ test("New in another project adopts it up front and parks the composer's draft",
     ...draftStore,
     crypto: globalThis.crypto,
     URLSearchParams,
-    window: { location: { pathname: "/", search: "" } },
+    window: { history: { replaceState() {} }, location: { pathname: "/", search: "" } },
     router: { replace() {} },
     fetch: () => new Promise(() => {}),
     getLastOpenSession: () => null,
@@ -304,7 +305,7 @@ test("the composer's bar moves the fresh composer's draft and model picks instea
     ...draftStore,
     crypto: globalThis.crypto,
     URLSearchParams,
-    window: { location: { pathname: "/", search: "" } },
+    window: { history: { replaceState() {} }, location: { pathname: "/", search: "" } },
     router: { replace() {} },
     fetch: () => new Promise(() => {}),
     getLastOpenSession: () => null,
@@ -474,7 +475,7 @@ test("a new session puts the caret in the fresh composer on desktop only (#1313)
     ...draftStore,
     crypto: globalThis.crypto,
     URLSearchParams,
-    window: { location: { pathname: "/", search: "" } },
+    window: { history: { replaceState() {} }, location: { pathname: "/", search: "" } },
     router: { replace() {} },
     fetch: () => new Promise(() => {}),
     getLastOpenSession: () => null,

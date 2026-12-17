@@ -128,7 +128,7 @@ export function useSessionCatalog({ refreshKey, noteUiRevision, onSessionsLoaded
   const initialLoadDone = useRef(false);
   useEffect(() => {
     const isFirst = !initialLoadDone.current;
-    initialLoadDone.current = true;
+
     let active = true;
 
     if (isFirst) {
@@ -137,13 +137,19 @@ export function useSessionCatalog({ refreshKey, noteUiRevision, onSessionsLoaded
       // selected chat has had a chance to start loading, and only when the
       // summary has rows a full scan still owes.
       initialSummaryStartedAtRef.current = Date.now();
-      void loadSessions(true, false, true).then((needsDetails) => {
-        initialSummaryStartedAtRef.current = null;
-        if (!active || !needsDetails) return;
-        detailsHydrationTimerRef.current = setTimeout(() => {
-          detailsHydrationTimerRef.current = null;
-          if (active) void loadSessions(false, true);
-        }, SESSION_DETAILS_HYDRATION_DELAY_MS);
+      // Strict Mode replays mount effects. Start only the surviving setup,
+      // otherwise the replay supersedes the summary with a full catalog scan.
+      queueMicrotask(() => {
+        if (!active) return;
+        initialLoadDone.current = true;
+        void loadSessions(true, false, true).then((needsDetails) => {
+          initialSummaryStartedAtRef.current = null;
+          if (!active || !needsDetails) return;
+          detailsHydrationTimerRef.current = setTimeout(() => {
+            detailsHydrationTimerRef.current = null;
+            if (active) void loadSessions(false, true);
+          }, SESSION_DETAILS_HYDRATION_DELAY_MS);
+        });
       });
     } else {
       // Every refreshKey bump follows a change the server already invalidated

@@ -1,3 +1,4 @@
+import { readSessionInWorker } from "./session-file-worker";
 import {
   CURRENT_SESSION_VERSION,
   SessionManager,
@@ -533,7 +534,7 @@ function getSmCache(): Map<string, SmCacheEntry> {
 function sessionFileStats(filePath: string): { fingerprint: string; bytes: number } | null {
   try {
     const stats = statSync(filePath);
-    return { fingerprint: `${stats.size}:${stats.mtimeMs}`, bytes: stats.size };
+    return { fingerprint: `${stats.size}:${stats.mtimeMs}:${stats.ctimeMs}`, bytes: stats.size };
   } catch {
     return null;
   }
@@ -596,6 +597,43 @@ export function openSessionManager(
   cache.set(pathKey, { sm, fingerprint: stats.fingerprint, bytes: stats.bytes });
   evictSmCache(cache);
   return sm;
+}
+
+// Bound concurrent parsing and memory across routes, including during HMR.
+const readerState = globalThis as typeof globalThis & {
+  __piDiskReads?: { queue: Promise<void>; pending: Map<string, Promise<SessionManager>> };
+};
+const diskReads = readerState.__piDiskReads ??= { queue: Promise.resolve(), pending: new Map<string, Promise<SessionManager>>() };
+
+export async function openSessionForBrowsing(filePath: string, signal?: AbortSignal): Promise<SessionManager> {
+  const stats = sessionFileStats(filePath);
+  const key = sessionPathKey(filePath);
+  if (!stats || stats.bytes < 4 * 1024 * 1024 || getSmCache().get(key)?.fingerprint === stats.fingerprint) {
+    return openSessionManager(filePath);
+  }
+  signal?.throwIfAborted();
+  const version = `${key}\0${stats.fingerprint}`;
+  const existing = diskReads.pending.get(version);
+  if (existing) return existing;
+  const read = diskReads.queue.then(async () => {
+    const entries = await readSessionInWorker(filePath);
+    const header = entries[0];
+    if (header?.type !== "session" || typeof header.id !== "string") throw new Error("Invalid session header");
+    const sm = SessionManager.inMemory(header.cwd, undefined, entries);
+    // An external append during the read must not leave a stale manager in cache.
+    if (sessionFileStats(filePath)?.fingerprint !== stats.fingerprint) throw new Error("会话已更新，请重新加载");
+    if (stats.bytes <= SM_CACHE_LIMITS.maxFileBytes) {
+      const cache = getSmCache();
+      cache.delete(key);
+      cache.set(key, { sm, fingerprint: stats.fingerprint, bytes: stats.bytes });
+      evictSmCache(cache);
+    }
+    return sm;
+  });
+  diskReads.pending.set(version, read);
+  const clear = () => { diskReads.pending.delete(version); };
+  diskReads.queue = read.then(clear, clear);
+  return read;
 }
 
 export async function resolveSessionPath(sessionId: string): Promise<string | null> {
@@ -759,9 +797,9 @@ export function getLatestModelChange(entries: readonly SessionEntry[]): SessionC
   return null;
 }
 
-export function getSessionSettings(entries: readonly SessionEntry[], leafId?: string | null): Pick<SessionContext, "thinkingLevel" | "model"> {
+export function getSessionSettings(entries: readonly SessionEntry[], leafId?: string | null, index?: ReadonlyMap<string, SessionEntry>): Pick<SessionContext, "thinkingLevel" | "model"> {
   if (leafId === null) return { thinkingLevel: "off", model: null };
-  const branch = sliceActiveBranch(entries, leafId ?? null, entries.length);
+  const branch = sliceActiveBranch(entries, leafId ?? null, entries.length, false, index);
   let thinkingLevel: string | undefined;
   let responseModel: SessionContext["model"] | undefined;
 
@@ -784,6 +822,12 @@ export function getSessionSettings(entries: readonly SessionEntry[], leafId?: st
   };
 }
 
+function indexEntries(entries: readonly SessionEntry[]) {
+  const byId = new Map<string, SessionEntry>();
+  for (const entry of entries) byId.set(entry.id, entry);
+  return byId;
+}
+
 export interface BuildSessionContextOptions {
   deferThinking?: boolean;
   deferToolResultImages?: boolean;
@@ -799,13 +843,14 @@ export function buildSessionContext(
   options: BuildSessionContextOptions = {},
 ): SessionContext {
   const { tail, excludeLeaf } = options;
+  const byId = indexEntries(entries);
   // History pages retain the original branch order, including compacted messages.
   // SDK context filtering can drop a page's messages when firstKeptEntryId is outside it.
   const sliced = leafId === null ? [] : sliceActiveBranch(
-    entries, leafId ?? null, tail && tail > 0 ? tail : entries.length, excludeLeaf,
+    entries, leafId ?? null, tail && tail > 0 ? tail : entries.length, excludeLeaf, byId,
   );
   const hasMore = Boolean(tail && tail > 0 && sliced[0]?.parentId);
-  const turnsBefore = hasMore ? countTurnsBefore(entries, sliced) : 0;
+  const turnsBefore = hasMore ? countTurnsBefore(byId, sliced) : 0;
 
   // Convert messages and their IDs together to keep fork/navigation targets aligned.
   const messages: AgentMessage[] = [];
@@ -824,7 +869,7 @@ export function buildSessionContext(
     oldestEntryId: sliced[0]?.id ?? null,
     hasMore,
     turnsBefore,
-    ...getSessionSettings(entries, leafId),
+    ...getSessionSettings(entries, leafId, byId),
   };
 }
 
@@ -856,12 +901,11 @@ function turnAnchorShape(entry: SessionEntry): TurnAnchorMessage | null {
  * the chat has no reply above its first message, so it shows that turn as the
  * page's leading segment, like a turn whose anchor is on the page above.
  */
-function countTurnsBefore(entries: readonly SessionEntry[], page: readonly SessionEntry[]): number {
-  const byId = new Map<string, SessionEntry>();
-  for (const e of entries) byId.set(e.id, e);
+function countTurnsBefore(byId: ReadonlyMap<string, SessionEntry>, page: readonly SessionEntry[]): number {
   const above: TurnAnchorMessage[] = [];
   let current = page[0]?.parentId ? byId.get(page[0].parentId) : undefined;
-  while (current) {
+  let remaining = byId.size;
+  while (current && remaining-- > 0) {
     const shape = turnAnchorShape(current);
     if (shape) above.push(shape);
     current = current.parentId ? byId.get(current.parentId) : undefined;
@@ -912,10 +956,10 @@ export function sliceActiveBranch(
   leafId: string | null,
   tail: number,
   excludeLeaf = false,
+  index?: ReadonlyMap<string, SessionEntry>,
 ): readonly SessionEntry[] {
   if (tail <= 0) return entries;
-  const byId = new Map<string, SessionEntry>();
-  for (const e of entries) byId.set(e.id, e);
+  const byId = index ?? indexEntries(entries);
 
   let leaf = leafId ? byId.get(leafId) : entries[entries.length - 1];
   // Pagination: `before` is the oldest entry already loaded, so the next page
@@ -926,7 +970,7 @@ export function sliceActiveBranch(
   let current: SessionEntry | undefined = leaf;
   let visible = 0;
   const rawCap = rawWindowCap(tail);
-  while (current) {
+  while (current && chain.length < byId.size) {
     chain.push(current);
     if (countsTowardTail(current)) visible++;
     if (visible >= tail || chain.length >= rawCap) break;

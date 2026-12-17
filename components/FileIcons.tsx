@@ -41,18 +41,22 @@ type CatppuccinIconName =
 
 const CATPPUCCIN_ICONS_ROOT = "/icons/catppuccin";
 
-function CatppuccinIcon({ name, size = 14 }: IconProps & { name: CatppuccinIconName }) {
+function CatppuccinIcon({ name, size = 14, colored = false }: IconProps & { name: CatppuccinIconName; colored?: boolean }) {
+  // Both palettes use the same silhouettes. Only output cards need the SVG colors.
+  const mask = `center / contain no-repeat url(${CATPPUCCIN_ICONS_ROOT}/latte/${name}.svg)`;
   const style = {
     width: size,
     height: size,
-    "--catppuccin-icon-light": `url(${CATPPUCCIN_ICONS_ROOT}/latte/${name}.svg)`,
-    "--catppuccin-icon-dark": `url(${CATPPUCCIN_ICONS_ROOT}/mocha/${name}.svg)`,
+    ...(colored ? {
+      "--catppuccin-icon-light": `url(${CATPPUCCIN_ICONS_ROOT}/latte/${name}.svg)`,
+      "--catppuccin-icon-dark": `url(${CATPPUCCIN_ICONS_ROOT}/mocha/${name}.svg)`,
+    } : { background: "var(--text-dim)", mask, WebkitMask: mask }),
   } as CSSProperties;
 
   return (
     <span
       aria-hidden="true"
-      className="catppuccin-file-icon"
+      className={colored ? "catppuccin-file-icon is-colored" : "catppuccin-file-icon"}
       style={style}
     />
   );
@@ -81,6 +85,7 @@ const EXTENSION_ICONS: Record<string, CatppuccinIconName> = {
   scss: "sass",
   html: "html",
   htm: "html",
+  markdown: "markdown",
   md: "markdown",
   mdx: "markdown",
   yaml: "yaml",
@@ -115,12 +120,19 @@ function getSpecialFileIcon(name: string): CatppuccinIconName | undefined {
   return undefined;
 }
 
-export function getFileIcon(name: string, size = 14): React.ReactNode {
-  const lower = name.toLowerCase();
-  const specialIcon = getSpecialFileIcon(lower);
-  if (specialIcon) return <CatppuccinIcon name={specialIcon} size={size} />;
-
+function iconForName(name: string) {
+  const lower = (name.split(/[\\/]/).pop() ?? name).toLowerCase();
   const ext = lower.split(".").pop() ?? "";
-  const icon = EXTENSION_ICONS[ext];
+  return getSpecialFileIcon(lower) ?? (Object.hasOwn(EXTENSION_ICONS, ext) ? EXTENSION_ICONS[ext] : undefined);
+}
+
+export function getFileIcon(name: string, size = 14): React.ReactNode {
+  const icon = iconForName(name);
   return icon ? <CatppuccinIcon name={icon} size={size} /> : <GenericFileIcon size={size} />;
+}
+
+export function languageFileIcon(name: string, size: number) {
+  const icon = iconForName(name);
+  if (!icon || icon === "ms-word" || icon === "pdf") return null;
+  return <CatppuccinIcon name={icon} size={size} colored />;
 }

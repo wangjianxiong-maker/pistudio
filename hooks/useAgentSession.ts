@@ -29,7 +29,7 @@ import {
   setSessionViewSnapshot,
   snapshotCoversLoadedEntries,
 } from "@/lib/session-view-cache";
-import { sessionViewReadUrl, snapshotOfSessionRead } from "@/lib/session-view-prefetch";
+import { sessionViewReadUrl, snapshotOfSessionRead, takeSelectedRead } from "@/lib/session-view-prefetch";
 import { clearDraft, getDraft, holdStoredDraft, parkedNewSessionDraftKey, rekeyDraft, restoreDraftSubmission, setDraft, type ChatDraft } from "@/lib/draft-store";
 import { CONFIGURED_TOOL_PRESET, getPresetFromToolNames, getToolNamesForPreset, type ToolEntry, type ToolPreset } from "@/lib/tool-presets";
 import type { SessionStatsInfo } from "@/lib/pi-types";
@@ -658,7 +658,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     }
   }, [applyLiveUsage]);
 
-  const loadSession = useCallback(async (sid: string, showLoading = false, includeState = false, options?: { force?: boolean }) => {
+  const loadSession = useCallback(async (sid: string, showLoading = false, includeState = false, options?: { force?: boolean; mountSignal?: AbortSignal }) => {
     // Single-flight: concurrent reads for the same session (mount + SSE settle +
     // reconcile) share one request unless the caller forces a fresh read.
     const flightKey = options?.force ? `force:${sid}` : sid;
@@ -672,31 +672,40 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     const afterRun = !agentRunningRef.current;
     try {
       if (showLoading) setLoading(true);
-      const res = await fetch(sessionViewReadUrl(sid, options?.force));
-      if (res.status === 404) {
-        if (showLoading) {
-          setData(null);
-          setActiveLeafId(null);
-          setMessages([]);
-          setEntryIds([]);
-          setHistoryCursor(null);
-          setHasEarlierMessages(false);
-          setEarlierTurnCount(0);
-          setError(null);
-          shownRevisionRef.current = null;
+      const signal = options?.mountSignal;
+      const selected = signal ? await takeSelectedRead(sid) : undefined;
+      if (signal?.aborted) return { status: "stale" };
+      let d: SessionData;
+      if (selected) {
+        d = selected as SessionData;
+      } else {
+        const res = await fetch(sessionViewReadUrl(sid, options?.force), { signal });
+        if (signal?.aborted || sessionIdRef.current !== sid) return { status: "stale" };
+        if (res.status === 404) {
+          if (showLoading) {
+            setData(null);
+            setActiveLeafId(null);
+            setMessages([]);
+            setEntryIds([]);
+            setHistoryCursor(null);
+            setHasEarlierMessages(false);
+            setEarlierTurnCount(0);
+            setError(null);
+            shownRevisionRef.current = null;
+          }
+          deleteSessionViewSnapshot(sid);
+          return { status: "missing" };
         }
-        deleteSessionViewSnapshot(sid);
-        return { status: "missing" };
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        d = await res.json() as SessionData;
       }
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const d = await res.json() as SessionData;
-      if (sessionIdRef.current !== sid) return { status: "stale" };
+      if (signal?.aborted || sessionIdRef.current !== sid) return { status: "stale" };
       if ((lastReadContextRef.current?.seq ?? 0) < readSeq) {
         lastReadContextRef.current = { sid, seq: readSeq, messages: d.context.messages, entryIds: d.context.entryIds ?? [] };
       }
       // Freshness check: when the window on screen has the disk's revision,
       // keep any history the user already paged in instead of collapsing back
-      // to the fresh 50-entry window. The state hooks then only need the
+      // to the fresh history window. The state hooks then only need the
       // server's tree/leaf/stats — never a history reset.
       const cached = getSessionViewSnapshot(sid);
       const shown = shownRevisionRef.current;
@@ -775,7 +784,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       try {
         const runId = promptRunIdRef.current;
         const usageRequestId = ++contextUsageRequestIdRef.current;
-        const stateRes = await fetch(`/api/sessions/${encodeURIComponent(sid)}/state`);
+        const stateRes = await fetch(`/api/sessions/${encodeURIComponent(sid)}/state`, { signal });
         if (!stateRes.ok) throw new Error(`HTTP ${stateRes.status}`);
         const agentState = await stateRes.json() as LoadedAgentState;
         if (sessionIdRef.current !== sid) return { status: "stale" };
@@ -793,10 +802,12 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         }
         return { status: "loaded", agentState };
       } catch (e) {
+        if (options?.mountSignal?.aborted) return { status: "stale" };
         console.error("Failed to load agent state:", e);
         return { status: "loaded", agentState: null };
       }
     } catch (e) {
+      if (options?.mountSignal?.aborted) return { status: "stale" };
       setError(String(e));
       return { status: "error" };
     } finally {
@@ -2569,13 +2580,20 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     sessionHookMountedRef.current = true;
     // Usage reads started before a remount are stale.
     contextUsageAppliedIdRef.current = contextUsageRequestIdRef.current;
+    const mount = new AbortController();
+    let active = true;
     if (session) {
       sessionIdRef.current = session.id;
-      loadSession(session.id, !restoredFromCacheRef.current, true, { force: true }).then((load) => {
-        applyLoadedAgentState(session.id, load.status === "loaded" ? load.agentState : null);
+      // Skip a discarded mount before starting the forced history read.
+      queueMicrotask(async () => {
+        if (!active) return;
+        const load = await loadSession(session.id, !restoredFromCacheRef.current, true, { force: true, mountSignal: mount.signal });
+        if (active) applyLoadedAgentState(session.id, load.status === "loaded" ? load.agentState : null);
       });
     }
     return () => {
+      active = false;
+      mount.abort();
       sessionHookMountedRef.current = false;
       const abandonedDraftKey = isNew ? newSessionDraftKey : null;
       if (abandonedDraftKey) {
