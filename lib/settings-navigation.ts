@@ -2,6 +2,7 @@ import { getBrowserStorage } from "./browser-storage";
 
 export const SETTINGS_SECTION_VALUES = [
   "general",
+  "userInfo",
   "appearance",
   "models",
   "channels",
@@ -31,7 +32,7 @@ export interface SettingsSectionGroupDef {
 export const SETTINGS_SECTION_GROUPS: readonly SettingsSectionGroupDef[] = [
   {
     id: "basics",
-    sections: ["general", "appearance", "models", "channels"],
+    sections: ["general", "userInfo", "appearance", "models", "channels"],
   },
   {
     id: "agentCapabilities",

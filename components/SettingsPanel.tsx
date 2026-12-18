@@ -37,7 +37,7 @@ import { setupPushSubscription } from "@/lib/push-client";
 import { SkillsConfig } from "./SkillsConfig";
 import { AgentsConfig } from "./AgentsConfig";
 import { PluginsConfig } from "./PluginsConfig";
-import { EnterpriseAccount } from "./EnterpriseAccount";
+import { EnterpriseAccount, type UnitAccountStatus } from "./EnterpriseAccount";
 import { McpConfig } from "./McpConfig";
 import { BotChannelsConfig } from "./BotChannelsConfig";
 import { ConfigButton, ConfigDetailNavigationContext, ConfigSwitch, type ConfigDetailNavigation } from "./SettingsUi";
@@ -70,6 +70,10 @@ interface Props {
   onProjectTrustChanged?: (cwd: string, status: ProjectTrustStatus) => void;
   /** Settings › 插件: opens an enabled Claude/iWork plugin. */
   onOpenPlugin?: (pluginId: string) => void;
+  /** Opens the full-screen unit account login. */
+  onOpenUnitLogin?: () => void;
+  unitAccount?: UnitAccountStatus | null;
+  onUnitAccountChanged?: () => void;
 }
 
 const GROUP_LABELS: Record<SettingsSectionGroupId, string> = {
@@ -93,6 +97,9 @@ export function SettingsSectionIcon({ section, size = 16, strokeWidth = 1.8 }: {
   };
   if (section === "general") {
     return <svg {...common}><path d="M20 7h-9M14 17H5" /><circle cx="7" cy="7" r="3" /><circle cx="17" cy="17" r="3" /></svg>;
+  }
+  if (section === "userInfo") {
+    return <svg {...common}><circle cx="12" cy="8" r="4" /><path d="M4 21c0-4 3.6-6 8-6s8 2 8 6" /></svg>;
   }
   if (section === "appearance") {
     return (
@@ -675,7 +682,6 @@ function GeneralSettings({
 
   return (
     <div className={styles.page}>
-      <EnterpriseAccount onSessionReloaded={onSessionReloaded} />
       <section className={styles.sectionBlock}>
         <h3 className={styles.sectionHeading}>{t("settings.chat")}</h3>
         <div className={styles.card}>
@@ -971,6 +977,9 @@ export function SettingsPanel({
   onOpenTrustDialog,
   onProjectTrustChanged,
   onOpenPlugin,
+  onOpenUnitLogin,
+  unitAccount,
+  onUnitAccountChanged,
 }: Props) {
   const { t } = useI18n();
   const [section, setSection] = useState<SettingsSection>(initialSection);
@@ -980,6 +989,7 @@ export function SettingsPanel({
 
   const sectionLabels: Record<SettingsSection, string> = useMemo(() => ({
     general: t("settings.general"),
+    userInfo: "用户信息",
     appearance: t("settings.appearance"),
     models: "模型设置",
     channels: "消息通道",
@@ -1226,6 +1236,14 @@ export function SettingsPanel({
                   onSessionReloaded={onSessionReloaded}
                   quoteSelectionEnabled={quoteSelectionEnabled}
                   onQuoteSelectionChange={onQuoteSelectionChange}
+                />
+              ))}
+              {sectionHost("userInfo", (
+                <EnterpriseAccount
+                  status={unitAccount ?? null}
+                  onOpenLogin={() => onOpenUnitLogin?.()}
+                  onChanged={() => onUnitAccountChanged?.()}
+                  onSessionReloaded={onSessionReloaded}
                 />
               ))}
               {sectionHost("appearance", <AppearanceSettings />)}

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Check, ChevronDown, Languages, Monitor, Moon, Palette, RotateCcw, Settings, Sun, UserRound } from "lucide-react";
+import { Check, ChevronDown, Languages, LogIn, Monitor, Moon, Palette, RotateCcw, Settings, Sun, UserRound } from "lucide-react";
 import { useI18n } from "@/hooks/useI18n";
 import { useTheme } from "@/hooks/useTheme";
 import { DEFAULT_COLORS, HEX_COLOR, SURFACES, THEME_OPTIONS } from "@/lib/theme";
@@ -74,7 +74,15 @@ export function AppearanceControls() {
   </>;
 }
 
-export function QuickSettings({ onOpen }: { onOpen: () => void }) {
+export function QuickSettings({
+  onOpen,
+  unitUser,
+  onUnitLogin,
+}: {
+  onOpen: () => void;
+  unitUser?: { username: string; displayName?: string; departmentName?: string };
+  onUnitLogin?: () => void;
+}) {
   const { t, locale, setLocale, supportedLocales } = useI18n();
   const [open, setOpen] = useState(false);
   const [languages, setLanguages] = useState(false);
@@ -108,6 +116,17 @@ export function QuickSettings({ onOpen }: { onOpen: () => void }) {
         <UserRound size={18} strokeWidth={1.5} /><span className="uwork-sidebar-footer-label">{t("common.settings")}</span>
       </button>
       {open && <div role="dialog" aria-label={t("common.settings")} className={styles.popup}>
+        {unitUser && (
+          <div className={styles.unitUser}>
+            <span>{unitUser.displayName || unitUser.username}</span>
+            {unitUser.departmentName && <small>{unitUser.departmentName}</small>}
+          </div>
+        )}
+        {onUnitLogin && (
+          <button type="button" onClick={() => { setOpen(false); onUnitLogin(); }}>
+            <LogIn size={16} />{unitUser ? "切换单位账号" : "登录单位账号"}
+          </button>
+        )}
         <button ref={settings} type="button" onClick={() => { trigger.current?.focus(); setOpen(false); onOpen(); }}>
           <Settings size={16} />{t("common.settings")}
         </button>

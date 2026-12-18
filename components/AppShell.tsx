@@ -11,6 +11,8 @@ import { SessionSidebar, type SelectSessionOptions, type SessionSidebarControl }
 import { FileExplorer } from "./FileExplorer";
 import { BlocksIcon, FolderOpenIcon, MessageCirclePlusIcon, MessageIcon, MoreIcon, PlusIcon, TerminalIcon } from "./SidebarIcons";
 import { QuickSettings } from "./AppearanceControls";
+import { UnitLoginOverlay } from "./UnitLoginOverlay";
+import type { UnitAccountStatus } from "./EnterpriseAccount";
 import { ChatWindow } from "./ChatWindow";
 import { AutomationsPanel } from "./AutomationsPanel";
 import { PluginMarketPanel } from "./PluginMarketPanel";
@@ -315,6 +317,18 @@ export function AppShell() {
   const [settingsSection, setSettingsSection] = useState<SettingsSection | null>(null);
   const [automationsViewOpen, setAutomationsViewOpen] = useState(false);
   const [pluginMarketViewOpen, setPluginMarketViewOpen] = useState(false);
+  const [unitAccountStatus, setUnitAccountStatus] = useState<UnitAccountStatus | null>(null);
+  const [unitLoginOpen, setUnitLoginOpen] = useState(false);
+  const refreshUnitAccount = useCallback(async () => {
+    try {
+      const response = await fetch("/api/enterprise/identity", { cache: "no-store" });
+      if (!response.ok) return;
+      setUnitAccountStatus(await response.json() as UnitAccountStatus);
+    } catch {
+      // A status failure leaves the last shown account in place.
+    }
+  }, []);
+  useEffect(() => { void refreshUnitAccount(); }, [refreshUnitAccount]);
   // The plain Settings button opens a phone's Settings on its list of sections; shortcuts open theirs.
   const [settingsOpenAtHome, setSettingsOpenAtHome] = useState(false);
   const [modelsRefreshKey, setModelsRefreshKey] = useState(0);
@@ -2731,10 +2745,14 @@ export function AppShell() {
         floating={peek.visible}
         onToggleSidebar={handleSidebarToggle}
       />
-      <QuickSettings onOpen={() => {
-        setSettingsOpenAtHome(true);
-        setSettingsSection(getLastSettingsSection(projectTrustCwd));
-      }} />
+      <QuickSettings
+        onOpen={() => {
+          setSettingsOpenAtHome(true);
+          setSettingsSection(getLastSettingsSection(projectTrustCwd));
+        }}
+        unitUser={unitAccountStatus?.authenticated ? unitAccountStatus.user : undefined}
+        onUnitLogin={() => setUnitLoginOpen(true)}
+      />
     </>
   );
 
@@ -4669,6 +4687,21 @@ export function AppShell() {
         onOpenTrustDialog={openProjectTrustDialog}
         onProjectTrustChanged={handleProjectTrustChanged}
         onOpenPlugin={(pluginId) => void openClaudePluginById(pluginId)}
+        onOpenUnitLogin={() => setUnitLoginOpen(true)}
+        unitAccount={unitAccountStatus}
+        onUnitAccountChanged={() => void refreshUnitAccount()}
+      />
+    )}
+    {unitLoginOpen && (
+      <UnitLoginOverlay
+        adminOrigin={unitAccountStatus?.adminOrigin || "http://127.0.0.1:5174"}
+        onClose={() => setUnitLoginOpen(false)}
+        onLoggedIn={() => {
+          setUnitLoginOpen(false);
+          void refreshUnitAccount();
+          setSessionKey((key) => key + 1);
+          setModelsRefreshKey((key) => key + 1);
+        }}
       />
     )}
     {/* After Settings, so it opens above it (z-index 1100 over 1000) when Settings › MCP asks for it. */}
