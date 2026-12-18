@@ -1,473 +1,370 @@
-import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, readFileSync, writeFileSync, unlinkSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { readModelsConfig, writeModelsConfig } from "./models-config-store";
 import { invalidateModelsCache } from "./models-cache";
 
 /**
- * Company (UCAS / iWork enterprise) login and gateway provisioning. The auth
- * service is the university's deployed `ucas-proxy`: enterprise WeChat OAuth
- * signs in, then an internal API key opens the company model gateway. Logging
- * out removes the generated provider and leaves the user's own models alone.
+ * Unit account (iWork / UWork admin backend) login and model provisioning.
+ * The address is the one configured in iWork (optionally the same
+ * `unit-admin-origin.txt`), login is username/password with a session cookie,
+ * and the server returns the company models proxied through its model gateway.
  */
 
-export const ENTERPRISE_PROVIDER_ID = "ucas";
-const DEFAULT_AUTH_BASE = "https://pivot.ucas.com.cn:23090";
+const DEFAULT_ADMIN_ORIGIN = "http://127.0.0.1:5174";
+const OWNED_PROVIDER_PREFIX = "unit-";
 
-export interface EnterpriseUser {
-  id: string;
-  orgId: string;
-  name: string;
-  role?: string;
-  email?: string;
-  department?: string;
-  position?: string;
-  monthlyBudgetUsd?: number | null;
-}
-
-export interface EnterpriseOrganization {
+export interface UnitAccountModel {
   id: string;
   name: string;
-  slug: string;
-}
-
-export interface EnterpriseGateway {
+  modelId: string;
+  token: string;
   providerId: string;
-  baseUrl: string;
-  publicBaseUrl: string;
-  internalBaseUrl: string | null;
-  keyId: string;
-  maskedKey: string;
-  models: string[];
+}
+
+export interface UnitAccountUser {
+  username: string;
+  displayName?: string;
+  avatarUrl?: string;
+  departmentName?: string;
+  phone?: string;
+  email?: string;
+}
+
+interface UnitStore {
+  adminOrigin: string;
+  cookie: string;
+  user: UnitAccountUser;
+  models: Array<{ id: string; name: string; modelId: string; token: string; providerId: string }>;
   syncedAt: string;
 }
 
-interface EnterpriseStore {
-  authBaseUrl: string;
-  token: string;
-  user: EnterpriseUser;
-  orgId: string;
-  gateway?: EnterpriseGateway;
+export function unitStorePath(): string {
+  return join(getAgentDir(), "unit-account.json");
 }
 
-interface PendingLogin {
-  secret: string;
-  orgId: string;
-  expiresAt: number;
-}
-
-const pendingLogins: Map<string, PendingLogin> = (() => {
-  const store = globalThis as Record<symbol, Map<string, PendingLogin> | undefined>;
-  const key = Symbol.for("pistudio:enterprise-login-pending");
-  return (store[key] ??= new Map());
-})();
-
-export function enterpriseAuthBaseUrl(): string {
-  return (process.env.PI_ENTERPRISE_AUTH_URL || DEFAULT_AUTH_BASE).replace(/\/+$/, "");
-}
-
-export function enterpriseStorePath(): string {
-  return join(getAgentDir(), "enterprise-identity.json");
-}
-
-function readStore(): EnterpriseStore | null {
+function normalizeOrigin(value: unknown): string | null {
+  if (typeof value !== "string" || !value.trim()) return null;
   try {
-    const raw = readFileSync(enterpriseStorePath(), "utf8");
-    const parsed = JSON.parse(raw) as Partial<EnterpriseStore>;
-    if (!parsed || typeof parsed.token !== "string" || !parsed.token || !parsed.user || typeof parsed.user !== "object") return null;
-    return parsed as EnterpriseStore;
+    const url = new URL(value.trim());
+    if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+    if (url.username || url.password || url.search || url.hash) return null;
+    if (url.pathname !== "/") return null;
+    return url.origin;
   } catch {
     return null;
   }
 }
 
-function writeStore(store: EnterpriseStore): void {
-  const file = enterpriseStorePath();
-  mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, JSON.stringify(store, null, 2) + "\n", { encoding: "utf8", mode: 0o600 });
+function originFromUworkFile(): string | null {
+  const candidates = [
+    join(homedir(), "Library", "Application Support", "UWork", "unit-admin-origin.txt"),
+    join(homedir(), "Library", "Application Support", "iWork", "unit-admin-origin.txt"),
+  ];
+  for (const file of candidates) {
+    try {
+      const origin = normalizeOrigin(readFileSync(file, "utf8"));
+      if (origin) return origin;
+    } catch {
+      // try next candidate
+    }
+  }
+  return null;
+}
+
+export function defaultUnitAdminOrigin(): string {
+  return normalizeOrigin(process.env.PI_UNIT_ADMIN_URL)
+    ?? normalizeOrigin(process.env.UWORK_ADMIN_URL)
+    ?? originFromUworkFile()
+    ?? DEFAULT_ADMIN_ORIGIN;
+}
+
+function readStore(): UnitStore | null {
+  try {
+    const parsed = JSON.parse(readFileSync(unitStorePath(), "utf8")) as Partial<UnitStore>;
+    if (!parsed || typeof parsed !== "object") return null;
+    const adminOrigin = normalizeOrigin(parsed.adminOrigin) ?? defaultUnitAdminOrigin();
+    return {
+      adminOrigin,
+      cookie: typeof parsed.cookie === "string" ? parsed.cookie : "",
+      user: parsed.user && typeof parsed.user === "object" ? parsed.user as UnitAccountUser : { username: "" },
+      models: Array.isArray(parsed.models) ? parsed.models : [],
+      syncedAt: typeof parsed.syncedAt === "string" ? parsed.syncedAt : "",
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writeStore(store: UnitStore): void {
+  writeFileSync(unitStorePath(), JSON.stringify(store, null, 2) + "\n", { encoding: "utf8", mode: 0o600 });
 }
 
 function removeStore(): void {
   try {
-    const file = enterpriseStorePath();
-    if (existsSync(file)) unlinkSync(file);
+    if (existsSync(unitStorePath())) unlinkSync(unitStorePath());
   } catch {
     // ignore
   }
 }
 
-async function readJson(response: Response): Promise<unknown> {
+async function readJson<T>(response: Response): Promise<T> {
   const text = await response.text();
-  if (!text.trim()) return undefined;
-  try {
-    return JSON.parse(text);
-  } catch {
-    return undefined;
-  }
+  if (!text.trim()) return undefined as T;
+  return JSON.parse(text) as T;
 }
 
-function toUser(raw: unknown, fallbackOrgId: string): EnterpriseUser | null {
-  if (!raw || typeof raw !== "object") return null;
-  const data = raw as Record<string, unknown>;
-  const id = data.id !== undefined ? String(data.id) : "";
-  const orgId = typeof data.org_id === "string" ? data.org_id : fallbackOrgId;
-  const name = typeof data.name === "string" && data.name.trim() ? data.name.trim() : "";
-  if (!id || !name) return null;
-  return {
-    id,
-    orgId,
-    name,
-    ...(typeof data.role === "string" ? { role: data.role } : {}),
-    ...(typeof data.email === "string" ? { email: data.email } : {}),
-    ...(typeof data.department === "string" ? { department: data.department } : {}),
-    ...(typeof data.position === "string" ? { position: data.position } : {}),
-    monthlyBudgetUsd: typeof data.monthly_budget === "number" ? data.monthly_budget : null,
-  };
+function cookieFromSetCookie(value: string | null): string {
+  const match = value?.match(/(?:^|,\s*)ccsc_session=([^;]+)/u);
+  return match?.[1] ? `ccsc_session=${match[1]}` : "";
 }
 
-async function authFetch(path: string, token?: string, init?: RequestInit): Promise<Response> {
-  return fetch(new URL(path, enterpriseAuthBaseUrl()), {
+async function unitRequest(
+  origin: string,
+  path: string,
+  cookie: string,
+  init: RequestInit = {},
+): Promise<Response> {
+  const headers = new Headers(init.headers);
+  if (cookie) headers.set("cookie", cookie);
+  return fetch(new URL(path, `${origin}/`).href, {
     ...init,
+    headers,
     redirect: "error",
-    signal: AbortSignal.timeout(15_000),
-    headers: {
-      Accept: "application/json",
-      ...(init?.body ? { "Content-Type": "application/json" } : {}),
-      ...(init?.headers ?? {}),
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    },
+    signal: AbortSignal.timeout(10_000),
   });
 }
 
-export async function listEnterpriseOrganizations(): Promise<{
-  orgs: EnterpriseOrganization[];
-  llmBaseUrl: string;
-  llmBaseUrlInternal: string | null;
-}> {
-  const response = await authFetch("/api/auth/orgs");
-  const data = await readJson(response);
-  if (!response.ok || !data || typeof data !== "object") {
-    throw new Error(`无法读取企业组织列表（HTTP ${response.status}）`);
-  }
-  const body = data as { orgs?: unknown; llm_base_url?: unknown; llm_base_url_internal?: unknown };
-  const orgs = Array.isArray(body.orgs)
-    ? body.orgs.flatMap((item) => {
-        if (!item || typeof item !== "object") return [];
-        const org = item as Record<string, unknown>;
-        const id = org.id !== undefined ? String(org.id) : "";
-        if (!id) return [];
-        const name = typeof org.name === "string" ? org.name : id;
-        const slug = typeof org.slug === "string" ? org.slug : id;
-        return [{ id, name, slug }];
-      })
-    : [];
+function unitProviderId(id: string): string {
+  return `${OWNED_PROVIDER_PREFIX}${id.replace(/[^a-zA-Z0-9._-]/g, "-")}`;
+}
+
+async function readUnitModels(origin: string, cookie: string): Promise<UnitAccountModel[]> {
+  const response = await unitRequest(origin, "/api/models/runtime", cookie);
+  if (!response.ok) throw new Error(`读取单位模型失败（HTTP ${response.status}）`);
+  const models = await readJson<Array<{ id?: unknown; name?: unknown; modelId?: unknown; token?: unknown }>>(response);
+  if (!Array.isArray(models)) return [];
+  return models.flatMap((model) => {
+    const id = model.id !== undefined ? String(model.id) : "";
+    const modelId = typeof model.modelId === "string" ? model.modelId : "";
+    const token = typeof model.token === "string" ? model.token : "";
+    if (!id || !modelId || !token) return [];
+    return [{
+      id,
+      name: typeof model.name === "string" && model.name.trim() ? model.name.trim() : modelId,
+      modelId,
+      token,
+      providerId: unitProviderId(id),
+    }];
+  });
+}
+
+async function readUnitUser(origin: string, cookie: string): Promise<UnitAccountUser | null> {
+  const response = await unitRequest(origin, "/api/me", cookie);
+  if (response.status === 401) return null;
+  if (!response.ok) throw new Error(`读取单位账号失败（HTTP ${response.status}）`);
+  const data = await readJson<Partial<UnitAccountUser>>(response);
+  if (!data || typeof data.username !== "string") return null;
   return {
-    orgs,
-    llmBaseUrl: typeof body.llm_base_url === "string" ? body.llm_base_url : "",
-    llmBaseUrlInternal: typeof body.llm_base_url_internal === "string" && body.llm_base_url_internal ? body.llm_base_url_internal : null,
+    username: data.username,
+    displayName: typeof data.displayName === "string" ? data.displayName : undefined,
+    avatarUrl: typeof data.avatarUrl === "string" ? data.avatarUrl : undefined,
+    departmentName: typeof data.departmentName === "string" ? data.departmentName : undefined,
+    phone: typeof data.phone === "string" ? data.phone : undefined,
+    email: typeof data.email === "string" ? data.email : undefined,
   };
 }
 
-export async function startEnterpriseLogin(orgId: string): Promise<{ attemptId: string; url: string }> {
-  const startResponse = await authFetch("/api/auth/handoff/start", undefined, {
-    method: "POST",
-    body: JSON.stringify({ org_id: orgId }),
-  });
-  const started = await readJson(startResponse);
-  const record = started && typeof started === "object" ? started as Record<string, unknown> : {};
-  const handoffId = typeof record.handoff_id === "string" ? record.handoff_id : "";
-  const secret = typeof record.handoff_secret === "string" ? record.handoff_secret : "";
-  if (!startResponse.ok || !handoffId || !secret) {
-    throw new Error(`发起企业登录失败（HTTP ${startResponse.status}）`);
-  }
-  pendingLogins.set(handoffId, {
-    secret,
-    orgId,
-    expiresAt: Date.now() + 5 * 60 * 1000,
-  });
-  const callback = new URL("/callback", enterpriseAuthBaseUrl());
-  callback.searchParams.set("uwork_nonce", handoffId);
-  const authorize = new URL("/api/auth/authorize", enterpriseAuthBaseUrl());
-  authorize.searchParams.set("redirect_uri", callback.toString());
-  authorize.searchParams.set("org_id", orgId);
-  const authResponse = await authFetch(authorize.toString());
-  const authData = await readJson(authResponse);
-  const url = authData && typeof authData === "object" && typeof (authData as { url?: unknown }).url === "string"
-    ? (authData as { url: string }).url
-    : "";
-  if (!authResponse.ok || !url) {
-    pendingLogins.delete(handoffId);
-    throw new Error(`获取企业登录地址失败（HTTP ${authResponse.status}）`);
-  }
-  return { attemptId: handoffId, url };
-}
-
-function normalizeGatewayBaseUrl(raw: string): string {
-  const trimmed = raw.trim().replace(/\/+$/, "");
-  return /\/v1$/i.test(trimmed) ? trimmed : `${trimmed}/v1`;
-}
-
-async function probeReachable(url: string): Promise<boolean> {
-  try {
-    await fetch(url, { method: "GET", signal: AbortSignal.timeout(2500) });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-async function endpointsFromOrgs(): Promise<{ publicBaseUrl: string; internalBaseUrl: string | null }> {
-  const response = await authFetch("/api/auth/orgs");
-  const data = await readJson(response);
-  const body = data && typeof data === "object" ? data as Record<string, unknown> : {};
-  const publicBaseUrl = typeof body.llm_base_url === "string" ? normalizeGatewayBaseUrl(body.llm_base_url) : "";
-  const internalBaseUrl = typeof body.llm_base_url_internal === "string" && body.llm_base_url_internal
-    ? normalizeGatewayBaseUrl(body.llm_base_url_internal)
-    : null;
-  if (!publicBaseUrl) throw new Error("企业网关未返回模型服务地址");
-  return { publicBaseUrl, internalBaseUrl };
-}
-
-async function provisionGateway(token: string): Promise<EnterpriseGateway> {
-  // 1. Reuse an active key or generate one.
-  const keysResponse = await authFetch("/api/keys", token);
-  const keysData = await readJson(keysResponse);
-  const keys = keysData && typeof keysData === "object" && Array.isArray((keysData as { keys?: unknown }).keys)
-    ? (keysData as { keys: Array<Record<string, unknown>> }).keys
-    : [];
-  let keyId = "";
-  let maskedKey = "";
-  const activeKey = keys.find((item) => String(item.status ?? "").toLowerCase() !== "revoked");
-  if (activeKey) {
-    keyId = String(activeKey.id ?? "");
-    maskedKey = typeof activeKey.masked_key === "string" ? activeKey.masked_key : "";
-  }
-  let apiKey = "";
-  if (keyId) {
-    const reveal = await authFetch(`/api/keys/${encodeURIComponent(keyId)}/reveal`, token);
-    const revealData = await readJson(reveal);
-    apiKey = revealData && typeof revealData === "object" && typeof (revealData as { key?: unknown }).key === "string"
-      ? (revealData as { key: string }).key
-      : "";
-  }
-  if (!apiKey) {
-    const generated = await authFetch("/api/keys/generate", token, {
-      method: "POST",
-      body: JSON.stringify({ alias: "PiStudio" }),
-    });
-    const data = await readJson(generated);
-    const rec = data && typeof data === "object" ? data as Record<string, unknown> : {};
-    keyId = rec.id !== undefined ? String(rec.id) : "";
-    maskedKey = typeof rec.masked_key === "string" ? rec.masked_key : "";
-    apiKey = typeof rec.key === "string" ? rec.key : "";
-    if (!generated.ok || !apiKey) throw new Error(`生成企业网关密钥失败（HTTP ${generated.status}）`);
-  }
-  // 2. Choose the reachable gateway endpoint.
-  const { publicBaseUrl, internalBaseUrl } = await endpointsFromOrgs();
-  let baseUrl = publicBaseUrl;
-  if (internalBaseUrl && await probeReachable(`${internalBaseUrl}/models`)) baseUrl = internalBaseUrl;
-  // 3. Read the company model list (plan models, else all gateway models).
-  let models: string[] = [];
-  try {
-    const plan = await authFetch("/api/usage/models", token);
-    const planData = await readJson(plan);
-    if (plan.ok && planData && typeof planData === "object") {
-      const record = planData as { models?: unknown; unrestricted?: unknown };
-      if (Array.isArray(record.models)) {
-        models = record.models.filter((item): item is string => typeof item === "string" && item.trim().length > 0);
-      }
-      if (models.length === 0 && record.unrestricted) {
-        const list = await fetch(`${baseUrl}/models`, {
-          headers: { Accept: "application/json", Authorization: `Bearer ${apiKey}` },
-          signal: AbortSignal.timeout(10_000),
-        });
-        const listData = await readJson(list);
-        const data = listData && typeof listData === "object" && Array.isArray((listData as { data?: unknown }).data)
-          ? (listData as { data: Array<{ id?: unknown }> }).data
-          : [];
-        models = data
-          .map((item) => (typeof item.id === "string" ? item.id.trim() : ""))
-          .filter(Boolean);
-      }
-    }
-  } catch {
-    // The endpoint list below may still work.
-  }
-  if (models.length === 0) {
-    try {
-      const list = await fetch(`${baseUrl}/models`, {
-        headers: { Accept: "application/json", Authorization: `Bearer ${apiKey}` },
-        signal: AbortSignal.timeout(10_000),
-      });
-      const listData = await readJson(list);
-      const data = listData && typeof listData === "object" && Array.isArray((listData as { data?: unknown }).data)
-        ? (listData as { data: Array<{ id?: unknown }> }).data
-        : [];
-      models = data.map((item) => (typeof item.id === "string" ? item.id.trim() : "")).filter(Boolean);
-    } catch {
-      // handled by the empty-model refusal below
-    }
-  }
-  models = [...new Set(models)];
-  if (models.length === 0) throw new Error("企业网关没有可用模型");
-  // 4. Write the UCAS provider into models.json (single managed entry).
+function writeUnitProviders(origin: string, models: UnitAccountModel[]): void {
   const config = readModelsConfig();
   const providers = config.providers && typeof config.providers === "object" && !Array.isArray(config.providers)
     ? { ...(config.providers as Record<string, unknown>) }
     : {};
-  providers[ENTERPRISE_PROVIDER_ID] = {
-    name: "单位模型（UCAS）",
-    api: "openai-completions",
-    baseUrl,
-    apiKey,
-    models: models.map((id) => ({ id, name: id })),
-  };
+  for (const key of Object.keys(providers)) {
+    if (key.startsWith(OWNED_PROVIDER_PREFIX)) delete providers[key];
+  }
+  for (const model of models) {
+    providers[model.providerId] = {
+      name: model.name,
+      api: "openai-completions",
+      baseUrl: `${origin}/api/model-gateway/${encodeURIComponent(model.id)}/v1`,
+      apiKey: model.token,
+      models: [{ id: model.modelId, name: model.name }],
+    };
+  }
   writeModelsConfig({ ...config, providers });
-  return {
-    providerId: ENTERPRISE_PROVIDER_ID,
-    baseUrl,
-    publicBaseUrl,
-    internalBaseUrl,
-    keyId,
-    maskedKey,
-    models,
-    syncedAt: new Date().toISOString(),
-  };
-}
-
-export async function pollEnterpriseLogin(attemptId: string): Promise<{
-  status: "pending" | "authenticated" | "expired";
-  user?: EnterpriseUser;
-  gateway?: EnterpriseGateway;
-}> {
-  const pending = pendingLogins.get(attemptId);
-  if (!pending) return { status: "expired" };
-  if (pending.expiresAt <= Date.now()) {
-    pendingLogins.delete(attemptId);
-    return { status: "expired" };
-  }
-  const response = await authFetch("/api/auth/handoff/claim", undefined, {
-    method: "POST",
-    body: JSON.stringify({ handoff_id: attemptId, handoff_secret: pending.secret }),
-  });
-  if (response.status === 202) return { status: "pending" };
-  if (!response.ok) {
-    pendingLogins.delete(attemptId);
-    return { status: "expired" };
-  }
-  const data = await readJson(response);
-  const record = data && typeof data === "object" ? data as Record<string, unknown> : {};
-  const token = typeof record.token === "string" ? record.token : "";
-  const user = toUser(record.user, pending.orgId);
-  if (!token || !user || user.orgId !== pending.orgId) {
-    pendingLogins.delete(attemptId);
-    return { status: "expired" };
-  }
-  pendingLogins.delete(attemptId);
-  const store: EnterpriseStore = {
-    authBaseUrl: enterpriseAuthBaseUrl(),
-    token,
-    user,
-    orgId: pending.orgId,
-  };
-  const gateway = await provisionGateway(token).catch(() => undefined);
-  if (gateway) store.gateway = gateway;
-  writeStore(store);
   invalidateModelsCache();
-  return { status: "authenticated", user, ...(gateway ? { gateway } : {}) };
 }
 
-export async function refreshEnterpriseSession(): Promise<EnterpriseStore | null> {
-  const store = readStore();
-  if (!store) return null;
-  try {
-    const response = await authFetch("/api/auth/refresh", store.token, { method: "POST" });
-    if (response.status === 401 || response.status === 403) {
-      removeStore();
-      return null;
-    }
-    if (!response.ok) return store;
-    const data = await readJson(response);
-    const record = data && typeof data === "object" ? data as Record<string, unknown> : {};
-    const token = typeof record.token === "string" && record.token ? record.token : store.token;
-    const user = toUser(record.user, store.orgId) ?? store.user;
-    const next: EnterpriseStore = { ...store, token, user };
-    if (!next.gateway) {
-      const gateway = await provisionGateway(token).catch(() => undefined);
-      if (gateway) next.gateway = gateway;
-    }
-    if (next.token !== store.token || JSON.stringify(next.user) !== JSON.stringify(store.user) || next.gateway) {
-      writeStore(next);
-    }
-    return next;
-  } catch {
-    return store;
-  }
-}
-
-export async function syncEnterpriseGateway(): Promise<EnterpriseGateway | null> {
-  const store = await refreshEnterpriseSession() ?? readStore();
-  if (!store) throw new Error("请先登录企业账号");
-  const gateway = await provisionGateway(store.token);
-  writeStore({ ...store, gateway });
-  invalidateModelsCache();
-  return gateway;
-}
-
-export function logoutEnterprise(): void {
-  removeStore();
+function removeUnitProviders(): void {
   try {
     const config = readModelsConfig();
     if (config.providers && typeof config.providers === "object" && !Array.isArray(config.providers)) {
       const providers = { ...(config.providers as Record<string, unknown>) };
-      if (Object.hasOwn(providers, ENTERPRISE_PROVIDER_ID)) {
-        delete providers[ENTERPRISE_PROVIDER_ID];
-        writeModelsConfig({ ...config, providers });
+      let changed = false;
+      for (const key of Object.keys(providers)) {
+        if (key.startsWith(OWNED_PROVIDER_PREFIX)) {
+          delete providers[key];
+          changed = true;
+        }
       }
+      if (changed) writeModelsConfig({ ...config, providers });
     }
   } catch {
-    // A models.json that cannot be read is left untouched.
+    // Leave an unreadable models.json untouched.
   }
   invalidateModelsCache();
 }
 
-export function enterpriseStatusCached(): {
-  authenticated: boolean;
-  authBaseUrl: string;
-  user?: EnterpriseUser;
-  gateway?: EnterpriseGateway;
-} {
+export async function saveUnitAdminOrigin(raw: string): Promise<string> {
+  const origin = normalizeOrigin(raw);
+  if (!origin) throw new Error("请输入完整的 HTTP 或 HTTPS 后台地址，仅包含主机和端口");
   const store = readStore();
-  if (!store) return { authenticated: false, authBaseUrl: enterpriseAuthBaseUrl() };
+  writeStore({
+    adminOrigin: origin,
+    cookie: store?.adminOrigin === origin ? store.cookie : "",
+    user: store?.adminOrigin === origin ? store.user : { username: "" },
+    models: store?.adminOrigin === origin ? store.models : [],
+    syncedAt: store?.adminOrigin === origin ? store.syncedAt : "",
+  });
+  return origin;
+}
+
+export async function loginUnitAccount(input: {
+  username: string;
+  password: string;
+  adminOrigin?: string;
+}): Promise<UnitStatus> {
+  const origin = input.adminOrigin ? normalizeOrigin(input.adminOrigin) : null;
+  if (input.adminOrigin && !origin) throw new Error("请输入完整的 HTTP 或 HTTPS 后台地址，仅包含主机和端口");
+  const store = readStore();
+  const adminOrigin = origin ?? store?.adminOrigin ?? defaultUnitAdminOrigin();
+  const response = await unitRequest(adminOrigin, "/api/login", "", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ username: input.username, password: input.password }),
+  });
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({})) as { error?: string };
+    throw new Error(body.error || "单位后台登录失败");
+  }
+  const cookie = cookieFromSetCookie(response.headers.get("set-cookie"));
+  if (!cookie) throw new Error("单位后台未返回登录会话");
+  const [user, models] = await Promise.all([
+    readUnitUser(adminOrigin, cookie),
+    readUnitModels(adminOrigin, cookie),
+  ]);
+  if (!user) throw new Error("单位账号未返回用户信息");
+  writeUnitProviders(adminOrigin, models);
+  const next: UnitStore = {
+    adminOrigin,
+    cookie,
+    user,
+    models,
+    syncedAt: new Date().toISOString(),
+  };
+  writeStore(next);
   return {
     authenticated: true,
-    authBaseUrl: store.authBaseUrl || enterpriseAuthBaseUrl(),
-    user: store.user,
-    ...(store.gateway ? { gateway: store.gateway } : {}),
+    adminOrigin,
+    user,
+    models: models.map((model) => ({ id: model.id, name: model.name, modelId: model.modelId, providerId: model.providerId })),
+    syncedAt: next.syncedAt,
   };
 }
 
-export function enterpriseManagedDefault(): { provider: string; modelId: string } | null {
+export async function syncUnitAccount(): Promise<UnitStatus> {
   const store = readStore();
-  const modelId = store?.gateway?.models?.[0];
-  if (!store?.token || !modelId) return null;
-  return { provider: ENTERPRISE_PROVIDER_ID, modelId };
+  if (!store?.cookie) throw new Error("请先登录单位账号");
+  const [user, models] = await Promise.all([
+    readUnitUser(store.adminOrigin, store.cookie),
+    readUnitModels(store.adminOrigin, store.cookie),
+  ]);
+  if (!user) {
+    removeStore();
+    removeUnitProviders();
+    throw new Error("单位登录已失效，请重新登录");
+  }
+  writeUnitProviders(store.adminOrigin, models);
+  const next: UnitStore = {
+    ...store,
+    user,
+    models,
+    syncedAt: new Date().toISOString(),
+  };
+  writeStore(next);
+  return {
+    authenticated: true,
+    adminOrigin: next.adminOrigin,
+    user,
+    models: models.map((model) => ({ id: model.id, name: model.name, modelId: model.modelId, providerId: model.providerId })),
+    syncedAt: next.syncedAt,
+  };
 }
 
-export async function enterpriseStatus(): Promise<{
+export async function logoutUnitAccount(): Promise<void> {
+  const store = readStore();
+  if (store?.cookie) {
+    try {
+      await unitRequest(store.adminOrigin, "/api/logout", store.cookie, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: "{}",
+      });
+    } catch {
+      // Log out locally even when the server is unreachable.
+    }
+  }
+  removeStore();
+  removeUnitProviders();
+}
+
+export interface UnitStatus {
   authenticated: boolean;
-  authBaseUrl: string;
-  user?: EnterpriseUser;
-  gateway?: EnterpriseGateway;
-  orgs?: EnterpriseOrganization[];
-}> {
-  const orgs = await listEnterpriseOrganizations().then((result) => result.orgs).catch(() => undefined);
-  const store = await refreshEnterpriseSession();
-  const base = (store?.authBaseUrl || enterpriseAuthBaseUrl());
-  return {
-    authenticated: Boolean(store),
-    authBaseUrl: base,
-    ...(store ? { user: store.user, ...(store.gateway ? { gateway: store.gateway } : {}) } : {}),
-    ...(orgs ? { orgs } : {}),
-  };
+  adminOrigin: string;
+  user?: UnitAccountUser;
+  models?: Array<{ id: string; name: string; modelId: string; providerId: string }>;
+  syncedAt?: string;
+}
+
+export async function unitAccountStatus(): Promise<UnitStatus> {
+  const store = readStore();
+  const adminOrigin = store?.adminOrigin ?? defaultUnitAdminOrigin();
+  if (!store?.cookie) return { authenticated: false, adminOrigin };
+  try {
+    const user = await readUnitUser(adminOrigin, store.cookie);
+    if (!user) {
+      writeStore({ ...store, cookie: "", user: { username: "" }, models: [], syncedAt: "" });
+      removeUnitProviders();
+      return { authenticated: false, adminOrigin };
+    }
+    const models = store.models.length > 0 ? store.models : await readUnitModels(adminOrigin, store.cookie);
+    if (models.length !== store.models.length || !store.syncedAt) {
+      writeStore({ ...store, user, models, syncedAt: store.syncedAt || new Date().toISOString() });
+      writeUnitProviders(adminOrigin, models);
+    }
+    return {
+      authenticated: true,
+      adminOrigin,
+      user,
+      models: models.map((model) => ({ id: model.id, name: model.name, modelId: model.modelId, providerId: model.providerId })),
+      syncedAt: store.syncedAt,
+    };
+  } catch {
+    return {
+      authenticated: Boolean(store.cookie),
+      adminOrigin,
+      user: store.user,
+      models: store.models.map((model) => ({ id: model.id, name: model.name, modelId: model.modelId, providerId: model.providerId })),
+      syncedAt: store.syncedAt,
+    };
+  }
+}
+
+export function unitManagedDefault(): { provider: string; modelId: string } | null {
+  const store = readStore();
+  const first = store?.cookie ? store.models[0] : undefined;
+  if (!first) return null;
+  return { provider: first.providerId, modelId: first.modelId };
 }

@@ -1,11 +1,10 @@
 import { NextResponse } from "next/server";
 import {
-  enterpriseStatus,
-  listEnterpriseOrganizations,
-  logoutEnterprise,
-  pollEnterpriseLogin,
-  startEnterpriseLogin,
-  syncEnterpriseGateway,
+  loginUnitAccount,
+  logoutUnitAccount,
+  saveUnitAdminOrigin,
+  syncUnitAccount,
+  unitAccountStatus,
 } from "@/lib/enterprise-identity";
 import { invalidateModelsCache } from "@/lib/models-cache";
 import { invalidateModelRuntimeWithExtensions } from "@/lib/model-runtime";
@@ -15,14 +14,14 @@ export const dynamic = "force-dynamic";
 
 export async function GET() {
   try {
-    return NextResponse.json(await enterpriseStatus());
+    return NextResponse.json(await unitAccountStatus());
   } catch (error) {
     return NextResponse.json({ error: errorMessage(error) }, { status: httpErrorStatus(error) });
   }
 }
 
 export async function POST(req: Request) {
-  let body: { action?: unknown; orgId?: unknown; attemptId?: unknown };
+  let body: { action?: unknown; username?: unknown; password?: unknown; adminOrigin?: unknown };
   try {
     body = await req.json() as typeof body;
   } catch {
@@ -30,33 +29,31 @@ export async function POST(req: Request) {
   }
   const action = typeof body.action === "string" ? body.action : "";
   try {
-    if (action === "orgs") {
-      const result = await listEnterpriseOrganizations();
-      return NextResponse.json({ orgs: result.orgs });
+    if (action === "save_origin") {
+      const origin = await saveUnitAdminOrigin(typeof body.adminOrigin === "string" ? body.adminOrigin : "");
+      return NextResponse.json({ adminOrigin: origin });
     }
-    if (action === "login_start") {
-      const orgId = typeof body.orgId === "string" ? body.orgId.trim() : "";
-      if (!orgId) return NextResponse.json({ error: "请选择登录组织" }, { status: 400 });
-      return NextResponse.json(await startEnterpriseLogin(orgId));
-    }
-    if (action === "login_poll") {
-      const attemptId = typeof body.attemptId === "string" ? body.attemptId.trim() : "";
-      if (!attemptId) return NextResponse.json({ error: "缺少登录请求标识" }, { status: 400 });
-      const result = await pollEnterpriseLogin(attemptId);
-      if (result.status === "authenticated") {
-        invalidateModelsCache();
-        invalidateModelRuntimeWithExtensions();
-      }
-      return NextResponse.json(result);
-    }
-    if (action === "sync") {
-      const gateway = await syncEnterpriseGateway();
+    if (action === "login") {
+      const username = typeof body.username === "string" ? body.username.trim() : "";
+      const password = typeof body.password === "string" ? body.password : "";
+      if (!username || !password) return NextResponse.json({ error: "请输入用户名和密码" }, { status: 400 });
+      const status = await loginUnitAccount({
+        username,
+        password,
+        ...(typeof body.adminOrigin === "string" && body.adminOrigin.trim() ? { adminOrigin: body.adminOrigin } : {}),
+      });
       invalidateModelsCache();
       invalidateModelRuntimeWithExtensions();
-      return NextResponse.json({ gateway });
+      return NextResponse.json(status);
+    }
+    if (action === "sync") {
+      const status = await syncUnitAccount();
+      invalidateModelsCache();
+      invalidateModelRuntimeWithExtensions();
+      return NextResponse.json(status);
     }
     if (action === "logout") {
-      logoutEnterprise();
+      await logoutUnitAccount();
       invalidateModelsCache();
       invalidateModelRuntimeWithExtensions();
       return NextResponse.json({ ok: true });

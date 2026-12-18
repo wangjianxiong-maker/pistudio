@@ -1,51 +1,39 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
-interface EnterpriseOrg {
-  id: string;
-  name: string;
-  slug: string;
+interface UnitUser {
+  username: string;
+  displayName?: string;
+  departmentName?: string;
+  email?: string;
 }
 
-interface EnterpriseStatus {
+interface UnitStatus {
   authenticated: boolean;
-  authBaseUrl: string;
-  user?: { name: string; orgId: string; department?: string; position?: string };
-  gateway?: { models: string[]; baseUrl: string; maskedKey: string };
-  orgs?: EnterpriseOrg[];
+  adminOrigin: string;
+  user?: UnitUser;
+  models?: Array<{ id: string; name: string; modelId: string; providerId: string }>;
+  syncedAt?: string;
 }
 
 export function EnterpriseAccount({ onSessionReloaded }: { onSessionReloaded?: () => void }) {
-  const [status, setStatus] = useState<EnterpriseStatus | null>(null);
-  const [orgs, setOrgs] = useState<EnterpriseOrg[]>([]);
-  const [orgId, setOrgId] = useState("");
-  const [busy, setBusy] = useState<"login" | "logout" | "sync" | null>(null);
+  const [status, setStatus] = useState<UnitStatus | null>(null);
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState<"login" | "logout" | "sync" | "origin" | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [waitingUrl, setWaitingUrl] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const pollTimer = useRef<ReturnType<typeof setInterval> | null>(null);
-  const pollDeadline = useRef(0);
-
-  const stopPolling = useCallback(() => {
-    if (pollTimer.current) clearInterval(pollTimer.current);
-    pollTimer.current = null;
-    pollDeadline.current = 0;
-    setWaitingUrl(null);
-  }, []);
+  const [originOpen, setOriginOpen] = useState(false);
+  const [originDraft, setOriginDraft] = useState("");
 
   const load = useCallback(async () => {
     try {
       const response = await fetch("/api/enterprise/identity", { cache: "no-store" });
-      const data = await response.json() as EnterpriseStatus & { error?: string };
+      const data = await response.json() as UnitStatus & { error?: string };
       if (!response.ok || data.error) throw new Error(data.error || `HTTP ${response.status}`);
       setStatus(data);
-      if (Array.isArray(data.orgs) && data.orgs.length > 0) {
-        setOrgs(data.orgs);
-        setOrgId((current) => (
-          data.orgs!.some((org) => org.id === current) ? current : data.orgs![0].id
-        ));
-      }
+      setOriginDraft(data.adminOrigin || "");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     }
@@ -53,41 +41,11 @@ export function EnterpriseAccount({ onSessionReloaded }: { onSessionReloaded?: (
 
   useEffect(() => {
     void load();
-    return () => stopPolling();
-  }, [load, stopPolling]);
+  }, [load]);
 
-  const poll = useCallback(async (attemptId: string) => {
-    try {
-      const response = await fetch("/api/enterprise/identity", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "login_poll", attemptId }),
-      });
-      const data = await response.json() as { status?: string; user?: { name: string }; error?: string };
-      if (!response.ok || data.error) throw new Error(data.error || `HTTP ${response.status}`);
-      if (data.status === "authenticated") {
-        stopPolling();
-        setBusy(null);
-        setNotice(`已登录${data.user?.name ? `：${data.user.name}` : ""}，已切换公司模型`);
-        await load();
-        onSessionReloaded?.();
-        return;
-      }
-      if (data.status === "expired" || Date.now() > pollDeadline.current) {
-        stopPolling();
-        setBusy(null);
-        setError("企业登录已过期，请重新发起登录");
-      }
-    } catch (cause) {
-      stopPolling();
-      setBusy(null);
-      setError(cause instanceof Error ? cause.message : String(cause));
-    }
-  }, [load, onSessionReloaded, stopPolling]);
-
-  const startLogin = async () => {
-    if (!orgId) return;
-    stopPolling();
+  const login = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!username.trim() || !password) return;
     setBusy("login");
     setError(null);
     setNotice(null);
@@ -95,19 +53,23 @@ export function EnterpriseAccount({ onSessionReloaded }: { onSessionReloaded?: (
       const response = await fetch("/api/enterprise/identity", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "login_start", orgId }),
+        body: JSON.stringify({
+          action: "login",
+          username: username.trim(),
+          password,
+          ...(originDraft.trim() ? { adminOrigin: originDraft.trim() } : {}),
+        }),
       });
-      const data = await response.json() as { attemptId?: string; url?: string; error?: string };
-      if (!response.ok || data.error || !data.attemptId || !data.url) {
-        throw new Error(data.error || `HTTP ${response.status}`);
-      }
-      setWaitingUrl(data.url);
-      window.open(data.url, "_blank", "noopener,noreferrer");
-      pollDeadline.current = Date.now() + 5 * 60 * 1000;
-      pollTimer.current = setInterval(() => void poll(data.attemptId!), 1500);
+      const data = await response.json() as UnitStatus & { error?: string };
+      if (!response.ok || data.error) throw new Error(data.error || `HTTP ${response.status}`);
+      setStatus(data);
+      setPassword("");
+      setNotice(`已登录${data.user?.displayName || data.user?.username ? `：${data.user?.displayName || data.user?.username}` : ""}，已切换单位模型`);
+      onSessionReloaded?.();
     } catch (cause) {
-      setBusy(null);
       setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setBusy(null);
     }
   };
 
@@ -115,7 +77,6 @@ export function EnterpriseAccount({ onSessionReloaded }: { onSessionReloaded?: (
     setBusy("logout");
     setError(null);
     setNotice(null);
-    stopPolling();
     try {
       const response = await fetch("/api/enterprise/identity", {
         method: "POST",
@@ -123,7 +84,7 @@ export function EnterpriseAccount({ onSessionReloaded }: { onSessionReloaded?: (
         body: JSON.stringify({ action: "logout" }),
       });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      setNotice("已退出企业登录，恢复使用自己的模型");
+      setNotice("已退出单位账号，恢复使用自己的模型");
       await load();
       onSessionReloaded?.();
     } catch (cause) {
@@ -143,11 +104,32 @@ export function EnterpriseAccount({ onSessionReloaded }: { onSessionReloaded?: (
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "sync" }),
       });
-      const data = await response.json() as { error?: string };
+      const data = await response.json() as UnitStatus & { error?: string };
       if (!response.ok || data.error) throw new Error(data.error || `HTTP ${response.status}`);
-      setNotice("已同步公司模型");
-      await load();
+      setStatus(data);
+      setNotice("已同步单位模型");
       onSessionReloaded?.();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const saveOrigin = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setBusy("origin");
+    setError(null);
+    try {
+      const response = await fetch("/api/enterprise/identity", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "save_origin", adminOrigin: originDraft }),
+      });
+      const data = await response.json() as { adminOrigin?: string; error?: string };
+      if (!response.ok || data.error) throw new Error(data.error || `HTTP ${response.status}`);
+      setStatus((current) => (current ? { ...current, adminOrigin: data.adminOrigin ?? current.adminOrigin } : current));
+      setOriginOpen(false);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
@@ -157,63 +139,93 @@ export function EnterpriseAccount({ onSessionReloaded }: { onSessionReloaded?: (
 
   return (
     <section className="enterprise-account">
-      <h3 className="enterprise-account-heading">iWork 账号</h3>
+      <h3 className="enterprise-account-heading">单位账号</h3>
       <div className="enterprise-account-card">
         {status?.authenticated ? (
-          <>
-            <div className="enterprise-account-row">
-              <div className="enterprise-account-info">
-                <div className="enterprise-account-name">
-                  {status.user?.name || "已登录"}
-                  {status.user?.department ? <span> · {status.user.department}</span> : null}
-                </div>
-                <div className="enterprise-account-meta">
-                  {status.gateway
-                    ? `公司模型 ${status.gateway.models.length} 个 · ${status.gateway.baseUrl}`
-                    : "正在准备公司模型网关"}
-                </div>
-              </div>
-              <div className="enterprise-account-actions">
-                <button type="button" className="enterprise-account-btn" disabled={busy !== null} onClick={() => void sync()}>
-                  {busy === "sync" ? "同步中…" : "同步公司模型"}
-                </button>
-                <button type="button" className="enterprise-account-btn" disabled={busy !== null} onClick={() => void logout()}>
-                  {busy === "logout" ? "退出中…" : "退出登录"}
-                </button>
-              </div>
-            </div>
-          </>
-        ) : (
           <div className="enterprise-account-row">
             <div className="enterprise-account-info">
-              <div className="enterprise-account-name">登录后使用公司模型</div>
-              <div className="enterprise-account-meta">未登录时继续使用你自己配置的模型</div>
+              <div className="enterprise-account-name">
+                {status.user?.displayName || status.user?.username || "已登录"}
+                {status.user?.departmentName ? <span> · {status.user.departmentName}</span> : null}
+              </div>
+              <div className="enterprise-account-meta">
+                {status.models && status.models.length > 0
+                  ? `单位模型 ${status.models.length} 个 · ${status.adminOrigin}`
+                  : `已连接单位后台 · ${status.adminOrigin}`}
+              </div>
             </div>
             <div className="enterprise-account-actions">
-              {orgs.length > 1 && (
-                <select
-                  className="enterprise-account-select"
-                  value={orgId}
-                  disabled={busy !== null}
-                  aria-label="选择登录组织"
-                  onChange={(event) => setOrgId(event.target.value)}
-                >
-                  {orgs.map((org) => (
-                    <option key={org.id} value={org.id}>{org.name}</option>
-                  ))}
-                </select>
-              )}
-              <button type="button" className="enterprise-account-btn is-primary" disabled={busy !== null || !orgId} onClick={() => void startLogin()}>
-                {busy === "login" ? "等待扫码…" : "企业微信登录"}
+              <button type="button" className="enterprise-account-btn" disabled={busy !== null} onClick={() => void sync()}>
+                {busy === "sync" ? "同步中…" : "同步单位模型"}
+              </button>
+              <button type="button" className="enterprise-account-btn" disabled={busy !== null} onClick={() => void logout()}>
+                {busy === "logout" ? "退出中…" : "退出登录"}
               </button>
             </div>
           </div>
-        )}
-        {waitingUrl && busy === "login" && (
-          <div className="enterprise-account-meta">
-            请在新打开的页面完成企业微信登录，完成后会自动切换公司模型。
-            <a className="enterprise-account-link" href={waitingUrl} target="_blank" rel="noreferrer">重新打开登录页</a>
-          </div>
+        ) : (
+          <form className="enterprise-account-form" onSubmit={(event) => void login(event)}>
+            <div className="enterprise-account-headline">
+              <div>
+                <div className="enterprise-account-name">登录后使用单位模型</div>
+                <div className="enterprise-account-meta">未登录时继续使用你自己配置的模型 · {status?.adminOrigin}</div>
+              </div>
+              <button
+                type="button"
+                className="enterprise-account-btn"
+                disabled={busy !== null}
+                onClick={() => {
+                  setError(null);
+                  setOriginDraft(status?.adminOrigin || originDraft);
+                  setOriginOpen((open) => !open);
+                }}
+              >
+                后台地址
+              </button>
+            </div>
+            {originOpen && (
+              <div className="enterprise-account-origin">
+                <input
+                  type="url"
+                  className="enterprise-account-input"
+                  placeholder="http://host:port"
+                  aria-label="单位后台地址"
+                  value={originDraft}
+                  onChange={(event) => setOriginDraft(event.target.value)}
+                />
+                <button type="button" className="enterprise-account-btn" disabled={busy !== null} onClick={(event) => void saveOrigin(event)}>
+                  {busy === "origin" ? "保存中…" : "保存地址"}
+                </button>
+              </div>
+            )}
+            <div className="enterprise-account-fields">
+              <input
+                className="enterprise-account-input"
+                type="text"
+                name="username"
+                autoComplete="username"
+                placeholder="用户名 / 手机号 / 邮箱"
+                aria-label="用户名"
+                value={username}
+                disabled={busy !== null}
+                onChange={(event) => setUsername(event.target.value)}
+              />
+              <input
+                className="enterprise-account-input"
+                type="password"
+                name="password"
+                autoComplete="current-password"
+                placeholder="密码"
+                aria-label="密码"
+                value={password}
+                disabled={busy !== null}
+                onChange={(event) => setPassword(event.target.value)}
+              />
+              <button type="submit" className="enterprise-account-btn is-primary" disabled={busy !== null || !username.trim() || !password}>
+                {busy === "login" ? "登录中…" : "登录"}
+              </button>
+            </div>
+          </form>
         )}
         {notice && <div className="enterprise-account-notice" role="status">{notice}</div>}
         {error && <div className="enterprise-account-error" role="alert">{error}</div>}
