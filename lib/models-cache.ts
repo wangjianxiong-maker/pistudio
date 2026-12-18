@@ -15,6 +15,8 @@ export interface ModelsData {
   modelScopeWarnings?: string[];
   /** True when enabledModels is active and restricting the model list. */
   isScoped?: boolean;
+  /** A signed-in company account overrides the default model for new chats. */
+  managedDefaultActive?: boolean;
 }
 
 interface ModelsCacheState {

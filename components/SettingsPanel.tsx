@@ -37,6 +37,7 @@ import { setupPushSubscription } from "@/lib/push-client";
 import { SkillsConfig } from "./SkillsConfig";
 import { AgentsConfig } from "./AgentsConfig";
 import { PluginsConfig } from "./PluginsConfig";
+import { EnterpriseAccount } from "./EnterpriseAccount";
 import { McpConfig } from "./McpConfig";
 import { BotChannelsConfig } from "./BotChannelsConfig";
 import { ConfigButton, ConfigDetailNavigationContext, ConfigSwitch, type ConfigDetailNavigation } from "./SettingsUi";
@@ -674,6 +675,7 @@ function GeneralSettings({
 
   return (
     <div className={styles.page}>
+      <EnterpriseAccount onSessionReloaded={onSessionReloaded} />
       <section className={styles.sectionBlock}>
         <h3 className={styles.sectionHeading}>{t("settings.chat")}</h3>
         <div className={styles.card}>

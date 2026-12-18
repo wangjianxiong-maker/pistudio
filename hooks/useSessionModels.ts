@@ -71,6 +71,8 @@ export type ModelsResponse = {
   isScoped?: boolean;
   /** The asked folder is gone and the list came from the repo its worktree branched from (#1891). */
   missingCwd?: string;
+  /** A signed-in company account overrides the default model for new chats. */
+  managedDefaultActive?: boolean;
 };
 
 // Responses warmed before the home page mounts, so the composer's first paint
@@ -181,6 +183,7 @@ export function useSessionModels(options: SessionModelsOptions) {
   const [newSessionModel, setNewSessionModel] = useState<SelectedModel | null>(() => {
     if (initialChoices?.model) return initialChoices.model;
     if (!isNew || !cachedModels) return null;
+    if (cachedModels.managedDefaultActive) return null;
     const list = cachedModels.modelList ?? [];
     const candidate = rememberedModel;
     const picked = candidate && list.some((model) =>
@@ -436,7 +439,7 @@ export function useSessionModels(options: SessionModelsOptions) {
       // intentionally selected unscoped model.
       // Only a deliberate pick may bypass enabledModels via the "all" list.
       const current = newSessionModelOverrideRef.current;
-      const candidate = current ?? rememberedModel;
+      const candidate = current ?? (d.managedDefaultActive ? null : rememberedModel);
       const picked = candidate && (
         (current && current !== rememberedModel && (nextModelList.length === 0 || d.isScoped))
         || nextModelList.some((m) => m.provider === candidate.provider && m.id === candidate.modelId)

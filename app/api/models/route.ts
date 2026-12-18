@@ -16,6 +16,7 @@ import { llamaCppExtension } from "@/lib/pi-sdk-internals";
 import { providerDisplayNames, rememberProviderModels, withDeferredProviderModels } from "@/lib/deferred-provider-models";
 import { inferRemovedWorktree } from "@/lib/worktree";
 import { cwdMissingBody } from "@/lib/missing-cwd";
+import { enterpriseManagedDefault } from "@/lib/enterprise-identity";
 
 export const dynamic = "force-dynamic";
 
@@ -144,7 +145,13 @@ export async function GET(req: Request) {
   try {
     const cacheKey = scopeAll ? `${cwd}#all` : cwd;
     const data = await loadModelsWithCache(cacheKey, () => loadModels(cwd, scopeAll));
-    return Response.json(missingCwd ? { ...data, missingCwd } : data);
+    const managed = scopeAll ? null : enterpriseManagedDefault();
+    const managedActive = Boolean(managed && data.modelList.some((model) =>
+      model.provider === managed.provider && model.id === managed.modelId));
+    const responseData = managedActive && managed
+      ? { ...data, defaultModel: managed, managedDefaultActive: true }
+      : data;
+    return Response.json(missingCwd ? { ...responseData, missingCwd } : responseData);
   } catch {
     const data = withSafeModelLoadFailure(EMPTY_MODELS);
     return Response.json(missingCwd ? { ...data, missingCwd } : data);

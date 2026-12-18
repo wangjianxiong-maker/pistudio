@@ -3750,3 +3750,101 @@ select.mcp-add-input {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+/* iWork enterprise account (Settings › General) */
+.enterprise-account {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 24px;
+}
+.enterprise-account-heading {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+}
+.enterprise-account-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--bg-panel);
+}
+.enterprise-account-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.enterprise-account-info {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.enterprise-account-name {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+.enterprise-account-name span {
+  font-weight: 400;
+  color: var(--text-muted);
+}
+.enterprise-account-meta {
+  font-size: 12px;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+.enterprise-account-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.enterprise-account-btn {
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.enterprise-account-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+.enterprise-account-btn.is-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+.enterprise-account-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.enterprise-account-select {
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 12.5px;
+}
+.enterprise-account-link {
+  margin-left: 8px;
+  color: var(--accent);
+}
+.enterprise-account-notice {
+  font-size: 12px;
+  color: var(--success);
+}
+.enterprise-account-error {
+  font-size: 12px;
+  color: var(--danger);
+}
