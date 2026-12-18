@@ -1,6 +1,8 @@
 import { remoteCatalog, remoteIcon, extractRemotePlugin, unavailableReason } from "./remote-plugins";
+import { parseFrontmatter } from "./frontmatter";
 import { cp } from "node:fs/promises";
 import {
+  normalizePluginMcpServerConfig,
   normalizePluginProjectCwd,
   pluginMcpEntryFingerprint,
   pluginServerConfig,
@@ -17,7 +19,7 @@ import {
   verifyProjectPluginBoundary,
   writeWorkspacePluginOverrides,
 } from "./plugin-display-catalog";
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
@@ -55,13 +57,19 @@ export type ClaudePluginSourceSpec =
   | { type: "remote"; id: string }
   | { type: "local"; path: string }
   | { type: "zip"; url: string; subdir?: string }
-  | { type: "git"; url: string; subdir?: string; ref?: string };
+  | { type: "git"; url: string; subdir?: string; ref?: string }
+  | { type: "skillhub"; slug: string };
 
 export interface ClaudePluginResourceSummary {
   hasUi?: boolean;
   skills: string[];
   commands: string[];
   mcpServers: string[];
+}
+
+export interface ClaudePluginResourceItem {
+  name: string;
+  description: string;
 }
 
 export interface InstalledClaudePlugin {
@@ -87,6 +95,8 @@ export interface InstalledClaudePlugin {
   hasWorkspaceOverride?: boolean;
   installedAt: string;
   resources: ClaudePluginResourceSummary;
+  /** Skill and command descriptions read from the plugin's own files, for the detail page. */
+  resourceDetails?: { skills: ClaudePluginResourceItem[]; commands: ClaudePluginResourceItem[] };
   registeredMcpNames: string[];
   registeredMcpFingerprints?: Record<string, string>;
   scope?: ClaudePluginScope;
@@ -138,6 +148,71 @@ const MANIFEST_CANDIDATES = [
   [".zcode-plugin", "plugin.json"],
   [".uwork-plugin", "plugin.json"],
 ] as const;
+
+export interface ClaudePluginOwnership {
+  id: string;
+  name: string;
+  description: string;
+  icon?: string;
+  installPath: string;
+  enabled: boolean;
+  mcpServerNames: string[];
+}
+
+/**
+ * The installed plugins and how they are enabled for a folder, for Settings
+ * pages that label plugin-provided MCP servers, skills and Pi packages.
+ */
+export function readClaudePluginOwnership(options: {
+  agentDir?: string;
+  cwd?: string | null;
+  allowedRoots?: Set<string>;
+} = {}): ClaudePluginOwnership[] {
+  const agentDir = options.agentDir ?? getAgentDir();
+  const cwd = typeof options.cwd === "string" && options.cwd.trim() ? options.cwd.trim() : null;
+  let plugins: InstalledClaudePlugin[];
+  try {
+    plugins = resolveScopedPlugins({
+      cwd,
+      agentDir,
+      configScope: cwd ? "workspace" : "user",
+      allowedRoots: options.allowedRoots,
+    }).effectiveInstalled;
+  } catch {
+    plugins = readRegistry(agentDir);
+  }
+  return plugins.map((plugin) => ({
+    id: plugin.id,
+    name: plugin.displayName || plugin.name || plugin.id,
+    description: plugin.description || "",
+    ...(plugin.icon
+      ? { icon: plugin.icon.startsWith("/plugin-icons/") ? remoteIcon(plugin.id) : plugin.icon }
+      : {}),
+    installPath: plugin.installPath,
+    enabled: plugin.enabled,
+    mcpServerNames: plugin.registeredMcpNames ?? [],
+  }));
+}
+
+/** The plugin whose installed folder holds `filePath`, when there is one. */
+export function claudePluginOwnerOfPath(
+  filePath: string,
+  owners: readonly ClaudePluginOwnership[],
+): ClaudePluginOwnership | undefined {
+  const resolved = path.resolve(filePath);
+  let owner: ClaudePluginOwnership | undefined;
+  let bestLength = -1;
+  for (const candidate of owners) {
+    const root = path.resolve(candidate.installPath);
+    const relative = path.relative(root, resolved);
+    if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) continue;
+    if (root.length > bestLength) {
+      owner = candidate;
+      bestLength = root.length;
+    }
+  }
+  return owner;
+}
 
 export function claudePluginsRoot(agentDir = getAgentDir()): string {
   return globalPluginsRoot(agentDir);
@@ -388,7 +463,11 @@ function collectMcpServers(
       if (cfg && typeof cfg === "object" && !Array.isArray(cfg)) {
         const entry = cfg as Record<string, unknown>;
         if (typeof entry.command === "string" || typeof entry.url === "string") {
-          result[name] = replacePluginRootVars(entry, rootPathForVars) as Record<string, unknown>;
+          result[name] = normalizePluginMcpServerConfig(
+            replacePluginRootVars(entry, rootPathForVars) as Record<string, unknown>,
+            pluginDir,
+            rootPathForVars,
+          );
         }
       }
     }
@@ -697,6 +776,105 @@ export function discoverMarketplacePlugins(home = homedir(), installed: Installe
   };
 }
 
+function frontmatterSummary(filePath: string): { name?: string; description: string } {
+  try {
+    const text = readFileSync(filePath, "utf8").slice(0, 256 * 1024);
+    const { data, rest } = parseFrontmatter(text);
+    const rawName = typeof data?.name === "string" ? data.name.trim() : "";
+    const rawDescription = typeof data?.description === "string" ? data.description.trim() : "";
+    if (rawDescription) return { ...(rawName ? { name: rawName } : {}), description: rawDescription };
+    const paragraph = rest
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .find((line) => line && !line.startsWith("#"));
+    return { ...(rawName ? { name: rawName } : {}), description: paragraph ? paragraph.slice(0, 240) : "" };
+  } catch {
+    return { description: "" };
+  }
+}
+
+function markdownFiles(root: string): string[] {
+  const files: string[] = [];
+  try {
+    const stats = statSync(root);
+    if (stats.isDirectory()) {
+      for (const entry of readdirSync(root, { withFileTypes: true })) {
+        if (entry.isFile() && entry.name.endsWith(".md")) files.push(path.join(root, entry.name));
+      }
+    } else if (stats.isFile() && root.endsWith(".md")) {
+      files.push(root);
+    }
+  } catch {
+    // Ignore unreadable resource folders.
+  }
+  return files;
+}
+
+function pluginResourceDetails(installPath: string, manifest: Record<string, unknown> | null): {
+  skills: ClaudePluginResourceItem[];
+  commands: ClaudePluginResourceItem[];
+} {
+  const skills: ClaudePluginResourceItem[] = [];
+  const seenSkills = new Set<string>();
+  for (const rel of collectSkillEntries(installPath, manifest).paths) {
+    const root = path.join(installPath, rel);
+    const candidates: string[] = [];
+    try {
+      const stats = statSync(root);
+      if (stats.isDirectory()) {
+        const direct = path.join(root, "SKILL.md");
+        if (existsSync(direct)) candidates.push(direct);
+        else {
+          for (const entry of readdirSync(root, { withFileTypes: true })) {
+            if (!entry.isDirectory()) continue;
+            const file = path.join(root, entry.name, "SKILL.md");
+            if (existsSync(file)) candidates.push(file);
+          }
+        }
+      } else if (stats.isFile()) {
+        candidates.push(root);
+      }
+    } catch {
+      continue;
+    }
+    for (const file of candidates) {
+      const summary = frontmatterSummary(file);
+      const name = summary.name || path.basename(path.dirname(file));
+      if (!name || seenSkills.has(name)) continue;
+      seenSkills.add(name);
+      skills.push({ name, description: summary.description });
+    }
+  }
+  const commands: ClaudePluginResourceItem[] = [];
+  const seenCommands = new Set<string>();
+  for (const rel of collectCommandEntries(installPath, manifest).paths) {
+    for (const file of markdownFiles(path.join(installPath, rel))) {
+      const summary = frontmatterSummary(file);
+      const name = path.basename(file, ".md");
+      if (!name || seenCommands.has(name)) continue;
+      seenCommands.add(name);
+      commands.push({ name, description: summary.description });
+    }
+  }
+  return { skills, commands };
+}
+
+const pluginDetailsCache = new Map<string, { skills: ClaudePluginResourceItem[]; commands: ClaudePluginResourceItem[] }>();
+
+function withPluginResourceDetails(plugin: InstalledClaudePlugin): InstalledClaudePlugin {
+  if (plugin.resourceDetails) return plugin;
+  if (!existsSync(plugin.installPath)) return plugin;
+  const key = `${plugin.installPath}\0${plugin.version}\0${plugin.resources.skills.length}\0${plugin.resources.commands.length}`;
+  let details = pluginDetailsCache.get(key);
+  if (!details) {
+    const manifest = readPluginManifest(plugin.installPath);
+    details = pluginResourceDetails(plugin.installPath, manifest);
+    if (pluginDetailsCache.size >= 64) pluginDetailsCache.delete(pluginDetailsCache.keys().next().value as string);
+    pluginDetailsCache.set(key, details);
+  }
+  return { ...plugin, resourceDetails: details };
+}
+
 export function listClaudePluginsOverview(
   agentDir = getAgentDir(),
   home = homedir(),
@@ -712,7 +890,7 @@ export function listClaudePluginsOverview(
   });
   const { entries, marketplaces } = discoverMarketplacePlugins(home, resolved.effectiveInstalled);
   return {
-    installed: resolved.effectiveInstalled,
+    installed: resolved.effectiveInstalled.map(withPluginResourceDetails),
     configScope,
     cwd: trimmedCwd ? normalizePluginProjectCwd(trimmedCwd) : null,
     marketplace: entries,
@@ -736,14 +914,17 @@ export async function listAllPluginsOverview(
     configScope,
     allowedRoots: options.allowedRoots,
   });
-  const installed = resolved.effectiveInstalled.map(plugin => ({
-    ...plugin,
-    icon: plugin.icon?.startsWith("/plugin-icons/") ? remoteIcon(plugin.id) : plugin.icon,
-    resources: {
-      ...plugin.resources,
-      hasUi: plugin.resources.mcpServers.length > 0 && Boolean(readPluginManifest(plugin.installPath)?.ui),
-    },
-  }));
+  const installed = resolved.effectiveInstalled.map((raw) => {
+    const plugin = withPluginResourceDetails(raw);
+    return {
+      ...plugin,
+      icon: plugin.icon?.startsWith("/plugin-icons/") ? remoteIcon(plugin.id) : plugin.icon,
+      resources: {
+        ...plugin.resources,
+        hasUi: plugin.resources.mcpServers.length > 0 && Boolean(readPluginManifest(plugin.installPath)?.ui),
+      },
+    };
+  });
   const overview: ClaudePluginsOverview = {
     installed, configScope, cwd: trimmedCwd ? normalizePluginProjectCwd(trimmedCwd) : null,
     marketplace: [], marketplaces: [],
@@ -829,6 +1010,158 @@ async function extractZipToTemp(zipFilePath: string, tempRoot: string, preferred
   return locateExtractedPluginRoot(extractDir, preferredSubdir);
 }
 
+/**
+ * A SkillHub expert-package zip (downloaded from skillhub.cn) holds
+ * manifest.json, skillsets/<slug>.md and one nested zip per skill under
+ * skills/<slug>.zip. Expand those into plugin skill folders so the regular
+ * plugin installer can take it.
+ */
+function expandSkillHubExpertPackage(sourceDir: string): { slug?: string; displayName?: string; summary?: string } | null {
+  const manifest = readJsonSafe(path.join(sourceDir, "manifest.json"));
+  if (!manifest || manifest.type !== "skillhub-expert-package") return null;
+  const skillsRoot = path.join(sourceDir, "skills");
+  const zipRoot = path.join(sourceDir, ".skillhub-nested");
+  const entries = Array.isArray(manifest.skills)
+    ? manifest.skills.filter((item): item is { slug: string; namespace?: string | null } =>
+        Boolean(item) && typeof (item as { slug?: unknown }).slug === "string")
+    : [];
+  if (entries.length > 0) {
+    mkdirSync(skillsRoot, { recursive: true });
+    mkdirSync(zipRoot, { recursive: true });
+    for (const [index, entry] of entries.entries()) {
+      const slug = entry.slug;
+      const nestedZip = path.join(skillsRoot, `${slug}.zip`);
+      if (!existsSync(nestedZip)) continue;
+      const target = path.join(skillsRoot, slug);
+      if (!existsSync(path.join(target, "SKILL.md"))) {
+        mkdirSync(target, { recursive: true });
+        const movedZip = path.join(zipRoot, `${index}-${slug}.zip`);
+        renameSync(nestedZip, movedZip);
+        execFileSync("unzip", ["-q", "-o", movedZip, "-d", target], { timeout: 60_000 });
+        if (!existsSync(path.join(target, "SKILL.md"))) {
+          const dirs = readdirSync(target, { withFileTypes: true }).filter((item) => item.isDirectory());
+          if (dirs.length === 1 && existsSync(path.join(target, dirs[0].name, "SKILL.md"))) {
+            const inner = path.join(target, dirs[0].name);
+            for (const item of readdirSync(inner)) {
+              renameSync(path.join(inner, item), path.join(target, item));
+            }
+            rmSync(inner, { recursive: true, force: true });
+          }
+        }
+      } else {
+        rmSync(nestedZip, { recursive: true, force: true });
+      }
+    }
+    rmSync(zipRoot, { recursive: true, force: true });
+  }
+  if (!existsSync(path.join(sourceDir, ".claude-plugin", "plugin.json")) && !existsSync(path.join(sourceDir, ".zcode-plugin", "plugin.json"))) {
+    const manifestDir = path.join(sourceDir, ".claude-plugin");
+    mkdirSync(manifestDir, { recursive: true });
+    writeFileSync(path.join(manifestDir, "plugin.json"), JSON.stringify({
+      name: typeof manifest.slug === "string" && manifest.slug ? manifest.slug : "skillhub-expert-package",
+      displayName: typeof manifest.displayName === "string" ? manifest.displayName : undefined,
+      version: "1.0.0",
+      description: typeof manifest.summary === "string" ? manifest.summary : "",
+      author: { name: "SkillHub" },
+      skills: "skills",
+    }, null, 2));
+  }
+  return {
+    ...(typeof manifest.slug === "string" && manifest.slug ? { slug: manifest.slug } : {}),
+    ...(typeof manifest.displayName === "string" ? { displayName: manifest.displayName } : {}),
+    ...(typeof manifest.summary === "string" ? { summary: manifest.summary } : {}),
+  };
+}
+
+function parseSkillHubSlug(raw: string): string {
+  const trimmed = raw.trim();
+  const fromUrl = trimmed.match(/skillhub\.cn\/skillspackage\/([a-zA-Z0-9._-]+)/i);
+  const slug = fromUrl?.[1] ?? (/^[a-zA-Z0-9._-]+$/.test(trimmed) ? trimmed : "");
+  if (!slug) throw refusal("请输入 SkillHub 专家包链接或标识", 400);
+  return slug;
+}
+
+async function downloadSkillHubPack(rawSlug: string, destDir: string): Promise<{
+  slug: string;
+  displayName?: string;
+  summary?: string;
+  iconUrl?: string;
+  scene?: string;
+}> {
+  const slug = parseSkillHubSlug(rawSlug);
+  const detailUrl = `https://api.skillhub.cn/api/v1/skillsets/${encodeURIComponent(slug)}`;
+  let detailRes: Response;
+  try {
+    detailRes = await fetch(detailUrl, { signal: AbortSignal.timeout(30_000) });
+  } catch (error) {
+    throw refusal(`无法访问 SkillHub：${errorMessage(error)}`, 400);
+  }
+  if (!detailRes.ok) throw refusal(`读取 SkillHub 专家包失败（HTTP ${detailRes.status}）`, 400);
+  const detail = await detailRes.json() as {
+    slug?: string;
+    displayName?: string;
+    summary?: string;
+    iconUrl?: string;
+    scene?: string;
+    skills?: Array<{ slug?: string; namespace?: string | null }>;
+  };
+  const skills = (detail.skills ?? []).filter((item): item is { slug: string; namespace?: string | null } =>
+    typeof item?.slug === "string" && item.slug.length > 0);
+  if (skills.length === 0) throw refusal("该 SkillHub 专家包没有可安装的技能", 400);
+  mkdirSync(path.join(destDir, "skills"), { recursive: true });
+  const zipDir = path.join(destDir, ".skillhub-zips");
+  mkdirSync(zipDir, { recursive: true });
+  for (const [index, skill] of skills.entries()) {
+    const params = new URLSearchParams({ slug: skill.slug });
+    if (typeof skill.namespace === "string" && skill.namespace) params.set("namespace", skill.namespace);
+    const downloadUrl = `https://api.skillhub.cn/api/v1/download?${params.toString()}`;
+    let response: Response;
+    try {
+      response = await fetch(downloadUrl, { signal: AbortSignal.timeout(60_000) });
+    } catch (error) {
+      throw refusal(`下载 SkillHub 技能「${skill.slug}」失败：${errorMessage(error)}`, 400);
+    }
+    if (!response.ok) throw refusal(`下载 SkillHub 技能「${skill.slug}」失败（HTTP ${response.status}）`, 400);
+    const zipFile = path.join(zipDir, `${index}-${skill.slug}.zip`);
+    writeFileSync(zipFile, Buffer.from(await response.arrayBuffer()));
+    const target = path.join(destDir, "skills", skill.slug);
+    mkdirSync(target, { recursive: true });
+    try {
+      await execFileAsync("unzip", ["-q", "-o", zipFile, "-d", target], { timeout: 60_000 });
+    } catch (error) {
+      throw refusal(`解压 SkillHub 技能「${skill.slug}」失败：${errorMessage(error)}`, 400);
+    }
+    if (!existsSync(path.join(target, "SKILL.md"))) {
+      const dirs = readdirSync(target, { withFileTypes: true }).filter((entry) => entry.isDirectory());
+      if (dirs.length === 1 && existsSync(path.join(target, dirs[0].name, "SKILL.md"))) {
+        const inner = path.join(target, dirs[0].name);
+        for (const entry of readdirSync(inner)) {
+          renameSync(path.join(inner, entry), path.join(target, entry));
+        }
+        rmSync(inner, { recursive: true, force: true });
+      }
+    }
+  }
+  rmSync(zipDir, { recursive: true, force: true });
+  const manifestDir = path.join(destDir, ".claude-plugin");
+  mkdirSync(manifestDir, { recursive: true });
+  writeFileSync(path.join(manifestDir, "plugin.json"), JSON.stringify({
+    name: slug,
+    displayName: detail.displayName || slug,
+    version: "1.0.0",
+    description: detail.summary || "",
+    author: { name: "SkillHub" },
+    skills: "skills",
+  }, null, 2));
+  return {
+    slug,
+    displayName: detail.displayName,
+    summary: detail.summary,
+    iconUrl: detail.iconUrl,
+    scene: detail.scene,
+  };
+}
+
 export async function installClaudePlugin(
   input: InstallClaudePluginInput,
   agentDir = getAgentDir(),
@@ -873,6 +1206,24 @@ export async function installClaudePlugin(
       writeFileSync(zipFile, buf);
       sourceDir = await extractZipToTemp(zipFile, tempDir, input.source.subdir);
       sourceLabel = zipUrl;
+    } else if (input.source.type === "skillhub") {
+      tempDir = mkdtempSync(path.join(tmpdir(), "pi-claude-skillhub-"));
+      const info = await downloadSkillHubPack(input.source.slug, tempDir);
+      sourceDir = tempDir;
+      sourceLabel = `skillhub:${info.slug}`;
+      input = {
+        ...input,
+        id: info.slug,
+        name: info.slug,
+        displayName: info.displayName || info.slug,
+        description: info.summary || "",
+        author: "SkillHub",
+        category: info.scene || "imported",
+        marketplace: "skillhub",
+        icon: info.iconUrl,
+        version: "1.0.0",
+        source: input.source,
+      };
     } else {
       let gitUrl = input.source.url.trim();
       if (!gitUrl) throw refusal("请输入 Git 仓库地址或 owner/repo", 400);
@@ -895,6 +1246,21 @@ export async function installClaudePlugin(
       sourceLabel = input.source.subdir ? `${gitUrl}#${input.source.subdir}` : gitUrl;
     }
 
+    if ((input.source.type === "zip" || (input.source.type === "local" && tempDir)) && tempDir) {
+      const pack = expandSkillHubExpertPackage(sourceDir);
+      if (pack) {
+        sourceLabel = `skillhub:${pack.slug ?? path.basename(sourceDir)}`;
+        input = {
+          ...input,
+          ...(pack.slug ? { id: pack.slug, name: pack.slug } : {}),
+          displayName: pack.displayName || input.displayName,
+          description: pack.summary || input.description,
+          author: "SkillHub",
+          marketplace: "skillhub",
+          version: "1.0.0",
+        };
+      }
+    }
     const manifest = readPluginManifest(sourceDir);
     const hasSkills = existsSync(path.join(sourceDir, "skills"));
     const hasCommands = existsSync(path.join(sourceDir, "commands"));
@@ -916,6 +1282,9 @@ export async function installClaudePlugin(
       const previous = registry.find((p) => p.id === id);
       if (!previous && input.source.type === "remote" && existsSync(installPath)) {
         throw refusal("已有同名插件目录，请先检查本地文件", 409);
+      }
+      if (previous && input.source.type === "skillhub" && previous.sourceLabel === sourceLabel && existsSync(previous.installPath)) {
+        return previous;
       }
       if (previous && input.source.type === "remote") {
         if (previous.sourceLabel === sourceLabel && existsSync(previous.installPath)) return previous;
@@ -1094,9 +1463,10 @@ function isMcpEntryOwnedByPlugin(
   agentDir: string,
 ): boolean {
   if (!isRecord(existingEntry)) return false;
-  const existingFp = pluginMcpEntryFingerprint(existingEntry);
+  const normalizedExisting = normalizePluginMcpServerConfig(existingEntry, plugin.installPath, plugin.installPath);
+  const existingFp = pluginMcpEntryFingerprint(normalizedExisting);
   const storedFp = plugin.registeredMcpFingerprints?.[name];
-  if (storedFp) return existingFp === storedFp;
+  if (storedFp) return existingFp === storedFp || pluginMcpEntryFingerprint(existingEntry) === storedFp;
 
   // Legacy global record without stored fingerprints: verify against installed manifest.
   if (existsSync(plugin.installPath)) {
@@ -1111,6 +1481,90 @@ function isMcpEntryOwnedByPlugin(
   }
   const serialized = JSON.stringify(existingEntry);
   return serialized.includes(plugin.installPath);
+}
+
+function withPreservedMcpSwitches(
+  next: Record<string, unknown>,
+  existing: Record<string, unknown>,
+): Record<string, unknown> {
+  const merged = { ...next };
+  for (const key of ["enabled", "exposure", "toolExposure"]) {
+    if (Object.hasOwn(existing, key)) merged[key] = existing[key];
+  }
+  return merged;
+}
+
+/**
+ * Older imports of ZCode's bundled plugins wrote ZCode's desktop host command
+ * (`ZCode Helper zcode.cjs __zcode-plugin-host …`) into `mcp.json`. Rewrite
+ * those owned entries to run the plugin's own server entry with Node. Runs
+ * when the plugin list is read; a no-op once the entries are current.
+ */
+const reconciledMcpRoots = new Set<string>();
+
+export async function reconcilePluginMcpCommands(agentDir = getAgentDir()): Promise<void> {
+  const target = resolveGlobalWritableTarget(agentDir);
+  if (reconciledMcpRoots.has(target.queueKey)) return;
+  await serializeByKey(PLUGIN_WRITE_QUEUE_KEY, target.queueKey, async () => {
+    if (reconciledMcpRoots.has(target.queueKey)) return;
+    const registry = readRegistry(agentDir);
+    const desired: Array<{ name: string; config: Record<string, unknown>; plugin: InstalledClaudePlugin }> = [];
+    for (const plugin of registry) {
+      if (!plugin.registeredMcpNames?.length || !existsSync(plugin.installPath)) continue;
+      const manifest = readPluginManifest(plugin.installPath);
+      const mcpServers = collectMcpServers(plugin.installPath, manifest, plugin.installPath);
+      for (const [serverKey, serverConfig] of Object.entries(mcpServers)) {
+        const name = pluginServerName(plugin.id, serverKey);
+        if (!plugin.registeredMcpNames.includes(name)) continue;
+        desired.push({
+          name,
+          config: pluginServerConfig(serverConfig, agentDir, plugin.id, plugin.projectCwd),
+          plugin,
+        });
+      }
+    }
+    if (desired.length === 0) {
+      reconciledMcpRoots.add(target.queueKey);
+      return;
+    }
+    try {
+      await editMcpConfigFile(target.mcpTarget, ({ servers }) => {
+        if (!servers) return { changed: false, value: undefined };
+        let changed = false;
+        for (const { name, config, plugin } of desired) {
+          const existing = servers[name];
+          if (!isRecord(existing)) continue;
+          if (pluginMcpEntryFingerprint(existing) === pluginMcpEntryFingerprint(config)) continue;
+          if (!isMcpEntryOwnedByPlugin(name, existing, plugin, agentDir)) continue;
+          servers[name] = withPreservedMcpSwitches(config, existing);
+          changed = true;
+        }
+        return { changed, value: undefined };
+      });
+    } catch {
+      // A locked or unreadable file keeps the old entries; a later read retries.
+      return;
+    }
+    let registryChanged = false;
+    const nextRegistry = registry.map((plugin) => {
+      const owned = desired.filter((entry) => entry.plugin.id === plugin.id);
+      if (!owned.length || !plugin.registeredMcpFingerprints) return plugin;
+      const nextFp = { ...plugin.registeredMcpFingerprints };
+      let localChanged = false;
+      for (const entry of owned) {
+        const fingerprint = pluginMcpEntryFingerprint(entry.config);
+        if (nextFp[entry.name] !== undefined && nextFp[entry.name] !== fingerprint) {
+          nextFp[entry.name] = fingerprint;
+          localChanged = true;
+        }
+      }
+      if (!localChanged) return plugin;
+      registryChanged = true;
+      return { ...plugin, registeredMcpFingerprints: nextFp };
+    });
+    if (registryChanged) writeScopedRegistry(target.rootDir, nextRegistry);
+    reconciledMcpRoots.add(target.queueKey);
+  });
 }
 
 async function rollbackMcpSnapshot(

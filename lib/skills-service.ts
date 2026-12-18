@@ -2,7 +2,12 @@ import { DefaultResourceLoader, getAgentDir } from "@earendil-works/pi-coding-ag
 import type { SkillInfo, SkillsResponse } from "@/lib/api-types";
 import { annotateSkillsWithInstallInfo } from "@/lib/skill-lock";
 import { getProjectTrustStatus, projectTrustReloadOptions } from "@/lib/project-trust";
-import { createClaudePluginResourceOverrides, getWorkspaceAdditionalPluginResourcePaths } from "@/lib/claude-plugins";
+import {
+  claudePluginOwnerOfPath,
+  createClaudePluginResourceOverrides,
+  getWorkspaceAdditionalPluginResourcePaths,
+  readClaudePluginOwnership,
+} from "@/lib/claude-plugins";
 
 export async function loadGlobalSkillsWithInstallInfo(): Promise<SkillsResponse> {
   const agentDir = getAgentDir();
@@ -16,8 +21,24 @@ export async function loadGlobalSkillsWithInstallInfo(): Promise<SkillsResponse>
   const userSkills = (skills as SkillInfo[]).filter(
     (skill) => skill.sourceInfo?.scope !== "project" && skill.sourceInfo?.source !== "project",
   );
+  const annotated = annotateSkillsWithInstallInfo(userSkills, { cwd: agentDir, agentDir });
+  const owners = readClaudePluginOwnership({ agentDir });
   return {
-    skills: annotateSkillsWithInstallInfo(userSkills, { cwd: agentDir, agentDir }),
+    skills: annotated.map((skill) => {
+      const owner = claudePluginOwnerOfPath(skill.filePath, owners);
+      return owner
+        ? {
+            ...skill,
+            plugin: {
+              id: owner.id,
+              name: owner.name,
+              enabled: owner.enabled,
+              ...(owner.description ? { description: owner.description } : {}),
+              ...(owner.icon ? { icon: owner.icon } : {}),
+            },
+          }
+        : skill;
+    }),
     diagnostics,
     projectResourcesLoaded: false,
   };
@@ -39,8 +60,24 @@ export async function loadSkillsWithInstallInfo(cwd: string): Promise<SkillsResp
   });
   await loader.reload(projectTrustReloadOptions(cwd, agentDir));
   const { skills, diagnostics } = loader.getSkills();
+  const annotated = annotateSkillsWithInstallInfo(skills as SkillInfo[], { cwd, agentDir });
+  const owners = readClaudePluginOwnership({ agentDir, cwd });
   return {
-    skills: annotateSkillsWithInstallInfo(skills as SkillInfo[], { cwd, agentDir }),
+    skills: annotated.map((skill) => {
+      const owner = claudePluginOwnerOfPath(skill.filePath, owners);
+      return owner
+        ? {
+            ...skill,
+            plugin: {
+              id: owner.id,
+              name: owner.name,
+              enabled: owner.enabled,
+              ...(owner.description ? { description: owner.description } : {}),
+              ...(owner.icon ? { icon: owner.icon } : {}),
+            },
+          }
+        : skill;
+    }),
     diagnostics,
     projectResourcesLoaded: getProjectTrustStatus(cwd, agentDir).trusted,
   };

@@ -97,18 +97,20 @@ html.dark,
   --bg-subtle: rgba(255,255,255,0.04);
 }
 
-/* iWork Light (aligned with macOS iWork vibrancy: #ece8f0 shell/sidebar, #f5f5f5 canvas, #ffffff input) */
+/* iWork light: match the macOS vibrancy composite visible against the current desktop (#f3e9f3). */
 html[data-theme="iwork"],
 [data-theme="iwork"] {
   color-scheme: light;
   --bg: #f5f5f5;
-  --bg-panel: #ece8f0;
+  --bg-panel: #f0f0f0;
+  --sidebar-bg: #f3e9f3;
   --bg-hover: rgba(13, 13, 13, 0.05);
-  --bg-selected: rgba(13, 13, 13, 0.08);
+  --bg-selected: rgba(13, 13, 13, 0.05);
   --border: rgba(13, 13, 13, 0.10);
+  --input-border-hover: rgba(13, 13, 13, 0.15);
   --text: #262626;
   --text-muted: #595959;
-  --text-dim: #737373;
+  --text-dim: #626262;
   --accent: #0d0d0d;
   --accent-hover: #262626;
   --accent-contrast: #ffffff;
@@ -117,21 +119,24 @@ html[data-theme="iwork"],
   --assistant-bg: #f5f5f5;
   --tool-bg: #ffffff;
   --input-bg: #ffffff;
+  --archive-confirm-bg: #e03131;
   --bg-subtle: rgba(13, 13, 13, 0.03);
 }
 
-/* iWork Dark (aligned with UWork .theme-zai-dark: #171717 shell/sidebar, #0f0f0f canvas, #2b2b2b input) */
+/* iWork Dark (aligned with UWork .theme-zai-dark: #161616 sidebar, #171717 shell, #0f0f0f canvas, #2b2b2b input) */
 html[data-theme="iwork-dark"],
 [data-theme="iwork-dark"] {
   color-scheme: dark;
   --bg: #0f0f0f;
   --bg-panel: #171717;
+  --sidebar-bg: #161616;
   --bg-hover: rgba(255, 255, 255, 0.06);
   --bg-selected: rgba(255, 255, 255, 0.10);
   --border: rgba(255, 255, 255, 0.10);
+  --input-border-hover: rgba(255, 255, 255, 0.15);
   --text: #e5e5e5;
   --text-muted: #a3a3a3;
-  --text-dim: #8a8a8a;
+  --text-dim: #969696;
   --accent: #ffffff;
   --accent-hover: #e5e5e5;
   --accent-contrast: #0f0f0f;
@@ -139,229 +144,8 @@ html[data-theme="iwork-dark"],
   --assistant-bg: #0f0f0f;
   --tool-bg: #202020;
   --input-bg: #2b2b2b;
+  --archive-confirm-bg: #ff5c5c;
   --bg-subtle: rgba(255, 255, 255, 0.05);
-}
-
-[data-theme="mist"] {
-  color-scheme: light;
-  --bg: #f4f8f7;
-  --bg-panel: #e9f0ee;
-  --bg-hover: #e0eae7;
-  --bg-selected: #d7e4df;
-  --border: #afc4ba;
-  --text: #202e2b;
-  --text-muted: #455f56;
-  --text-dim: #52685f;
-  --accent: #1e6559;
-  --accent-hover: #174f46;
-  --accent-contrast: #ffffff;
-  --user-bg: #e0efeb;
-  --assistant-bg: #f4f8f7;
-  --tool-bg: #ecf3f0;
-  --bg-subtle: rgba(24,65,50,0.04);
-}
-
-[data-theme="rose"] {
-  color-scheme: light;
-  --bg: #fcf7f8;
-  --bg-panel: #f3edef;
-  --bg-hover: #eee3e7;
-  --bg-selected: #e8dce1;
-  --border: #cdb5bf;
-  --text: #34282e;
-  --text-muted: #65505a;
-  --text-dim: #705b65;
-  --accent: #914360;
-  --accent-hover: #76324d;
-  --accent-contrast: #ffffff;
-  --user-bg: #f3e4eb;
-  --assistant-bg: #fcf7f8;
-  --tool-bg: #f7eef2;
-  --bg-subtle: rgba(89,39,62,0.04);
-}
-
-html[data-theme="pine"],
-[data-theme="pine"] {
-  color-scheme: dark;
-  --bg: #19201f;
-  --bg-panel: #212b28;
-  --bg-hover: #2b3632;
-  --bg-selected: #35433c;
-  --border: #4a5f52;
-  --text: #e6ede8;
-  --text-muted: #c3d0c6;
-  --text-dim: #afc2b5;
-  --accent: #acccb7;
-  --accent-hover: #d0e2d3;
-  --accent-contrast: #182b20;
-  --user-bg: #25382f;
-  --assistant-bg: #19201f;
-  --tool-bg: #222d29;
-  --bg-subtle: rgba(210,236,219,0.04);
-}
-
-[data-theme="sand"] {
-  color-scheme: light;
-  --bg: #faf6ee;
-  --bg-panel: #f1ebdf;
-  --bg-hover: #ebe3d4;
-  --bg-selected: #e4dac8;
-  --border: #cdbfa6;
-  --text: #2e2a22;
-  --text-muted: #5c5243;
-  --text-dim: #665b4b;
-  --accent: #7a4f10;
-  --accent-hover: #613f0b;
-  --accent-contrast: #ffffff;
-  --user-bg: #f2e8d5;
-  --assistant-bg: #faf6ee;
-  --tool-bg: #f5efe4;
-  --bg-subtle: rgba(92,70,30,0.04);
-}
-
-html[data-theme="slate"],
-[data-theme="slate"] {
-  color-scheme: dark;
-  --bg: #161b26;
-  --bg-panel: #1d2331;
-  --bg-hover: #262d3d;
-  --bg-selected: #2f3749;
-  --border: #435069;
-  --text: #e3e8f2;
-  --text-muted: #bcc5d6;
-  --text-dim: #a7b1c5;
-  --accent: #8ccfe0;
-  --accent-hover: #b3e2ec;
-  --accent-contrast: #0f2229;
-  --user-bg: #232c3f;
-  --assistant-bg: #161b26;
-  --tool-bg: #1b2130;
-  --bg-subtle: rgba(200,215,245,0.04);
-}
-
-html[data-theme="dusk"],
-[data-theme="dusk"] {
-  color-scheme: dark;
-  --bg: #1e1a24;
-  --bg-panel: #26212e;
-  --bg-hover: #302a39;
-  --bg-selected: #3a3345;
-  --border: #54496a;
-  --text: #ebe6f0;
-  --text-muted: #c9c0d4;
-  --text-dim: #b5abc3;
-  --accent: #cdb4f0;
-  --accent-hover: #e0d0f7;
-  --accent-contrast: #261a38;
-  --user-bg: #2e2638;
-  --assistant-bg: #1e1a24;
-  --tool-bg: #241f2b;
-  --bg-subtle: rgba(225,210,245,0.04);
-}
-
-[data-theme="lilac"] {
-  color-scheme: light;
-  --bg: #f8f6fc;
-  --bg-panel: #efebf6;
-  --bg-hover: #e8e2f2;
-  --bg-selected: #e0d8ed;
-  --border: #c4b8d8;
-  --text: #2b2635;
-  --text-muted: #574d68;
-  --text-dim: #625873;
-  --accent: #6a43a8;
-  --accent-hover: #56348c;
-  --accent-contrast: #ffffff;
-  --user-bg: #ece4f7;
-  --assistant-bg: #f8f6fc;
-  --tool-bg: #f3eff9;
-  --bg-subtle: rgba(60,30,110,0.04);
-}
-
-html[data-theme="ember"],
-[data-theme="ember"] {
-  color-scheme: dark;
-  --bg: #1f1a16;
-  --bg-panel: #28211c;
-  --bg-hover: #322a23;
-  --bg-selected: #3d332b;
-  --border: #5a4a3d;
-  --text: #ede4da;
-  --text-muted: #cfc0b0;
-  --text-dim: #bba996;
-  --accent: #e8b27a;
-  --accent-hover: #f2cba0;
-  --accent-contrast: #2b1a0c;
-  --user-bg: #33291f;
-  --assistant-bg: #1f1a16;
-  --tool-bg: #251f1a;
-  --bg-subtle: rgba(245,220,190,0.04);
-}
-
-/* High contrast: every text token reaches WCAG AAA (7:1) on every surface. */
-[data-theme="contrast-light"] {
-  color-scheme: light;
-  --bg: #ffffff;
-  --bg-panel: #f3f3f3;
-  --bg-hover: #e6e6e6;
-  --bg-selected: #d9d9d9;
-  --border: #5c5c5c;
-  --text: #000000;
-  --text-muted: #1f1f1f;
-  --text-dim: #2e2e2e;
-  --accent: #0034a0;
-  --accent-hover: #002678;
-  --accent-contrast: #ffffff;
-  --user-bg: #eaf0ff;
-  --assistant-bg: #ffffff;
-  --tool-bg: #f7f7f7;
-  --bg-subtle: rgba(0,0,0,0.05);
-}
-
-html[data-theme="contrast-dark"],
-[data-theme="contrast-dark"] {
-  color-scheme: dark;
-  --bg: #000000;
-  --bg-panel: #0f0f0f;
-  --bg-hover: #1f1f1f;
-  --bg-selected: #2e2e2e;
-  --border: #a3a3a3;
-  --text: #ffffff;
-  --text-muted: #ebebeb;
-  --text-dim: #d6d6d6;
-  --accent: #ffd60a;
-  --accent-hover: #ffe566;
-  --accent-contrast: #000000;
-  --user-bg: #1a1a1a;
-  --assistant-bg: #000000;
-  --tool-bg: #0d0d0d;
-  --bg-subtle: rgba(255,255,255,0.06);
-}
-
-/* Zenburn's own colors (Jani Nurminen's low-contrast scheme); dim text lifted for WCAG AA. */
-html[data-theme="zenburn"],
-[data-theme="zenburn"] {
-  color-scheme: dark;
-  --bg: #3f3f3f;
-  --bg-panel: #383838;
-  --bg-hover: #474747;
-  --bg-selected: #4f4f4f;
-  --border: #6f6f6f;
-  --text: #dcdccc;
-  --text-muted: #cfcfbf;
-  --text-dim: #c6c6b6;
-  --accent: #f0dfaf;
-  --accent-hover: #f8eccb;
-  --accent-contrast: #3f3f3f;
-  --user-bg: #4a4a42;
-  --assistant-bg: #3f3f3f;
-  --tool-bg: #3a3a3a;
-  --bg-subtle: rgba(220,220,204,0.04);
-  /* Its red+2, green+3 and orange: the dark themes' red falls under AA on a removed
-     diff line here, on a background lighter than theirs. */
-  --danger: #ecb3b3;
-  --success: #afd8af;
-  --warning: #dfaf8f;
 }
 
 /* WebKit reports dvh/innerHeight without the status-bar strip for installed
@@ -3045,19 +2829,46 @@ span.token.table {
 /* UWork-style inset shell tokens: sidebar sits on the panel canvas while
    the chat and right preview panels float as rounded cards with a drag gap. */
 :root {
-  --workspace-shell-inset: 6px;
+  --workspace-shell-inset: 4px;
   --workspace-panel-radius: 12px;
   --workspace-panel-gap: 6px;
   --panel-motion: 420ms cubic-bezier(.32, 0, .18, 1);
 }
 
 .app-shell-root {
-  background: var(--bg-panel);
+  background: var(--custom-sidebar, var(--theme-panel));
 }
 
-html[data-theme="iwork"] .app-shell-root,
-html[data-theme="iwork"] .uwork-sidebar {
-  background: linear-gradient(180deg, #eee8ef 0%, #ebe8f0 100%);
+/* Settings retains the default palette while users preview workspace colors. */
+.sidebar-container, .uwork-sidebar, .uwork-sidebar-footer {
+  --bg-panel: var(--custom-sidebar, var(--theme-panel));
+  --text: var(--custom-sidebar-ink, var(--theme-text));
+  --text-muted: var(--custom-sidebar-ink, var(--theme-muted));
+  --text-dim: var(--custom-sidebar-ink, var(--theme-dim));
+  color: var(--text);
+}
+.workspace-stage {
+  --bg: var(--custom-workspace, var(--theme-canvas));
+  --text: var(--custom-workspace-ink, var(--theme-text));
+  --text-muted: var(--custom-workspace-ink, var(--theme-muted));
+  --text-dim: var(--custom-workspace-ink, var(--theme-dim));
+  color: var(--text);
+}
+.uwork-composer-card {
+  border: 1px solid var(--border);
+  --input-bg: var(--custom-input, var(--theme-input));
+  --text: var(--custom-input-ink, var(--theme-text));
+  --text-muted: var(--custom-input-ink, var(--theme-muted));
+  --text-dim: var(--custom-input-ink, var(--theme-dim));
+  color: var(--text);
+}
+.app-shell-root {
+  --theme-panel: var(--sidebar-bg, var(--bg-panel));
+  --theme-text: var(--text);
+  --theme-muted: var(--text-muted);
+  --theme-dim: var(--text-dim);
+  --theme-canvas: var(--bg);
+  --theme-input: var(--input-bg, var(--bg));
 }
 
 .workspace-stage {
@@ -3076,7 +2887,7 @@ html[data-theme="iwork"] .uwork-sidebar {
   background: var(--bg);
 }
 
-/* Keep the panel border as the idle separator; this element only expands the hit target. */
+/* Keep the resize handle transparent until hover or keyboard focus. */
 .panel-resize-handle {
   position: relative;
   z-index: 220;
@@ -3173,37 +2984,33 @@ html[data-theme="iwork"] .uwork-sidebar {
   .workspace-stage.workspace-stage-sidebar-closed {
     padding-left: var(--workspace-shell-inset);
   }
-  /* No outline: the card's color sets it off from the sidebar. */
   .workspace-chat-frame {
+    border: 1px solid var(--border);
     border-radius: var(--workspace-panel-radius);
-    border: 0;
   }
 }
 
-/* Wide desktop file panel: extend to the viewport while retaining the chat inset. */
+/* Both desktop panels share the same inset and rounded frame. */
 @media (min-width: 960px) {
   .right-panel-container {
     overflow: hidden;
-    --panel-outset: calc(-1 * var(--workspace-shell-inset));
-    margin: var(--panel-outset) var(--panel-outset) var(--panel-outset) 0;
+    border-radius: var(--workspace-panel-radius);
     transition: width var(--panel-motion), min-width var(--panel-motion);
     flex-shrink: 0;
   }
   .right-panel-container.right-panel-open {
+    border: 1px solid var(--border);
     width: var(--right-panel-width, 50%);
     min-width: 300px;
-    box-shadow: -1px 0 var(--border);
   }
   .right-panel-container.right-panel-closed {
-    margin-left: var(--workspace-shell-inset);
     width: 0;
     min-width: 0;
-    border: none !important;
   }
   /* keep inner content at fixed width so it doesn't reflow during animation */
   .right-panel-container > * {
-    width: var(--right-panel-width, 50%);
-    min-width: 300px;
+    width: calc(var(--right-panel-width, 50%) - 2px);
+    min-width: 298px;
   }
   .right-panel-container.right-panel-resizing,
   .right-panel-container.right-panel-resizing > * {
@@ -3259,6 +3066,8 @@ html[data-theme="iwork"] .uwork-sidebar {
     position: fixed;
     inset: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left);
     margin: 0;
+    border: 0;
+    border-radius: 0;
     z-index: 250;
     width: auto;
     min-width: 0;
@@ -3471,10 +3280,13 @@ html[data-theme="iwork"] .uwork-sidebar {
   color: var(--text);
 }
 
+.uwork-composer-card:is(:hover, :focus-within) {
+  border-color: var(--input-border-hover, var(--border));
+}
+
 .uwork-composer-surface {
   border-radius: 16px;
   background: color-mix(in srgb, var(--text) 3.5%, var(--bg));
-  box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.04), 0 8px 10px -6px rgba(0, 0, 0, 0.03);
 }
 
 .uwork-composer-context-header {
@@ -3487,15 +3299,6 @@ html[data-theme="iwork"] .uwork-sidebar {
 .uwork-composer-context-header .new-session-context {
   margin: 0;
   min-height: 26px;
-}
-
-.uwork-composer-card:hover {
-  border-color: color-mix(in srgb, var(--border) 82%, transparent) !important;
-}
-
-.uwork-composer-card:focus-within {
-  border-color: color-mix(in srgb, var(--border) 82%, transparent) !important;
-  box-shadow: none !important;
 }
 
 .uwork-send-btn:hover:not(:disabled) {
@@ -3903,6 +3706,7 @@ html[data-theme="iwork"] .uwork-sidebar {
 
 /* UWork-style right side pane tab strip, overview popover & Open New Tab launcher */
 .uwork-right-tabbar {
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 50%, transparent);
   display: flex;
   align-items: center;
   flex-shrink: 0;
@@ -3912,7 +3716,6 @@ html[data-theme="iwork"] .uwork-sidebar {
   padding-right: 6px;
   gap: 2px;
   background: var(--bg);
-  border-bottom: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
 }
 
 .uwork-side-tab {
@@ -4558,13 +4361,7 @@ html[data-theme="iwork"] .uwork-sidebar {
 }
 
 [data-theme="dark"],
-[data-theme="iwork-dark"],
-[data-theme="pine"],
-[data-theme="dusk"],
-[data-theme="ember"],
-[data-theme="slate"],
-[data-theme="contrast-dark"],
-[data-theme="zenburn"] {
+[data-theme="iwork-dark"] {
   --mention-plugin-fg: #efc58f;
   --mention-skill-fg: #bda5e6;
   --mention-command-fg: #b5c0cc;
@@ -7654,13 +7451,7 @@ button.uwork-process-row:hover .uwork-process-label {
 }
 
 [data-theme="dark"] .uwork-hover-tooltip,
-[data-theme="iwork-dark"] .uwork-hover-tooltip,
-[data-theme="pine"] .uwork-hover-tooltip,
-[data-theme="dusk"] .uwork-hover-tooltip,
-[data-theme="ember"] .uwork-hover-tooltip,
-[data-theme="slate"] .uwork-hover-tooltip,
-[data-theme="contrast-dark"] .uwork-hover-tooltip,
-[data-theme="zenburn"] .uwork-hover-tooltip {
+[data-theme="iwork-dark"] .uwork-hover-tooltip {
   background: #2b2b2b;
   color: #f8f8f8;
   border: 1px solid var(--border);
@@ -7668,24 +7459,12 @@ button.uwork-process-row:hover .uwork-process-label {
 }
 
 [data-theme="dark"] .uwork-hover-tooltip-title,
-[data-theme="iwork-dark"] .uwork-hover-tooltip-title,
-[data-theme="pine"] .uwork-hover-tooltip-title,
-[data-theme="dusk"] .uwork-hover-tooltip-title,
-[data-theme="ember"] .uwork-hover-tooltip-title,
-[data-theme="slate"] .uwork-hover-tooltip-title,
-[data-theme="contrast-dark"] .uwork-hover-tooltip-title,
-[data-theme="zenburn"] .uwork-hover-tooltip-title {
+[data-theme="iwork-dark"] .uwork-hover-tooltip-title {
   color: #f8f8f8;
 }
 
 [data-theme="dark"] .uwork-hover-tooltip-desc,
-[data-theme="iwork-dark"] .uwork-hover-tooltip-desc,
-[data-theme="pine"] .uwork-hover-tooltip-desc,
-[data-theme="dusk"] .uwork-hover-tooltip-desc,
-[data-theme="ember"] .uwork-hover-tooltip-desc,
-[data-theme="slate"] .uwork-hover-tooltip-desc,
-[data-theme="contrast-dark"] .uwork-hover-tooltip-desc,
-[data-theme="zenburn"] .uwork-hover-tooltip-desc {
+[data-theme="iwork-dark"] .uwork-hover-tooltip-desc {
   color: rgba(248, 248, 248, 0.65);
 }
 
@@ -7696,146 +7475,6 @@ button.uwork-process-row:hover .uwork-process-label {
   to {
     opacity: 1;
   }
-}
-
-/* ZCode ProjectIdentityHoverCard & TaskRowIdentityHoverCard */
-.uwork-hover-card {
-  position: fixed;
-  z-index: 2000;
-  width: 320px;
-  max-width: calc(100vw - 16px);
-  border-radius: 12px;
-  border: 1px solid var(--border);
-  background: var(--bg);
-  color: var(--text);
-  font-size: 13px;
-  line-height: 1.5;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.12);
-  user-select: text;
-  -webkit-user-select: text;
-  transition: opacity 0.08s ease-out;
-}
-
-.uwork-hover-card::before {
-  content: "";
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: -8px;
-  width: 8px;
-}
-
-.uwork-hover-card-body {
-  padding: 12px;
-  max-height: calc(100vh - 24px);
-  overflow-y: auto;
-}
-
-.uwork-hover-card-project-header {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding-bottom: 10px;
-  border-bottom: 1px solid var(--border);
-}
-
-.uwork-hover-card-project-title {
-  font-size: 13.5px;
-  font-weight: 500;
-  color: var(--text);
-  word-break: break-word;
-}
-
-.uwork-hover-card-dl {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: 8px 12px;
-  margin: 10px 0 0;
-}
-
-.uwork-hover-card-dt {
-  font-size: 12.5px;
-  color: var(--text-dim);
-  white-space: nowrap;
-}
-
-.uwork-hover-card-dd {
-  margin: 0;
-  min-width: 0;
-  font-family: var(--font-mono);
-  font-size: 12px;
-  color: var(--text);
-  word-break: break-all;
-}
-
-.uwork-hover-card-task-head {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-}
-
-.uwork-hover-card-task-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  margin-top: 2px;
-  flex: none;
-  color: var(--text);
-}
-
-.uwork-hover-card-task-ws {
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
-  gap: 3px;
-  min-width: 0;
-}
-
-.uwork-hover-card-task-ws-name {
-  font-size: 13.5px;
-  font-weight: 500;
-  color: var(--text);
-  word-break: break-word;
-  overflow-wrap: anywhere;
-}
-
-.uwork-hover-card-task-path {
-  font-size: 12px;
-  color: var(--text-dim);
-  word-break: break-word;
-  overflow-wrap: anywhere;
-}
-
-.uwork-hover-card-task-rows {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  margin-top: 12px;
-}
-
-.uwork-hover-card-task-meta {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
-  color: var(--text);
-  min-width: 0;
-}
-
-.uwork-hover-card-task-meta svg {
-  flex: none;
-  color: var(--text-muted);
-}
-
-.uwork-hover-card-task-meta.is-divided {
-  padding-top: 10px;
-  border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
-}
-
-.uwork-hover-card-branch {
-  min-width: 0;
-  word-break: break-word;
-  overflow-wrap: anywhere;
 }
 
 /* ============================================================================
@@ -8510,4 +8149,143 @@ button.uwork-process-row:hover .uwork-process-chevron {
   .sidebar-overlay-backdrop, .right-panel-overlay-backdrop {
     transition: none !important;
   }
+}
+
+/* Plugin detail as an expert suite (iWork / QwenWork style) */
+.iwork-expert-enabled-label {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-dim);
+}
+.iwork-expert-enabled-label.is-on {
+  color: var(--success);
+}
+.iwork-expert-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: var(--bg-subtle);
+}
+.iwork-expert-stats > div {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  text-align: center;
+  min-width: 0;
+}
+.iwork-expert-stats strong {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+.iwork-expert-stats span {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.iwork-expert-tabs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 10px;
+}
+.iwork-expert-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.iwork-expert-tab:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+.iwork-expert-tab.is-active {
+  background: var(--bg-selected);
+  color: var(--text);
+}
+.iwork-expert-tab span {
+  font-size: 12px;
+  color: var(--text-dim);
+  font-weight: 400;
+}
+.iwork-expert-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 20px;
+}
+.iwork-expert-item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 4px;
+  min-width: 0;
+}
+.iwork-expert-item-info {
+  min-width: 0;
+  flex: 1;
+}
+.iwork-expert-item-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.iwork-expert-item-desc {
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.iwork-expert-use {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  flex: none;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.iwork-expert-use:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text);
+  border-color: var(--text-muted);
+}
+.iwork-expert-use:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.iwork-expert-manage {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.iwork-expert-footer {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 6px;
 }

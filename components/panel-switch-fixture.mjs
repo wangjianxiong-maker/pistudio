@@ -17,6 +17,7 @@ export function mountPanelSwitch(context) {
     lastRightContext: { current: { owner: owner(), sessionKey: context.sessionKey } },
     restoreLeft() {}, restoreRight() {},
     pendingProjectFiles: null, pendingFileOpen: {}, pendingPanelConnect: {}, pendingPanelPlugin: {},
+    OPENING_PANEL_TAB_ID: "__uwork_opening__", openingPanelRef: { current: null }, pendingNewSessionPlugin: { current: null },
     deletedPanel: {}, parkedPanels: { current: new Map() }, fileWorkspaceStatesRef: { current: new Map() },
     fileWorkspaceGenerationRef: { current: 0 }, agentTabs: [], terminalTabs: [], pluginTabs: [],
     rightPanelExpanded: false, rightFilesTabOpen: false, panelTabOrder: [], recentClosedTabs: [],

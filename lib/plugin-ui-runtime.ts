@@ -4,7 +4,11 @@ import path from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import type { ClaudePluginScope } from "./claude-plugins";
 import { isValidPluginId, resolveScopedPlugins } from "./plugin-display-catalog";
-import { normalizePluginProjectCwd, pluginDataDir as resolveScopedPluginDataDir } from "./plugin-mcp-config";
+import {
+  normalizePluginMcpServerConfig,
+  normalizePluginProjectCwd,
+  pluginDataDir as resolveScopedPluginDataDir,
+} from "./plugin-mcp-config";
 import { isExistingPathWithinRoots } from "./path-security";
 import { refusal } from "./errors";
 
@@ -170,20 +174,34 @@ function resolvePluginMcpServer(
     ...userConfigDefaults,
   };
 
-  const command = rawCommand === "node" ? process.execPath : interpolateTemplate(rawCommand, vars);
-  const args = Array.isArray(spec.args)
-    ? spec.args
-        .filter((a): a is string => typeof a === "string")
-        .map((a) => interpolateTemplate(a, vars))
+  const interpolated: Record<string, unknown> = {
+    ...spec,
+    command: interpolateTemplate(rawCommand, vars),
+    args: Array.isArray(spec.args)
+      ? spec.args.filter((a): a is string => typeof a === "string").map((a) => interpolateTemplate(a, vars))
+      : undefined,
+    env: spec.env && typeof spec.env === "object" && !Array.isArray(spec.env)
+      ? Object.fromEntries(
+        Object.entries(spec.env as Record<string, unknown>)
+          .filter((entry): entry is [string, string] => typeof entry[1] === "string")
+          .map(([k, v]) => [k, interpolateTemplate(v, vars)]),
+      )
+      : undefined,
+  };
+  const normalized = normalizePluginMcpServerConfig(interpolated, pluginDir, pluginDir);
+  const normalizedCommand = typeof normalized.command === "string" ? normalized.command : rawCommand;
+  const command = normalizedCommand === "node" ? process.execPath : normalizedCommand;
+  const args = Array.isArray(normalized.args)
+    ? normalized.args.filter((a): a is string => typeof a === "string")
     : [];
   const resolvedCwd = typeof spec.cwd === "string" && spec.cwd.trim()
     ? interpolateTemplate(spec.cwd.trim(), vars) || cwd
     : cwd;
 
   const env: Record<string, string> = {};
-  if (spec.env && typeof spec.env === "object" && !Array.isArray(spec.env)) {
-    for (const [k, v] of Object.entries(spec.env as Record<string, unknown>)) {
-      if (typeof v === "string") env[k] = interpolateTemplate(v, vars);
+  if (normalized.env && typeof normalized.env === "object" && !Array.isArray(normalized.env)) {
+    for (const [k, v] of Object.entries(normalized.env as Record<string, unknown>)) {
+      if (typeof v === "string") env[k] = v;
     }
   }
 

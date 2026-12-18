@@ -6,7 +6,7 @@ import type { SessionInfo } from "@/lib/types";
 import { listSessionFamilies, type SessionFamily, isHiddenRelation } from "@/lib/session-family";
 import { clearDraft } from "@/lib/draft-store";
 import { dispatchSessionRowContextMenu } from "@/lib/session-row-context-menu";
-import { newSessionDeepLink, sessionDeepLink } from "@/lib/session-links";
+import { sessionDeepLink } from "@/lib/session-links";
 import { cancelHoverPrefetch, prefetchSessionView, prefetchSessionViewOnHover, selectWhenSessionViewReady } from "@/lib/session-view-prefetch";
 import { getProjectActivity, getRecentProjects } from "@/lib/project-groups";
 import { workspaceKeyOf } from "@/lib/workspace-memory";
@@ -15,17 +15,19 @@ import {
   buildArchiveRows,
   buildSessionTree,
   effectiveGroupExpansion,
-  familiesToArchive,
-  familiesToDelete,
   familyIds,
   forgetKeptOpenGroups,
   forgetShownMoreOfFolded,
+  familiesToArchiveProject,
+  GROUP_VISIBLE_LIMIT,
+  SHOW_MORE_STEP,
   isFamilyArchived,
   isGroupExpanded,
   keepOutgoingGroupOpen,
   locateSessionRow,
   nextProjectKeysToRecord,
   PINNED_MORE_KEY,
+  projectNameOf,
   SIDEBAR_ROW_HEIGHTS,
   showLessFamilies,
   showMoreFamilies,
@@ -41,6 +43,7 @@ import {
   loadArchiveCollapsed,
   loadFilesCollapsed,
   loadGroupExpansion,
+  loadHiddenProjects,
   loadListMode,
   loadPinnedCollapsed,
   loadRecentCollapsed,
@@ -49,6 +52,7 @@ import {
   saveArchiveCollapsed,
   saveFilesCollapsed,
   saveGroupExpansion,
+  saveHiddenProjects,
   saveListMode,
   savePinnedCollapsed,
   saveRecentCollapsed,
@@ -69,7 +73,6 @@ import {
   archiveGroupMenuItems,
   archiveMenuItems,
   groupMenuItems,
-  projectDeleteQuestion,
   sessionMenuItems,
   uploadMenuItems,
   type ArchiveDeleteScope,
@@ -117,13 +120,14 @@ import {
 import { isPageAttended, subscribePageAttention } from "@/lib/user-attention";
 import { useFilesPlacement } from "@/hooks/useFilesPlacement";
 import { useI18n } from "@/hooks/useI18n";
-import { formatRelativeTime, formatShortRelativeTime } from "@/lib/i18n/format";
+import { formatShortRelativeTime } from "@/lib/i18n/format";
 import { useIsMobile, useTouchRows } from "@/hooks/useIsMobile";
 import { useResizablePanel } from "@/hooks/useResizablePanel";
 import { useScrollbarVisibility } from "@/hooks/useScrollbarVisibility";
 import { useSessionUiState } from "@/hooks/useSessionUiState";
 import { archiveViewState, filesFoldState, useSidebarMotion } from "@/hooks/useSidebarMotion";
 import { UWorkProjectCreateDialog } from "./UWorkProjectCreateDialog";
+import { ProjectEditDialog } from "./SidebarDialogs";
 import { UWorkSearchDialog } from "./UWorkSearchDialog";
 import { FileExplorer, type FileExplorerHandle, type FileExplorerToast } from "./FileExplorer";
 import { PiStudioTitle } from "./PiStudioTitle";
@@ -162,6 +166,7 @@ import {
   RefreshIcon,
   RestoreIcon,
   SearchIcon,
+  TaskSearchIcon,
   TerminalIcon,
   TrashIcon,
   UploadIcon,
@@ -346,19 +351,38 @@ type SessionRow = Extract<SidebarRow, { kind: "session" }>;
  */
 type SidebarMenuState =
   | { kind: "row"; row: SessionRow; anchor: SidebarMenuAnchor; opener: HTMLElement | null }
-  | { kind: "group"; project: SidebarProject; olderCount: number; allCount: number; anchor: SidebarMenuAnchor; opener: HTMLElement; askDelete?: boolean }
+  | { kind: "group"; project: SidebarProject; archivableCount: number; anchor: SidebarMenuAnchor; opener: HTMLElement }
   | { kind: "archive-group"; project: SidebarProject; anchor: SidebarMenuAnchor; opener: HTMLElement; askDelete?: boolean }
   | { kind: "archive"; anchor: SidebarMenuAnchor; opener: HTMLElement; askDelete?: ArchiveDeleteScope }
   /** The files' Upload key: files, or a folder with its subfolders. */
   | { kind: "upload"; anchor: SidebarMenuAnchor; opener: HTMLElement };
 
-/** "Archive sessions older than 7 days" in a project's menu. */
-const ARCHIVE_OLDER_THAN_MS = 7 * 24 * 60 * 60 * 1000;
 /** The archive bar's "Delete archived over 30 days ago", by archive time. */
 const ARCHIVED_DELETE_AFTER_MS = 30 * 24 * 60 * 60 * 1000;
 const TOAST_TITLE_MAX = 28;
-const PROJECT_PREVIEW_LIMIT = 5;
-const TASK_PREVIEW_LIMIT = 5;
+
+function SidebarPaging({ total, visible, onChange }: {
+  total: number;
+  visible: number;
+  onChange: (limit: number) => void;
+}) {
+  const { t } = useI18n();
+  if (total <= GROUP_VISIBLE_LIMIT) return null;
+  return (
+    <div className="uwork-list-paging">
+      {visible < total && (
+        <button type="button" className="uwork-tasks-more" onClick={() => onChange(visible + SHOW_MORE_STEP)}>
+          {t("sidebar.showMore")}
+        </button>
+      )}
+      {visible > GROUP_VISIBLE_LIMIT && (
+        <button type="button" className="uwork-tasks-more" onClick={() => onChange(GROUP_VISIBLE_LIMIT)}>
+          {t("sidebar.showLess")}
+        </button>
+      )}
+    </div>
+  );
+}
 
 /**
  * The files section below the sessions (the desktop's default layout). Its
@@ -620,8 +644,8 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
   const [pinnedCollapsed, setPinnedCollapsed] = useState(false);
   const [projectsSectionOpen, setProjectsSectionOpen] = useState(true);
   const [tasksSectionOpen, setTasksSectionOpen] = useState(true);
-  const [projectsShowAll, setProjectsShowAll] = useState(false);
-  const [tasksShowAll, setTasksShowAll] = useState(false);
+  const [projectLimit, setProjectLimit] = useState(GROUP_VISIBLE_LIMIT);
+  const [taskLimit, setTaskLimit] = useState(GROUP_VISIBLE_LIMIT);
   const [commandSearchOpen, setCommandSearchOpen] = useState(false);
   const [viewMenuOpen, setViewMenuOpen] = useState(false);
   const viewMenuRef = useRef<HTMLDivElement>(null);
@@ -683,6 +707,9 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
   // Row states that must survive virtualization live here, not in the rows.
   const [renamingRootId, setRenamingRootId] = useState<string | null>(null);
   const [renamingProjectKey, setRenamingProjectKey] = useState<string | null>(null);
+  const [editingProject, setEditingProject] = useState<SidebarProject | null>(null);
+  const [archiveConfirm, setArchiveConfirm] = useState<{ kind: "project"; projectKey: string } | { kind: "family"; familyId: string } | null>(null);
+  const [hiddenProjectKeys, setHiddenProjectKeys] = useState<string[]>([]);
   const [confirmDeleteRootId, setConfirmDeleteRootId] = useState<string | null>(null);
   const [menu, setMenu] = useState<SidebarMenuState | null>(null);
   // A row the main tree should scroll to (a fork's new row); see
@@ -788,6 +815,16 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     snapshot: snapshotUiState,
     noteRevision: noteUiRevision,
   } = useSessionUiState();
+
+  const revealHiddenProject = useCallback((key: string) => {
+    setHiddenProjectKeys((current) => {
+      if (!current.includes(key)) return current;
+      const next = current.filter((item) => item !== key);
+      saveHiddenProjects(next);
+      return next;
+    });
+  }, []);
+
 
   // The session list and who runs (hooks/useSessionCatalog.ts).
   const {
@@ -941,6 +978,8 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     if (tab !== "sessions") setSidebarTab(tab);
     const groups = loadGroupExpansion();
     if (Object.keys(groups).length > 0) setGroupExpansion(groups);
+    const hidden = loadHiddenProjects();
+    if (hidden.length > 0) setHiddenProjectKeys(hidden);
     if (loadPinnedCollapsed()) setPinnedCollapsed(true);
     if (loadListMode() === "recent") setListMode("recent");
     const recentFolds = loadRecentCollapsed();
@@ -1256,8 +1295,9 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
   // project without sessions keeps its server key, as in startNewSessionIn.
   const handleFilesPick = useCallback((target: NewSessionTarget) => {
     rememberProject(target);
+    if (target.projectKey) revealHiddenProject(target.projectKey);
     setSelectedCwd(target.cwd);
-  }, [rememberProject]);
+  }, [rememberProject, revealHiddenProject]);
 
   // Clicking a session moves the effective cwd to that session's worktree.
   // Done on the click path (not via the selectedCwd prop sync) so it also
@@ -1645,6 +1685,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
   // stay as they were.
   const openArchiveView = useCallback((projectKey?: string) => {
     setMenu(null);
+    setArchiveConfirm(null);
     setArchiveView(true);
     // Search results would cover it.
     setSessionSearchOpen(false);
@@ -1753,8 +1794,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
   const archiveFamilies = useCallback((families: readonly SessionFamily[]) => {
     const archivable = families.filter((family) => !family.root.transient);
     if (archivable.length === 0) return;
-    const snapshot = snapshotUiState(archivable.map((family) => family.root.id));
-    // Archived means dealt with: its unread markers go, and Undo brings them back.
+    // Archived means dealt with: its unread markers go; restore brings them back.
     const memberIds = archivable.flatMap((family) => familyIds(family));
     const unreadBefore = memberIds.flatMap((id): Array<[string, number]> => {
       const at = unreadMarks.get(id);
@@ -1779,32 +1819,13 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
         return next;
       });
     }
-    const message = archivable.length === 1
-      ? t("sidebar.archivedToast", { title: shortTitle(sessionRowTitle(archivable[0].root), TOAST_TITLE_MAX) })
-      : t("sidebar.archivedManyToast", { count: archivable.length });
-    showToast(message, [
-      {
-        id: "undo",
-        label: t("sidebar.undo"),
-        onClick: () => {
-          for (const entries of chunkForSessionUiRequests(snapshot)) {
-            void applyUiState({ action: "restore", entries });
-          }
-          restoreUnread(unreadBefore);
-          // The toast held focus; the first family back in the tree takes it.
-          focusAfterCommit(() => familyRowButton(archivable[0].root.id));
-        },
-      },
-      { id: "view", label: t("sidebar.viewArchive"), onClick: () => openArchiveView() },
-    ]);
-  }, [applyUiState, focusAfterCommit, familyRowButton, openArchiveView, restoreUnread, showToast, snapshotUiState, t, unreadMarks, unreadSessionIds]);
+  }, [applyUiState, restoreUnread, unreadMarks, unreadSessionIds]);
 
-  // The row's archive button. A running family would come straight back, so
-  // it is not archived (the row offers no button for it either).
-  const archiveFamily = useCallback((family: SessionFamily) => {
-    if (familyIds(family).some((id) => runningSessionIds.has(id))) return;
-    archiveFamilies([family]);
-  }, [archiveFamilies, runningSessionIds]);
+  // Archive asks first; a running family is not archived (it would come straight back).
+  const requestArchiveFamily = useCallback((family: SessionFamily) => {
+    if (family.root.transient || familyIds(family).some((id) => runningSessionIds.has(id))) return;
+    setArchiveConfirm({ kind: "family", familyId: family.root.id });
+  }, [runningSessionIds]);
 
   // Out of the archive: one row's Restore, or an archive menu's Restore all
   // (in parts, as a bulk archive goes; Undo after them, in order).
@@ -2088,7 +2109,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
       case "fork": void forkFamily(row); break;
       case "mark-read": markFamilyRead(family, true); break;
       case "mark-unread": markFamilyRead(family, false); break;
-      case "archive": archiveFamily(family); break;
+      case "archive": requestArchiveFamily(family); break;
       case "unarchive": restoreFamily(family); break;
       case "delete":
         if (fromHeader) {
@@ -2190,38 +2211,73 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
   }), [allSessions, uiState, runningSessionIds, awaitingInputSessionIds, unreadSessionIds, selectedSessionId]);
 
   const handleGroupMenu = useCallback((project: SidebarProject, opener: HTMLElement) => {
-    const now = Date.now();
-    const olderCount = familiesToArchive(treeSelectionInput, project.key, ARCHIVE_OLDER_THAN_MS, now).length;
-    const allCount = familiesToArchive(treeSelectionInput, project.key, "all", now).length;
-    setMenu({ kind: "group", project, olderCount, allCount, anchor: buttonAnchor(opener, "end"), opener });
+    const archivableCount = familiesToArchiveProject(treeSelectionInput, project.key).length;
+    setMenu({ kind: "group", project, archivableCount, anchor: buttonAnchor(opener, "end"), opener });
   }, [treeSelectionInput]);
 
-  // A group menu's two archive items: the same families, by age or all of them.
-  const archiveProjectSessions = useCallback((project: SidebarProject, olderThanMs: number | "all") => {
-    const ids = familiesToArchive(treeSelectionInput, project.key, olderThanMs, Date.now());
+  const requestArchiveProject = useCallback((project: SidebarProject) => {
+    setMenu(null);
+    if (familiesToArchiveProject(treeSelectionInput, project.key).length === 0) return;
+    setArchiveConfirm({ kind: "project", projectKey: project.key });
+  }, [treeSelectionInput]);
+
+  const confirmArchive = useCallback(() => {
+    const pending = archiveConfirm;
+    setArchiveConfirm(null);
+    if (!pending) return;
+    const ids = pending.kind === "project"
+      ? familiesToArchiveProject(treeSelectionInput, pending.projectKey)
+      : [pending.familyId];
     archiveFamilies(ids.flatMap((id) => {
       const family = familyByRootId.get(id);
-      return family ? [family] : [];
+      return family && !familyIds(family).some((memberId) => runningSessionIds.has(memberId)) ? [family] : [];
     }));
-  }, [archiveFamilies, familyByRootId, treeSelectionInput]);
+  }, [archiveConfirm, archiveFamilies, familyByRootId, runningSessionIds, treeSelectionInput]);
 
-  const archiveOlderSessions = useCallback((project: SidebarProject) => {
-    archiveProjectSessions(project, ARCHIVE_OLDER_THAN_MS);
-  }, [archiveProjectSessions]);
+  const cancelArchive = useCallback(() => setArchiveConfirm(null), []);
 
-  const archiveAllSessions = useCallback((project: SidebarProject) => {
-    archiveProjectSessions(project, "all");
-  }, [archiveProjectSessions]);
+  // Inline archive confirmation stays on its row (tasks and projects). Clicking
+  // anywhere outside or pressing Escape cancels it, as iWork's task row does.
+  useEffect(() => {
+    if (!archiveConfirm) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (!(event.target instanceof Element) || !event.target.closest("[data-archive-confirming=\"true\"]")) {
+        setArchiveConfirm(null);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      setArchiveConfirm(null);
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    document.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown, true);
+      document.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [archiveConfirm]);
 
-  // A project's "Delete all sessions…" (and the archive's deletes): the menu
-  // turns into its question, focus on Cancel (the sheet's on a phone), so
-  // Enter deletes nothing; Cancel goes back to the list. Delete closes the
-  // menu and sends the families the question counts at that moment, running
-  // ones kept (the server also keeps one that started since); toasts say how
-  // it went. One run per project (or archive scope) at a time.
-  const askProjectDelete = useCallback((projectKey: string, askDelete: boolean) => {
-    setMenu((current) => (current?.kind === "group" && current.project.key === projectKey ? { ...current, askDelete } : current));
-  }, []);
+  const hideProject = useCallback((project: SidebarProject) => {
+    setMenu(null);
+    setHiddenProjectKeys((current) => {
+      if (current.includes(project.key)) return current;
+      const next = [...current, project.key];
+      saveHiddenProjects(next);
+      return next;
+    });
+    if (project.pinned) void applyUiState({ action: "pin-project", projectKey: project.key, root: project.root, pinned: false });
+    if (project.customName !== null) void applyUiState({ action: "rename-project", projectKey: project.key, name: null });
+  }, [applyUiState]);
+
+  const saveProjectEdit = useCallback((project: SidebarProject, value: string) => {
+    setEditingProject(null);
+    const name = value.trim();
+    const custom = name === "" || name === projectNameOf(project.root) ? null : name;
+    if (custom !== project.customName) void applyUiState({ action: "rename-project", projectKey: project.key, name: custom });
+    focusAfterCommit(() => groupHeaderButton(project.key));
+  }, [applyUiState, focusAfterCommit, groupHeaderButton]);
 
   const deletingRunsRef = useRef(new Set<string>());
   const deleteFamilyIds = useCallback(async (runKey: string, ids: readonly string[], focusTarget: () => HTMLElement | null) => {
@@ -2250,11 +2306,6 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
       deletingRunsRef.current.delete(runKey);
     }
   }, [focusAfterCommit, loadSessions, onSessionDeleted, showToast, t]);
-
-  const deleteAllProjectSessions = useCallback((project: SidebarProject) => {
-    const { ids } = familiesToDelete(treeSelectionInput, project.key);
-    void deleteFamilyIds(`project:${project.key}`, ids, () => groupHeaderButton(project.key));
-  }, [deleteFamilyIds, groupHeaderButton, treeSelectionInput]);
 
   // The archive's own menus: a project header's ⋯ (Restore all, Delete
   // all…) and the bar's (fold every project, Restore all, the two deletes).
@@ -2378,12 +2429,12 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
 
   // Reset on reopen so the closing animation keeps its original height.
   const resetProjects = () => {
-    setProjectsShowAll(false);
+    setProjectLimit(GROUP_VISIBLE_LIMIT);
     setAllGroupsExpanded(() => false);
     setProjectsSectionOpen(true);
   };
   const resetTasks = () => {
-    setTasksShowAll(false);
+    setTaskLimit(GROUP_VISIBLE_LIMIT);
     setTasksSectionOpen(true);
   };
   const resetTaskList = () => {
@@ -2453,19 +2504,6 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     else switchTab("files");
   }, [setFilesSectionCollapsed, stacked, switchTab]);
 
-  // "Open in Files" of another project is a deliberate project switch, the
-  // same as choosing it in the files' project list.
-  const openProjectInFiles = (project: SidebarProject) => {
-    if (!project.current) setSelectedCwd(project.root);
-    revealFiles("project-button");
-  };
-
-  const openProjectInNewTab = (project: SidebarProject) => {
-    const { cwd } = newSessionTargetForProject(project, newSessionCwd);
-    // Navigation only, synchronous in the menu action so the browser permits it.
-    window.open(newSessionDeepLink(cwd), "_blank", "noopener,noreferrer");
-  };
-
   const handleOpenOtherProject = () => {
     revealFiles("project-list");
   };
@@ -2506,7 +2544,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
   let menuTitle: string | undefined;
   let menuLabel = "";
   // Room for "Archive sessions older than 7 days · N".
-  let menuWidth: number | undefined;
+  let menuWidth: number | "auto" | undefined;
   let menuEntries: SidebarMenuEntry[] | undefined;
   let menuBody: ReactNode = null;
   if (menu?.kind === "row" && menuRow) {
@@ -2515,46 +2553,30 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     menuLabel = t("sidebar.sessionActions");
     menuEntries = sessionMenuItems(row, t, (id, shiftKey) => runSessionAction(id, row, shiftKey));
   } else if (menu?.kind === "group") {
-    // The project as the tree has it now: pinned, unpinned, renamed or moved in another window while the menu is open.
+    // The project as the tree has it now: pinned, renamed or moved in another window while the menu is open.
     const project = projectByKey.get(menu.project.key) ?? menu.project;
-    const deletable = familiesToDelete(treeSelectionInput, project.key);
     menuTitle = project.name;
     menuLabel = t("sidebar.projectActions", { name: project.name });
     menuEntries = groupMenuItems({
       project,
-      projects: model.projects,
-      groupExpansion: shownGroupExpansion,
-      olderCount: menu.olderCount,
-      allCount: menu.allCount,
-      archivedCount: archiveIndex.countByProject.get(project.key) ?? 0,
-      deletableCount: deletable.ids.length,
+      archivableCount: familiesToArchiveProject(treeSelectionInput, project.key).length,
       fileManagerLabel: fileManagerPlatformName === null ? null : fileManagerLabel,
     }, {
+      edit: () => {
+        setMenu(null);
+        setEditingProject(project);
+      },
       setPinned: (pinned) => { void applyUiState({ action: "pin-project", projectKey: project.key, root: project.root, pinned }); },
-      rename: () => startProjectRename(project),
-      resetName: () => { void applyUiState({ action: "rename-project", projectKey: project.key, name: null }); },
-      openInFiles: () => openProjectInFiles(project),
-      openInNewTab: () => openProjectInNewTab(project),
+      archive: () => requestArchiveProject(project),
       openInFileManager: () => {
+        setMenu(null);
         void openInFileManager({ cwd: project.root }).then((error) => {
           if (error) showToast(error);
         });
       },
-      move: (anchorKey, position) => moveProject(project.key, anchorKey, position),
-      setAllExpanded: setAllGroupsExpanded,
-      archiveOlder: () => archiveOlderSessions(project),
-      archiveAll: () => archiveAllSessions(project),
-      viewArchived: () => openArchiveView(project.key),
-      askDelete: () => askProjectDelete(project.key, true),
+      deleteProject: () => hideProject(project),
     }, t);
-    if (menu.askDelete) {
-      menuBody = deleteQuestionBody(
-        projectDeleteQuestion(project, deletable, t),
-        () => deleteAllProjectSessions(project),
-        () => askProjectDelete(project.key, false),
-      );
-    }
-    menuWidth = 264;
+    menuWidth = "auto";
   } else if (menu?.kind === "archive-group") {
     const project = archiveGroups.find((row) => row.project.key === menu.project.key)?.project ?? menu.project;
     const scope = { projectKey: project.key };
@@ -2625,6 +2647,10 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     renamingRootId,
     renamingProjectKey,
     confirmDeleteRootId,
+    archiveConfirmingRootId: archiveConfirm?.kind === "family" ? archiveConfirm.familyId : null,
+    archiveConfirmingProjectKey: archiveConfirm?.kind === "project" ? archiveConfirm.projectKey : null,
+    onArchiveConfirm: confirmArchive,
+    onArchiveCancel: cancelArchive,
     activeMenuRowKey,
     onSelectFamily: handleSelectFamily,
     onPrefetchFamily: handlePrefetchFamily,
@@ -2634,7 +2660,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     onShowLess: handleShowLess,
     onTogglePinned: handleTogglePinned,
     onToggleRecentSection: handleToggleRecentSection,
-    onArchiveFamily: archiveFamily,
+    onArchiveFamily: requestArchiveFamily,
     onRestoreFamily: restoreFamily,
     onTogglePinFamily: setFamilyPinned,
     onOpenRowMenu: openRowMenu,
@@ -2800,19 +2826,18 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
   }, []);
 
   const projects = useMemo(
-    () => model.projects.filter((project) => !isTempWorkspacePath(project.root)),
-    [model.projects, isTempWorkspacePath],
+    () => model.projects.filter((project) => !isTempWorkspacePath(project.root) && !hiddenProjectKeys.includes(project.key)),
+    [model.projects, isTempWorkspacePath, hiddenProjectKeys],
   );
   const canToggleProjects = projects.length > 0;
-  const hasMoreProjects = projects.length > PROJECT_PREVIEW_LIMIT;
   const shownProjects = useMemo(() => {
-    if (projectsShowAll || !hasMoreProjects) return projects;
-    const preview = projects.slice(0, PROJECT_PREVIEW_LIMIT);
+    if (projects.length <= projectLimit) return projects;
+    const preview = projects.slice(0, projectLimit);
     // Keep the active project's sessions reachable after a search or deep link.
     const current = projects.find((project) => project.current);
-    if (current && !preview.includes(current)) preview[PROJECT_PREVIEW_LIMIT - 1] = current;
+    if (current && !preview.includes(current)) preview[projectLimit - 1] = current;
     return preview;
-  }, [projects, projectsShowAll, hasMoreProjects]);
+  }, [projects, projectLimit]);
   const hasExpandedProjects = shownProjects.some((project) => isGroupExpanded(project, shownGroupExpansion));
   const visibleProjectRows = useMemo(() => {
     const shownKeys = new Set(shownProjects.map((project) => project.key));
@@ -2824,15 +2849,15 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
       if (row.kind === "group-empty" && !shownKeys.has(row.project.key)) return false;
       if (row.kind === "group-more" && !shownKeys.has(row.projectKey)) return false;
       if (row.kind === "session" && row.context === "group" && !shownKeys.has(row.project.key)) return false;
-      if (row.kind === "spacer" && row.key.startsWith("group-spacer:") && !shownKeys.has(row.key.slice("group-spacer:".length))) return false;
+      if (row.kind === "spacer" && (row.key === "top-spacer" || row.key.startsWith("group-spacer:"))) return false;
       return true;
     });
   }, [model.rows, shownProjects, listMode]);
   const projectsTreeHeight = useMemo(() => {
     const heights = SIDEBAR_ROW_HEIGHTS[treeLayout];
-    let total = 8 + (archiveView ? 34 : 0);
+    let total = archiveView ? 42 : 0;
     for (const row of archiveView ? archiveRows : visibleProjectRows) total += heights[row.kind];
-    return Math.max(total, 64);
+    return total || 64;
   }, [visibleProjectRows, treeLayout, archiveView, archiveRows]);
   const recentTaskFamilies = useMemo(() => {
     const families = listSessionFamilies(allSessions);
@@ -2849,7 +2874,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
         return new Date(b.latestModified).getTime() - new Date(a.latestModified).getTime();
       });
   }, [allSessions, uiState, runningSessionIds, isTempWorkspacePath]);
-  const visibleTaskFamilies = tasksShowAll ? recentTaskFamilies : recentTaskFamilies.slice(0, TASK_PREVIEW_LIMIT);
+  const visibleTaskFamilies = recentTaskFamilies.slice(0, taskLimit);
 
   return (
     <div
@@ -2867,13 +2892,11 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
           onCancel={cancelCustomPath}
           onCreate={(path, projectName) => {
             void commitCustomPath(path).then(() => {
+              const projectKey = workspaceKeyOf({ cwd: path });
+              revealHiddenProject(projectKey);
               const leaf = path.replace(/[\\/]+$/, "").split(/[\\/]/).filter(Boolean).pop() ?? "";
               if (projectName && projectName !== leaf) {
-                void applyUiState({
-                  action: "rename-project",
-                  projectKey: workspaceKeyOf({ cwd: path }),
-                  name: projectName,
-                });
+                void applyUiState({ action: "rename-project", projectKey, name: projectName });
               }
             });
           }}
@@ -2920,7 +2943,6 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
           >
             <MessageCirclePlusIcon size={16} className="uwork-nav-icon" />
             <span className="uwork-nav-label">新建任务</span>
-            <span className="uwork-nav-shortcut" aria-hidden="true">⌘N</span>
           </button>
           <button
             type="button"
@@ -2956,7 +2978,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
         onScrollCapture={rememberScroll}
       >
         <div className="uwork-task-list-header">
-          <button type="button" className="uwork-task-list-title" title="折叠列表" onClick={resetTaskList}>
+          <button type="button" className="uwork-task-list-title" onClick={resetTaskList}>
             任务列表
           </button>
           <button
@@ -2964,11 +2986,11 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
             type="button"
             className={`uwork-icon-btn${commandSearchOpen ? " is-active" : ""}`}
             onClick={() => setCommandSearchOpen(true)}
-            title="搜索任务与命令 (⌘K)"
-            aria-label="搜索任务与命令"
+            title="搜索"
+            aria-label="搜索"
             aria-expanded={commandSearchOpen}
           >
-            <SearchIcon size={14} />
+            <TaskSearchIcon size={14} />
           </button>
           <div ref={viewMenuRef} className="uwork-view-menu-wrap">
             <button
@@ -3156,18 +3178,15 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
                     </div>
                   )}
                 </div>
-                {listMode === "projects" && !archiveView && hasMoreProjects && (
-                  <button
-                    type="button"
-                    className="uwork-tasks-more"
-                    aria-expanded={projectsShowAll}
-                    onClick={() => {
-                      startGroupMotion(projectsShowAll ? "out" : "in");
-                      setProjectsShowAll((all) => !all);
+                {listMode === "projects" && !archiveView && (
+                  <SidebarPaging
+                    total={projects.length}
+                    visible={shownProjects.length}
+                    onChange={(limit) => {
+                      startGroupMotion(limit < projectLimit ? "out" : "in");
+                      setProjectLimit(limit);
                     }}
-                  >
-                    {projectsShowAll ? t("sidebar.showLess") : t("sidebar.showMore", { count: projects.length - PROJECT_PREVIEW_LIMIT })}
-                  </button>
+                  />
                 )}
               </div>
             </section>
@@ -3192,8 +3211,8 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
                   <button
                     type="button"
                     className="uwork-icon-btn"
-                    title="新建临时任务"
-                    aria-label="新建临时任务"
+                    title="新建任务"
+                    aria-label="新建任务"
                     onClick={handleNewSession}
                   >
                     <MessageCirclePlusIcon size={14} />
@@ -3215,24 +3234,14 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
                         const isAwaiting = ids.some((id) => awaitingInputSessionIds.has(id));
                         const isUnread = !isSelected && ids.some((id) => unreadSessionIds.has(id));
                         const isPinned = typeof uiState.sessions?.[root.id]?.pinnedAt === "number";
+                        const isArchiveConfirming = archiveConfirm?.kind === "family" && archiveConfirm.familyId === root.id;
                         const title = sessionRowTitle(root);
                         const nowDate = new Date();
-                        const details = root.detailsPending ? "…" : t("sidebar.messagesCount", { count: root.messageCount });
-                        const workspaceName = root.cwd.replace(/\\/g, "/").split("/").filter(Boolean).pop() || root.cwd;
-                        const taskHoverCard = JSON.stringify({
-                          kind: "task",
-                          title,
-                          workspaceName,
-                          path: root.cwd,
-                          lastActivity: formatRelativeTime(family.latestModified, locale, nowDate),
-                          branch: root.branch ?? null,
-                          isWorktree: Boolean(root.isWorktree),
-                          details,
-                        });
                         return (
                           <div
                             key={root.id}
-                            className={`uwork-task-row${isSelected ? " is-selected" : ""}${isPinned ? " is-pinned" : ""}`}
+                            className={`uwork-task-row${isSelected ? " is-selected" : ""}${isPinned ? " is-pinned" : ""}${isArchiveConfirming ? " is-archive-confirming" : ""}`}
+                            data-archive-confirming={isArchiveConfirming ? "true" : undefined}
                           >
                             {!root.transient && (
                               <button
@@ -3245,20 +3254,30 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
                                   setFamilyPinned(family, !isPinned);
                                 }}
                               >
-                                <PinIcon size={12} />
+                                <PinIcon size={16} />
                               </button>
                             )}
                             <button
                               type="button"
                               className="uwork-task-main"
-                              data-hover-card={taskHoverCard}
                               onClick={() => handleSelectSessionFromList(root)}
                             >
                               <SessionActivityDot running={isRunning} awaiting={isAwaiting} unread={isUnread} />
                               <span className="uwork-task-title">{title}</span>
                               <span className="uwork-task-time">{formatShortRelativeTime(family.latestModified, locale, nowDate)}</span>
                             </button>
-                            {!isRunning && !root.transient && (
+                            {!isRunning && !root.transient && (isArchiveConfirming ? (
+                              <button
+                                type="button"
+                                className="uwork-archive-confirm"
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  confirmArchive();
+                                }}
+                              >
+                                {t("sidebar.archiveConfirm")}
+                              </button>
+                            ) : (
                               <button
                                 type="button"
                                 className="uwork-task-archive-action"
@@ -3266,25 +3285,16 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
                                 title={t("sidebar.archive")}
                                 onClick={(event) => {
                                   event.stopPropagation();
-                                  archiveFamily(family);
+                                  requestArchiveFamily(family);
                                 }}
                               >
-                                <ArchiveIcon size={12} />
+                                <ArchiveIcon size={14} />
                               </button>
-                            )}
+                            ))}
                           </div>
                         );
                       })}
-                      {recentTaskFamilies.length > TASK_PREVIEW_LIMIT && (
-                        <button
-                          type="button"
-                          className="uwork-tasks-more"
-                          aria-expanded={tasksShowAll}
-                          onClick={() => setTasksShowAll((all) => !all)}
-                        >
-                          {tasksShowAll ? t("sidebar.showLess") : t("sidebar.showMore", { count: recentTaskFamilies.length - TASK_PREVIEW_LIMIT })}
-                        </button>
-                      )}
+                      <SidebarPaging total={recentTaskFamilies.length} visible={visibleTaskFamilies.length} onChange={setTaskLimit} />
                     </>
                   )}
                 </div>
@@ -3442,6 +3452,14 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
         />
       </div>
 
+      {editingProject && (
+        <ProjectEditDialog
+          name={editingProject.name}
+          root={editingProject.root}
+          onCancel={() => setEditingProject(null)}
+          onSave={(name) => saveProjectEdit(editingProject, name)}
+        />
+      )}
       <SidebarMenu
         open={menu !== null}
         anchor={menu?.anchor ?? null}

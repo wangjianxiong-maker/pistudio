@@ -1324,3 +1324,23 @@ test("a test is posted to its own route with the project only when given, and en
   assert.deepEqual(await stopped, { ok: false, error: { error: "aborted" } });
   assert.equal(callerSignal.aborted, true);
 });
+
+test("plugin-registered servers form their own group after the configured ones", () => {
+  const data = {
+    files: [file("global")],
+    servers: [
+      server({ name: "manual" }),
+      server({ name: "pdf", plugin: { id: "pdf", name: "PDF", enabled: true } }),
+      server({ name: "docs", plugin: { id: "documents", name: "文档", enabled: false } }),
+    ],
+  };
+  const groups = mcpServerGroups(data, false);
+  // A disabled plugin's server is not listed; enabled plugins get one group each, by name.
+  assert.deepEqual(groups.map((group) => [group.scope, group.plugin?.id ?? null]), [
+    ["global", null],
+    ["global", "pdf"],
+  ]);
+  assert.deepEqual(groups[0].servers.map((entry) => entry.name), ["manual"]);
+  assert.deepEqual(groups[1].servers.map((entry) => entry.name), ["pdf"]);
+  assert.equal(mcpGroupCounts(groups[1].servers).total, 1);
+});

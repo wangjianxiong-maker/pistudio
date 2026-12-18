@@ -123,8 +123,8 @@ export interface SidebarMenuProps {
    * the menu has closed.
    */
   returnFocusTo?: HTMLElement | null;
-  /** Desktop width in px. */
-  width?: number;
+  /** Desktop width in px, or "auto" to fit its content like an iWork dropdown. */
+  width?: number | "auto";
   /**
    * The files tab's project and worktree menus on a desktop: the look of the
    * dropdowns they were on main, rows divided by lines, 11px.
@@ -389,7 +389,7 @@ export interface SidebarMenuSurfaceProps {
   children?: ReactNode;
   cancelLabel: string;
   focusCancel?: boolean;
-  width?: number;
+  width?: number | "auto";
   classic?: boolean;
   footer?: ReactNode;
   surfaceRef?: Ref<HTMLDivElement>;

@@ -2803,14 +2803,12 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
               flexDirection: !compact ? "column" : stackedComposer ? "column" : "row",
               gap: !compact ? 8 : 8,
               alignItems: !compact ? "stretch" : stackedComposer ? "stretch" : "center",
-              background: "var(--input-bg, var(--bg))",
-              border: compact ? "none" : `1px solid ${bashMode ? "var(--tool-bg)" : isStreaming && (onSteer || onFollowUp)
-                ? "rgba(234,179,8,0.4)"
-                : "color-mix(in srgb, var(--border) 82%, transparent)"}`,
+              background: !compact && !bashMode && isStreaming && (onSteer || onFollowUp)
+                ? "color-mix(in srgb, #eab308 6%, var(--input-bg, var(--bg)))"
+                : "var(--input-bg, var(--bg))",
               borderRadius: compact ? 0 : 16,
               padding: compact ? 0 : isMobile ? "10px 10px 8px" : "12px 12px 8px",
-              boxShadow: compact || contextHeader ? "none" : "0 1px 2px rgba(15,23,42,0.04), 0 8px 24px -12px rgba(15,23,42,0.08)",
-              transition: "border-color 0.15s, background 0.15s, box-shadow 0.15s",
+              transition: "background-color 0.15s, border-color 0.15s",
             } as React.CSSProperties}
           >
           {!compact && editingMessageLabel && (

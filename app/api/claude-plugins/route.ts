@@ -4,6 +4,7 @@ import { hasJsonContentType, isApiRequestAllowed } from "@/lib/request-security"
 import {
   installClaudePlugin,
   listAllPluginsOverview,
+  reconcilePluginMcpCommands,
   resetClaudePluginWorkspaceOverride,
   setClaudePluginEnabled,
   uninstallClaudePlugin,
@@ -39,6 +40,7 @@ export async function GET(req: Request) {
     const url = new URL(req.url);
     const forceRefresh = url.searchParams.get("refresh") === "1";
     const { cwd, allowedRoots } = await resolveOptionalCwd(url.searchParams.get("cwd"));
+    await reconcilePluginMcpCommands();
     const configScope = parseConfigScope(
       url.searchParams.get("configScope") ?? url.searchParams.get("scope"),
       cwd ? "workspace" : "user",

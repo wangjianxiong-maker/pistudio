@@ -1,3 +1,4 @@
+import { openFullSettings } from "./open-settings.mjs";
 import assert from "node:assert/strict";
 
 /*
@@ -54,7 +55,7 @@ export async function checkFilesPlacement(page) {
   // FileExplorer's root, not the scroll box the sidebar always renders around it.
   const tree = await page.locator("#session-sidebar-panel-files .sidebar-files-scroll > *").first().elementHandle();
   const choose = async (label) => {
-    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await openFullSettings(page);
     await page.locator(".settings-section-tabs").getByRole("button", { name: "General", exact: true }).click();
     const radio = page.getByRole("radio", { name: label, exact: true });
     await radio.locator("..").click();

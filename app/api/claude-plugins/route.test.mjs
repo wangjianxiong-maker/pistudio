@@ -184,14 +184,15 @@ test("/api/claude-plugins implements ZCode user/workspace configScope, reset_ove
   assert.equal(resetBody.plugin.enabled, true);
   assert.equal(resetBody.plugin.hasWorkspaceOverride, false);
 
-  // Disabling via native /api/plugins route (global) syncs registry.json
+  // The native /api/plugins route refuses a package managed by plugin management.
   const nativeDisable = await postJson(nativePluginsRoute, "http://localhost/api/plugins", {
     action: "disable",
     scope: "global",
     source: path.join(agentDir, "claude-plugins", "route-g"),
     cwd: projectA,
   });
-  assert.equal(nativeDisable.status, 200);
+  assert.equal(nativeDisable.status, 409);
+  assert.match((await nativeDisable.json()).error, /插件管理/);
   const regAfter = JSON.parse(readFileSync(path.join(agentDir, "claude-plugins", "registry.json"), "utf8"));
-  assert.equal(regAfter.plugins.find((p) => p.id === "route-g").enabled, false);
+  assert.equal(regAfter.plugins.find((p) => p.id === "route-g").enabled, true);
 });

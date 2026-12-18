@@ -1,3 +1,4 @@
+import { openFullSettings } from "./open-settings.mjs";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { createJiti } from "jiti";
@@ -13,7 +14,8 @@ const BUTTON_TOKENS = ["accent", "accent-hover"];
 const NEUTRAL_DARK_TOKENS = ["bg", "bg-panel", "bg-hover", "bg-selected", "border", "text", "text-muted", "text-dim", "user-bg", "tool-bg"];
 
 function channels(hex) {
-  return (hex.length === 4 ? [...hex.slice(1)].map((digit) => digit + digit) : hex.slice(1).match(/../g));
+  if (hex.startsWith("rgb")) return hex.match(/[\d.]+/g).slice(0, 3).map(n => Number(n).toString(16));
+  return (hex.length === 4 ? [...hex.slice(1)].map((digit) => digit + digit) : hex.slice(1, 7).match(/../g));
 }
 
 function contrast(a, b) {
@@ -29,7 +31,7 @@ function contrast(a, b) {
 }
 
 /**
- * Settings › General's theme swatches: every palette applies, is kept across a
+ * Settings › Appearance's theme swatches: every palette applies, is kept across a
  * reload and fits its swatch on a desktop and two phone widths. The desktop run
  * also reads each palette's contrast, the system preference and the arrow keys.
  */
@@ -42,15 +44,14 @@ export async function checkThemes({ browser, base, artifacts }) {
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
     try {
-      const settings = page.getByRole("button", { name: "Settings", exact: true });
       const radio = (label) => page.getByRole("radio", { name: label, exact: true });
       // The radio itself is visually hidden: its label is what a pointer reaches.
       const pick = (label) => radio(label).locator("..").click();
       const openSettings = async () => {
         if (!desktop) await page.getByRole("button", { name: "Show sidebar", exact: true }).click();
-        await settings.click();
+        await openFullSettings(page);
         // The section tabs on a desktop, the list of sections a phone opens Settings on.
-        await page.getByRole("navigation", { name: "Settings", exact: true }).getByRole("button", { name: "General", exact: true }).click();
+        await page.getByRole("navigation", { name: "Settings", exact: true }).getByRole("button", { name: "Appearance", exact: true }).click();
         await radio("System").waitFor({ state: "attached" });
       };
       const expectTheme = async (theme) => {
@@ -74,10 +75,10 @@ export async function checkThemes({ browser, base, artifacts }) {
       // picking the checked swatch changes nothing.
       const [system, ...palettes] = themes;
       assert.equal(await radio(system.label).isChecked(), true);
-      await expectTheme("light");
+      await expectTheme("iwork");
       assert.equal(await page.evaluate(() => localStorage.getItem("pi-theme")), null);
       for (const { id, label } of [...palettes, system]) {
-        const resolved = id === "auto" ? "light" : id;
+        const resolved = id === "auto" ? "iwork" : id;
         await pick(label);
         await expectTheme(resolved);
         assert.equal(await radio(label).isChecked(), true);
@@ -89,12 +90,21 @@ export async function checkThemes({ browser, base, artifacts }) {
             return name.scrollWidth <= name.clientWidth
               && name.scrollHeight <= name.clientHeight
               && fill.getBoundingClientRect().right <= box.right
-              && getComputedStyle(fill).backgroundColor !== "rgba(0, 0, 0, 0)";
+              && (!fill.querySelector("input:checked") || getComputedStyle(fill).backgroundColor !== "rgba(0, 0, 0, 0)");
           }) && box.right <= document.documentElement.clientWidth;
         }), true, `Theme names must fit their swatches at ${width}px (${id})`);
         if (!desktop) continue;
 
         const colors = await tokens([...TEXT_TOKENS, ...BACKGROUND_TOKENS, ...BUTTON_TOKENS, "accent-contrast"]);
+        // Hover/selection are translucent overlays. Check their rendered color.
+        for (const key of BACKGROUND_TOKENS) {
+          const color = colors[key];
+          const alpha = color.startsWith("rgba") ? Number(color.match(/[\d.]+/g)[3])
+            : color.length === 9 ? parseInt(color.slice(7), 16) / 255 : 1;
+          if (alpha === 1) continue;
+          const base = channels(colors.bg);
+          colors[key] = "#" + channels(colors[key]).map((ch, i) => Math.round(parseInt(ch,16) * alpha + parseInt(base[i],16) * (1-alpha)).toString(16).padStart(2, "0")).join("");
+        }
         for (const foreground of TEXT_TOKENS) {
           for (const background of BACKGROUND_TOKENS) {
             assert.ok(contrast(colors[foreground], colors[background]) >= 4.5, `${id}: ${foreground} on ${background} must meet WCAG AA`);
@@ -113,14 +123,14 @@ export async function checkThemes({ browser, base, artifacts }) {
         // System follows the browser's scheme; a picked palette does not.
         await pick("System");
         await page.emulateMedia({ colorScheme: "dark" });
-        await expectTheme("dark");
-        await pick("Pine");
+        await expectTheme("iwork-dark");
+        await pick("Dark");
         await page.emulateMedia({ colorScheme: "light" });
-        await expectTheme("pine");
+        await expectTheme("iwork-dark");
         // The swatches are one radio group: an arrow key moves the choice.
-        await radio("Rose").focus();
-        await radio("Rose").press("ArrowRight");
-        await expectTheme("dark");
+        await radio("Light").focus();
+        await radio("Light").press("ArrowRight");
+        await expectTheme("iwork-dark");
         assert.equal(await radio("Dark").isChecked(), true);
         for (const [key, value] of Object.entries(await tokens(NEUTRAL_DARK_TOKENS))) {
           assert.equal(new Set(channels(value)).size, 1, `Dark's --${key} must stay a neutral gray`);

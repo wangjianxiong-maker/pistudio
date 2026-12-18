@@ -34,7 +34,7 @@ import { hasParentDirectorySegment, isPathWithinRoots, resolveRealRoots } from "
 import type { McpTransport, PiSdkInternals } from "./pi-sdk-internals";
 import { mayReadProjectConfigNow } from "./project-trust";
 import { cancellableDelay } from "./cancellable-delay";
-import { getPluginMcpWorkspaceOverrides } from "./claude-plugins";
+import { getPluginMcpWorkspaceOverrides, readClaudePluginOwnership } from "./claude-plugins";
 import { errorMessage } from "./errors";
 import { isRecord } from "./is-record";
 
@@ -625,6 +625,15 @@ class HostInstance {
       // loading the extensions.
       this.reportActivity(ctx, this.active ? undefined : commands[0]?.sourceInfo?.path);
       this.forgetLoadedTools();
+      // Plugin-provided MCP servers connect by default while their plugin is enabled.
+      if (this.active) {
+        const pluginNames = new Set(
+          readClaudePluginOwnership({ agentDir: this.options.agentDir, cwd: ctx.cwd })
+            .filter((owner) => owner.enabled)
+            .flatMap((owner) => owner.mcpServerNames),
+        );
+        if (pluginNames.size > 0) void this.sync(pluginNames);
+      }
     });
     // Navigating the tree restores the target branch's loadout from the transcript (the SDK's
     // `_restoreToolsFromTranscript()`); tools another branch loaded must not come back into it.
@@ -729,10 +738,13 @@ class HostInstance {
     }, mayRestart);
   }
 
-  sync(): Promise<void> {
+  sync(onlyNames?: ReadonlySet<string>): Promise<void> {
     const synced = this.enqueue(async () => {
       if (!this.active || !this.ctx) return;
       const desired = this.desiredServers(this.ctx);
+      const selected = onlyNames
+        ? new Map([...desired].filter(([name]) => onlyNames.has(name)))
+        : desired;
       // Tools loaded from a released server stay remembered only while its entry is unchanged.
       for (const [name, saved] of [...this.loadedTools]) {
         const wanted = desired.get(name);
@@ -749,7 +761,7 @@ class HostInstance {
         // still has its tools registered, and the model may have loaded some.
         await this.unregister(name, { keepLoadedTools: retry });
       }
-      for (const [name, wanted] of desired) {
+      for (const [name, wanted] of selected) {
         if (!this.attempts.has(name)) this.register(name, wanted);
       }
       this.reportProblems();

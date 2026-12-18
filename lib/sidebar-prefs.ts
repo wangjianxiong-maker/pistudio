@@ -30,6 +30,7 @@ const SHOW_IGNORED_FILES_STORAGE_KEY = "pistudio:sidebar-files-show-ignored";
 const FILES_COLLAPSED_STORAGE_KEY = "pistudio:sidebar-files-collapsed";
 const CHANGES_VIEW_MODE_STORAGE_KEY = "pistudio:sidebar-changes-view-mode";
 const NON_GIT_CWDS_STORAGE_KEY = "pistudio:sidebar-non-git-cwds";
+const HIDDEN_PROJECTS_STORAGE_KEY = "pistudio:sidebar-hidden-projects";
 /**
  * Keys nothing reads now: the sessions/explorer split's, which the two tabs
  * replaced, and the group choices before v2 (loadGroupExpansion reads them
@@ -271,6 +272,28 @@ export function saveFilesCollapsed(
   }
 }
 
+
+/** Projects removed from the sidebar list (sessions and disk files stay untouched). */
+export function loadHiddenProjects(storage: StorageLike | null = getBrowserStorage()): string[] {
+  if (!storage) return [];
+  try {
+    const value: unknown = JSON.parse(storage.getItem(HIDDEN_PROJECTS_STORAGE_KEY) ?? "[]");
+    if (!Array.isArray(value)) return [];
+    return [...new Set(value.filter((key): key is string => typeof key === "string" && key.length > 0 && key !== "__proto__"))].slice(0, 1000);
+  } catch {
+    return [];
+  }
+}
+
+export function saveHiddenProjects(keys: readonly string[], storage: StorageLike | null = getBrowserStorage()): void {
+  if (!storage) return;
+  try {
+    if (keys.length === 0) storage.removeItem?.(HIDDEN_PROJECTS_STORAGE_KEY);
+    else storage.setItem(HIDDEN_PROJECTS_STORAGE_KEY, JSON.stringify(keys));
+  } catch {
+    // Persistence is best-effort.
+  }
+}
 
 /** Flat list unless the browser saved tree mode for the Git changes panel. */
 export function loadChangesViewMode(storage: StorageLike | null = getBrowserStorage()): ChangesViewMode {

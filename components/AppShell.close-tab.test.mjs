@@ -19,6 +19,7 @@ function close(ids, active, closing) {
   const context = {
     RIGHT_PANEL_NEW_TAB_ID: launcher, RIGHT_PANEL_FILES_TAB_ID: files,
     RIGHT_PANEL_MCP_APP_TAB_PREFIX: "mcp-app:", RIGHT_PANEL_PLUGIN_TAB_PREFIX: "plugin:",
+    OPENING_PANEL_TAB_ID: "__uwork_opening__", pendingPanelConnect: { current: null }, pendingFileOpen: { current: null }, setOpeningPanel() {},
     panelTabs: ids.map(id => ({ id })), panelStripIds: ids, panelTabAfterClosing,
     activeFileTabId: active, activeCwd: "/work", terminalTabs: [], fileTabs: [], longLivedUiFeed: null,
     dismissedApps: { current: new Set() }, activeDiagrams: { current: new Map() },

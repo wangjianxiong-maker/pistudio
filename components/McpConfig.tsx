@@ -56,7 +56,6 @@ import {
   ConfigSidebar,
   ConfigSidebarGroupLabel,
   ConfigSidebarGroupStatus,
-  ConfigSidebarGroupSwitch,
   ConfigSidebarItem,
   ConfigSidebarList,
   ConfigSidebarText,
@@ -1362,31 +1361,81 @@ export function McpConfigView({
                   ) : (
                     filteredGroups.map((group) => {
                       const block = writeBlock(group.scope);
-                      const grpCounts = mcpGroupCounts(group.servers);
-                      const groupChecked = mcpGroupSwitchChecked(group.servers);
-                      const groupBlocked = block !== undefined || controlsBusy || mcpGroupSwitchTargets(group.servers, !groupChecked).targets.length === 0;
                       const grpStatus = groupStatus?.scope === group.scope ? groupStatus : null;
                       const grpStatusText = grpStatus ? groupStatusText(grpStatus, t) : undefined;
                       const grpEmptyKey = mcpGroupEmptyKey(group);
+                      if (group.plugin) {
+                        return (
+                          <section key={`plugin:${group.plugin.id}`} className={listStyles.group}>
+                            <div className={listStyles.groupHeader}>
+                              <h3 className={listStyles.groupTitle}>
+                                <span>{group.plugin.name}</span>
+                                <span className={listStyles.groupCount}>{group.servers.length}</span>
+                              </h3>
+                            </div>
+                            <div className="plugin-capability-card">
+                              {group.servers.map((server) => {
+                                const key = mcpServerKey(server);
+                                const state = mcpServerRowState(server, context);
+                                const tone = mcpRowStateTone(state);
+                                const desc = state === "on"
+                                  ? t("mcp.plugin.managedNote")
+                                  : state === "connected"
+                                    ? t("mcp.plugin.connectedNote")
+                                    : state === "connecting"
+                                      ? t("mcp.plugin.connectingNote")
+                                      : state === "disconnected"
+                                        ? t("mcp.plugin.disconnectedNote")
+                                        : t(mcpRowStateLabelKey(state, server.status));
+                                return (
+                                  <div
+                                    key={key}
+                                    role="button"
+                                    tabIndex={0}
+                                    className="plugin-capability-row"
+                                    onClick={() => {
+                                      onSelect(key);
+                                      setSingleView("detail");
+                                    }}
+                                    onKeyDown={(e) => {
+                                      if (e.key === "Enter" || e.key === " ") {
+                                        e.preventDefault();
+                                        onSelect(key);
+                                        setSingleView("detail");
+                                      }
+                                    }}
+                                  >
+                                    <div className="plugin-capability-icon" aria-hidden="true">
+                                      {group.plugin?.icon ? (
+                                        // eslint-disable-next-line @next/next/no-img-element
+                                        <img src={group.plugin.icon} alt="" referrerPolicy="no-referrer" />
+                                      ) : (
+                                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                                          <rect x="3" y="3" width="18" height="7" rx="2" />
+                                          <rect x="3" y="14" width="18" height="7" rx="2" />
+                                          <path d="M7 6.5h.01M7 17.5h.01M11 6.5h6M11 17.5h6" />
+                                        </svg>
+                                      )}
+                                      <span className={`plugin-capability-dot${tone === "on" ? " is-on" : tone === "error" ? " is-error" : tone === "warning" ? " is-warn" : ""}`} />
+                                    </div>
+                                    <div className="plugin-capability-info">
+                                      <div className="plugin-capability-title">{revealHiddenCharacters(server.name)}</div>
+                                      <div className="plugin-capability-desc">{desc}</div>
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </section>
+                        );
+                      }
                       return (
                         <section key={group.scope} className={listStyles.group}>
                           <div className={listStyles.groupHeader}>
                             <h3 className={listStyles.groupTitle}>
-                              <span>{scopeLabel(group.scope, t)}</span>
+                              <span>{group.scope === "global" ? t("i18n.installed") : scopeLabel(group.scope, t)}</span>
                               <span className={listStyles.groupCount}>{group.servers.length}</span>
                             </h3>
-                            {group.servers.length > 0 && (
-                              <ConfigSidebarGroupSwitch
-                                enabled={grpCounts.enabled}
-                                total={grpCounts.total}
-                                checked={groupChecked}
-                                disabled={groupBlocked}
-                                loading={busy === `group:${group.scope}`}
-                                describedBy={blockNoticeId(block)}
-                                label={t(groupChecked ? "mcp.groupSwitchOn" : "mcp.groupSwitchOff", { group: scopeLabel(group.scope, t) })}
-                                onChange={(enabled) => onGroupSwitch(group.scope, group.servers, enabled)}
-                              />
-                            )}
                           </div>
                           {grpStatusText && (
                             <ConfigSidebarGroupStatus
@@ -1401,21 +1450,29 @@ export function McpConfigView({
                               {group.servers.map((server) => {
                                 const key = mcpServerKey(server);
                                 const state = mcpServerRowState(server, context);
-                                const tone = mcpRowStateTone(state);
+                                const pluginManaged = Boolean(server.plugin);
+                                const pluginDisabled = pluginManaged && server.plugin?.enabled === false;
+                                const tone = pluginDisabled ? "off" : mcpRowStateTone(state);
                                 const dot = mcpStatusDot(tone);
                                 const badgeKey = MCP_ROW_STATE_BADGE_KEYS[state];
                                 const target = mcpServerTarget(server);
                                 const testRun = mcpTestRunFor(tests[key], server);
                                 const serverTestBlock = mcpTestBlock(server, data);
                                 const switchBlocked = block !== undefined || controlsBusy || server.notAnObject || (!server.enabled && server.webPasswordField !== undefined);
-                                const desc = server.description
-                                  || (target ? `${server.transport ?? "mcp"} · ${target}` : t(mcpRowStateLabelKey(state, server.status)));
+                                const desc = pluginManaged
+                                  ? (pluginDisabled
+                                      ? t("mcp.plugin.disabledNote")
+                                      : state === "on"
+                                        ? t("mcp.plugin.managedNote")
+                                        : t(mcpRowStateLabelKey(state, server.status)))
+                                  : server.description
+                                    || (target ? `${server.transport ?? "mcp"} · ${target}` : t(mcpRowStateLabelKey(state, server.status)));
                                 return (
                                   <div
                                     key={key}
                                     role="button"
                                     tabIndex={0}
-                                    className={`${listStyles.row}${server.enabled ? "" : ` ${listStyles.rowMuted}`}`}
+                                    className={`${listStyles.row}${server.enabled && !pluginDisabled ? "" : ` ${listStyles.rowMuted}`}`}
                                     onClick={() => {
                                       onSelect(key);
                                       setSingleView("detail");
@@ -1429,17 +1486,31 @@ export function McpConfigView({
                                     }}
                                   >
                                     <div className={listStyles.rowIconBox} aria-hidden="true">
-                                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                                        <rect x="3" y="3" width="18" height="7" rx="2" />
-                                        <rect x="3" y="14" width="18" height="7" rx="2" />
-                                        <path d="M7 6.5h.01M7 17.5h.01M11 6.5h6M11 17.5h6" />
-                                      </svg>
+                                      {pluginManaged && server.plugin?.icon ? (
+                                        // eslint-disable-next-line @next/next/no-img-element
+                                        <img
+                                          src={server.plugin.icon}
+                                          alt=""
+                                          width={18}
+                                          height={18}
+                                          referrerPolicy="no-referrer"
+                                          style={{ borderRadius: 5, objectFit: "cover", display: "block" }}
+                                        />
+                                      ) : (
+                                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                                          <rect x="3" y="3" width="18" height="7" rx="2" />
+                                          <rect x="3" y="14" width="18" height="7" rx="2" />
+                                          <path d="M7 6.5h.01M7 17.5h.01M11 6.5h6M11 17.5h6" />
+                                        </svg>
+                                      )}
                                       <span className={statusCornerClass(tone, Boolean(dot.active))} />
                                     </div>
                                     <div className={listStyles.rowBody}>
                                       <div className={listStyles.rowTitleLine}>
                                         <span className={listStyles.rowTitle}>{revealHiddenCharacters(server.name)}</span>
-                                        {badgeKey && (
+                                        {pluginDisabled ? (
+                                          <span className={listStyles.rowBadge}>{t("mcp.plugin.disabled")}</span>
+                                        ) : badgeKey && (
                                           <span className={listStyles.rowBadge}>
                                             {t(badgeKey)}
                                           </span>
@@ -1447,31 +1518,33 @@ export function McpConfigView({
                                       </div>
                                       <div className={listStyles.rowDesc}>{desc}</div>
                                     </div>
-                                    <div
-                                      className={listStyles.rowActions}
-                                      onClick={(e) => e.stopPropagation()}
-                                      onKeyDown={(e) => e.stopPropagation()}
-                                    >
-                                      {!serverTestBlock && (
-                                        <button
-                                          type="button"
-                                          className={listStyles.pillBtn}
-                                          disabled={testRun?.running === true}
-                                          onClick={() => onTest(server)}
-                                        >
-                                          {testRun?.running ? t("mcp.test.testing") : t("mcp.test.button")}
-                                        </button>
-                                      )}
-                                      {!server.notAnObject && (
-                                        <ConfigSwitch
-                                          checked={server.enabled}
-                                          loading={busy === `switch:${key}`}
-                                          disabled={switchBlocked}
-                                          label={t(server.enabled ? "mcp.server.switchOff" : "mcp.server.switchOn", { name: revealHiddenCharacters(server.name) })}
-                                          onChange={(enabled) => onServerSwitch(server, enabled)}
-                                        />
-                                      )}
-                                    </div>
+                                    {!pluginManaged && (
+                                      <div
+                                        className={listStyles.rowActions}
+                                        onClick={(e) => e.stopPropagation()}
+                                        onKeyDown={(e) => e.stopPropagation()}
+                                      >
+                                        {!serverTestBlock && (
+                                          <button
+                                            type="button"
+                                            className={listStyles.pillBtn}
+                                            disabled={testRun?.running === true}
+                                            onClick={() => onTest(server)}
+                                          >
+                                            {testRun?.running ? t("mcp.test.testing") : t("mcp.test.button")}
+                                          </button>
+                                        )}
+                                        {!server.notAnObject && (
+                                          <ConfigSwitch
+                                            checked={server.enabled}
+                                            loading={busy === `switch:${key}`}
+                                            disabled={switchBlocked}
+                                            label={t(server.enabled ? "mcp.server.switchOff" : "mcp.server.switchOn", { name: revealHiddenCharacters(server.name) })}
+                                            onChange={(enabled) => onServerSwitch(server, enabled)}
+                                          />
+                                        )}
+                                      </div>
+                                    )}
                                   </div>
                                 );
                               })}
@@ -1761,13 +1834,8 @@ function McpServerGroupList({
   context,
   selected,
   selectedRowRef,
-  block,
-  blockNoticeId,
-  busy,
-  controlsBusy,
   status,
   onSelect,
-  onGroupSwitch,
 }: {
   group: McpServerGroup;
   context: McpRowContext;
@@ -1785,29 +1853,12 @@ function McpServerGroupList({
   onGroupSwitch: (scope: McpScope, servers: McpServerInfo[], enabled: boolean) => void;
 }) {
   const { t } = useI18n();
-  const { enabled, total } = mcpGroupCounts(group.servers);
-  // On only while every server it can turn on is: a partial group reads as off beside its count, and one
-  // click completes it; an entry it never turns on (PI_STUDIO_PASSWORD, not an object) cannot hold it off.
-  const checked = mcpGroupSwitchChecked(group.servers);
   const emptyKey = mcpGroupEmptyKey(group);
   const statusText = status ? groupStatusText(status, t) : undefined;
   return (
     <div className="config-sidebar-group">
-      <ConfigSidebarGroupLabel
-        aside={total > 0 ? (
-          <ConfigSidebarGroupSwitch
-            enabled={enabled}
-            total={total}
-            checked={checked}
-            disabled={controlsBusy || block !== undefined}
-            loading={busy === `group:${group.scope}`}
-            describedBy={block ? blockNoticeId : undefined}
-            label={t(checked ? "mcp.groupSwitchOn" : "mcp.groupSwitchOff", { group: scopeLabel(group.scope, t) })}
-            onChange={(next) => onGroupSwitch(group.scope, group.servers, next)}
-          />
-        ) : undefined}
-      >
-        {scopeLabel(group.scope, t)}
+      <ConfigSidebarGroupLabel>
+        {group.scope === "global" ? t("i18n.installed") : scopeLabel(group.scope, t)}
       </ConfigSidebarGroupLabel>
       {statusText && <ConfigSidebarGroupStatus note={statusText.note} error={statusText.error} />}
       {emptyKey && <div className="mcp-sidebar-group-empty">{t(emptyKey)}</div>}
@@ -1950,6 +2001,8 @@ function McpServerDetail({
   const inProjectNoteId = useId();
   const key = mcpServerKey(server);
   const name = revealHiddenCharacters(server.name);
+  const pluginManaged = Boolean(server.plugin);
+  const pluginDisabled = pluginManaged && server.plugin?.enabled === false;
   // The route never turns on an entry that references PI_STUDIO_PASSWORD; turning one off still works.
   const passwordKeepsOff = !server.enabled && server.webPasswordField !== undefined;
   // An entry that is not an object has no `enabled` to write; Remove still works.
@@ -1957,7 +2010,9 @@ function McpServerDetail({
   // The note under the controls: why they cannot be used, or, under -builtin:mcp, that a change is
   // written but no session connects its servers. Nothing when they simply work.
   // A block the notice above the list already states is not repeated here; the controls point at that notice.
-  const note = block
+  const note = pluginManaged
+    ? (pluginDisabled ? t("mcp.plugin.disabledNote") : t("mcp.plugin.managedNote"))
+    : block
     ? (blockNoticeId ? undefined : t(`mcp.reason.${block}`))
     : switchless
       ? t("mcp.reason.entry-not-object")
@@ -1976,6 +2031,14 @@ function McpServerDetail({
         <ConfigDetailHeader>
           <ConfigDetailHeaderInfo>
             <ConfigScopeTag scope={server.scope}>{scopeLabel(server.scope, t)}</ConfigScopeTag>
+            {pluginManaged && (
+              <span className={listStyles.rowBadge} title={t("mcp.plugin.badge")}>
+                {server.plugin?.name}
+              </span>
+            )}
+            {pluginDisabled && (
+              <span className={listStyles.rowBadge}>{t("mcp.plugin.disabled")}</span>
+            )}
             <ConfigDetailTitle>{name}</ConfigDetailTitle>
           </ConfigDetailHeaderInfo>
           <ConfigDetailActions>
@@ -1986,23 +2049,27 @@ function McpServerDetail({
               describedBy={saidAbove(testBlock) ? blockNoticeId! : testBlockId}
               onTest={onTest}
             />
-            <ConfigButton
-              variant="danger"
-              size="small"
-              disabled={controlsBusy || block !== undefined}
-              aria-describedby={block ? whyId : undefined}
-              onClick={() => onRemove(server)}
-            >
-              {busy === `remove:${key}` ? t("i18n.removing") : t("i18n.remove")}
-            </ConfigButton>
-            <ConfigSwitch
-              checked={server.enabled}
-              disabled={controlsBusy || block !== undefined || switchless || passwordKeepsOff}
-              loading={busy === `switch:${key}`}
-              describedBy={whyId}
-              label={t(server.enabled ? "mcp.server.switchOff" : "mcp.server.switchOn", { name })}
-              onChange={(enabled) => onSwitch(server, enabled)}
-            />
+            {!pluginManaged && (
+              <>
+                <ConfigButton
+                  variant="danger"
+                  size="small"
+                  disabled={controlsBusy || block !== undefined}
+                  aria-describedby={block ? whyId : undefined}
+                  onClick={() => onRemove(server)}
+                >
+                  {busy === `remove:${key}` ? t("i18n.removing") : t("i18n.remove")}
+                </ConfigButton>
+                <ConfigSwitch
+                  checked={server.enabled}
+                  disabled={controlsBusy || block !== undefined || switchless || passwordKeepsOff}
+                  loading={busy === `switch:${key}`}
+                  describedBy={whyId}
+                  label={t(server.enabled ? "mcp.server.switchOff" : "mcp.server.switchOn", { name })}
+                  onChange={(enabled) => onSwitch(server, enabled)}
+                />
+              </>
+            )}
           </ConfigDetailActions>
         </ConfigDetailHeader>
         {note && <div id={noteId} className="config-detail-heading-note">{note}</div>}
@@ -2103,7 +2170,7 @@ function McpServerDetail({
                       aria-label={t("mcp.exposure.label", { name })}
                       aria-describedby={[exposureId, block ? whyId : null].filter(Boolean).join(" ")}
                       value={server.exposure}
-                      disabled={controlsBusy || block !== undefined}
+                      disabled={controlsBusy || block !== undefined || pluginManaged}
                       onChange={(event) => {
                         const exposure = event.target.value as McpExposure;
                         if (exposure !== server.exposure) onExposureChange(server, exposure);
@@ -2147,7 +2214,7 @@ function McpServerDetail({
                   <span>
                     <ConfigButton
                       size="small"
-                      disabled={controlsBusy || inProjectBlock !== undefined || passwordKeepsOff}
+                      disabled={controlsBusy || inProjectBlock !== undefined || passwordKeepsOff || pluginManaged}
                       aria-describedby={[inProjectNoteId, inProjectBlock || passwordKeepsOff ? whyId : null].filter(Boolean).join(" ")}
                       onClick={() => onSwitchInProject(server, !server.enabled)}
                     >
@@ -2160,6 +2227,11 @@ function McpServerDetail({
                 </>
               )}
             </span>
+          </ConfigDetailGridRow>
+        )}
+        {pluginManaged && server.plugin && (
+          <ConfigDetailGridRow label={t("mcp.detail.plugin")} tone="plain">
+            {server.plugin.name}
           </ConfigDetailGridRow>
         )}
         <ConfigDetailGridRow label={t("mcp.detail.file")} tone="dim" mono className="mcp-config-code">

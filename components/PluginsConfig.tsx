@@ -31,7 +31,6 @@ import {
   ConfigSaveTarget,
   ConfigScopeTag,
   ConfigSidebarGroupStatus,
-  ConfigSidebarGroupSwitch,
   ConfigSectionTitle,
   ConfigSwitch,
   ConfigTrustNotice,
@@ -326,6 +325,8 @@ function PackageDetail({
   onAction,
   onCheckUpdate,
   onReloadSession,
+  onOpenPlugin,
+  onToggleManaged,
 }: {
   pkg: PluginPackageInfo;
   cwd: string;
@@ -339,13 +340,16 @@ function PackageDetail({
   onAction: (action: PluginAction, pkg: PluginPackageInfo) => void;
   onCheckUpdate: () => void;
   onReloadSession: () => void;
+  onOpenPlugin?: (pluginId: string) => void;
+  onToggleManaged?: (pkg: PluginPackageInfo, enabled: boolean) => void;
 }) {
   const { t } = useI18n();
   const key = packageKey(pkg);
   const busy = (busyKey?.endsWith(key) || busyKey?.startsWith("bulk:")) ?? false;
   const reloadBusy = busyKey === "reload";
-  const enabled = !pkg.disabled;
-  const canCheckForUpdates = pkg.canCheckForUpdates;
+  const pluginManaged = Boolean(pkg.plugin);
+  const enabled = pluginManaged ? Boolean(pkg.plugin?.enabled) : !pkg.disabled;
+  const canCheckForUpdates = !pluginManaged && pkg.canCheckForUpdates;
   const updateAvailable = updateStatus?.state === "update-available";
   const description = pkg.description?.trim();
   const reloadReasonId = useId();
@@ -356,6 +360,20 @@ function PackageDetail({
         <ConfigDetailHeader className="is-top-aligned">
           <ConfigDetailHeaderInfo>
             <ConfigScopeTag scope={pkg.scope}>{scopeLabel(pkg.scope, t)}</ConfigScopeTag>
+            {pluginManaged && (
+              <span
+                style={{
+                  fontSize: 10,
+                  padding: "1px 5px",
+                  borderRadius: 3,
+                  background: "rgba(255,255,255,0.08)",
+                  color: "var(--text-muted)",
+                }}
+                title={pkg.plugin?.name}
+              >
+                {t("plugins.pluginManagedBadge")}
+              </span>
+            )}
             {/* Disabled is said by the switch and the Status row; a filter is said only here. */}
             {!pkg.disabled && pkg.filtered && (
               <span
@@ -385,23 +403,48 @@ function PackageDetail({
           </ConfigDetailHeaderInfo>
 
           <ConfigDetailActions>
-            <ConfigButton
-              size="small"
-              variant={updateAvailable ? "primary" : undefined}
-              onClick={updateAvailable || !canCheckForUpdates
-                ? () => onAction("update", pkg)
-                : onCheckUpdate}
-              disabled={busy || reloadBusy || checkingUpdate}
-              title={updateAvailable ? t("i18n.updateAvailable") : undefined}
-            >
-               {busyKey === `update:${key}`
-                 ? t("i18n.updating")
-                 : checkingUpdate
-                   ? t("i18n.checking")
-                   : updateAvailable || !canCheckForUpdates
-                     ? t("i18n.update")
-                     : t("i18n.check")}
-            </ConfigButton>
+            {pluginManaged && (
+              <>
+                <ConfigButton
+                  size="small"
+                  variant="primary"
+                  disabled={busy || reloadBusy}
+                  onClick={() => {
+                    if (enabled) onOpenPlugin?.(pkg.plugin!.id);
+                    else onToggleManaged?.(pkg, true);
+                  }}
+                >
+                  {enabled ? "打开" : "启用"}
+                </ConfigButton>
+                <ConfigSwitch
+                  checked={enabled}
+                  loading={busy || reloadBusy}
+                  onChange={(nextEnabled) => onToggleManaged?.(pkg, nextEnabled)}
+                  label={enabled ? t("i18n.disablePackage") : t("i18n.enablePackage")}
+                />
+              </>
+            )}
+            {!pluginManaged && (
+              <>
+                <ConfigButton
+                  size="small"
+                  variant={updateAvailable ? "primary" : undefined}
+                  onClick={updateAvailable || !canCheckForUpdates
+                    ? () => onAction("update", pkg)
+                    : onCheckUpdate}
+                  disabled={busy || reloadBusy || checkingUpdate}
+                  title={updateAvailable ? t("i18n.updateAvailable") : undefined}
+                >
+                   {busyKey === `update:${key}`
+                     ? t("i18n.updating")
+                     : checkingUpdate
+                       ? t("i18n.checking")
+                       : updateAvailable || !canCheckForUpdates
+                         ? t("i18n.update")
+                         : t("i18n.check")}
+                </ConfigButton>
+              </>
+            )}
             <ConfigButton
               size="small"
               onClick={onReloadSession}
@@ -410,22 +453,31 @@ function PackageDetail({
             >
                {reloadBusy ? t("i18n.reloading") : t("i18n.reloadSession")}
             </ConfigButton>
-            <ConfigButton
-              variant="danger"
-              size="small"
-              onClick={() => onAction("remove", pkg)}
-              disabled={busy || reloadBusy}
-            >
-               {busyKey === `remove:${key}` ? t("i18n.removing") : t("i18n.remove")}
-            </ConfigButton>
-            <ConfigSwitch
-              checked={enabled}
-              loading={busy || reloadBusy}
-              onChange={() => onAction(pkg.disabled ? "enable" : "disable", pkg)}
-              label={pkg.disabled ? t("i18n.enablePackage") : t("i18n.disablePackage")}
-            />
+            {!pluginManaged && (
+              <>
+                <ConfigButton
+                  variant="danger"
+                  size="small"
+                  onClick={() => onAction("remove", pkg)}
+                  disabled={busy || reloadBusy}
+                >
+                   {busyKey === `remove:${key}` ? t("i18n.removing") : t("i18n.remove")}
+                </ConfigButton>
+                <ConfigSwitch
+                  checked={enabled}
+                  loading={busy || reloadBusy}
+                  onChange={() => onAction(pkg.disabled ? "enable" : "disable", pkg)}
+                  label={pkg.disabled ? t("i18n.enablePackage") : t("i18n.disablePackage")}
+                />
+              </>
+            )}
           </ConfigDetailActions>
         </ConfigDetailHeader>
+        {pluginManaged && (
+          <div className="config-detail-heading-note">
+            {t("plugins.pluginManagedNote", { plugin: pkg.plugin?.name ?? "" })}
+          </div>
+        )}
         {!sessionId && (
           <div id={reloadReasonId} className="config-detail-heading-note">
             {t("i18n.openSessionToReload")}
@@ -442,9 +494,9 @@ function PackageDetail({
         <ConfigDetailGridRow
           label={t("i18n.status")}
           tone="plain"
-          style={{ color: statusColor(pkg.status), textTransform: "capitalize" }}
+          style={{ color: statusColor(pluginManaged ? (enabled ? "loaded" : "disabled") : pkg.status), textTransform: "capitalize" }}
         >
-          {statusLabel(pkg.status, t)}
+          {statusLabel(pluginManaged ? (enabled ? "loaded" : "disabled") : pkg.status, t)}
         </ConfigDetailGridRow>
         <ConfigDetailGridRow
           label={t("i18n.version")}
@@ -557,6 +609,7 @@ export function PluginsConfig({
   sessionId,
   onClose,
   onReloaded,
+  onOpenPlugin,
   embedded = false,
   trust,
 }: {
@@ -565,6 +618,8 @@ export function PluginsConfig({
   sessionId: string | null;
   onClose: () => void;
   onReloaded?: () => void;
+  /** Opens an enabled Claude/iWork plugin from the plugin-owned row. */
+  onOpenPlugin?: (pluginId: string) => void;
   embedded?: boolean;
   /** The page's trust status for `cwd`; a new decision loads the list again. */
   trust?: ProjectTrustStatus | null;
@@ -628,9 +683,7 @@ export function PluginsConfig({
           `${pkg.packageName ?? ""} ${pkg.source} ${pkg.description ?? ""}`.toLowerCase().includes(normalizedQuery),
         )
       : packages;
-    return (["project", "global"] as PluginScope[])
-      .map((scope) => ({ scope, packages: filtered.filter((pkg) => pkg.scope === scope) }))
-      .filter((group) => group.packages.length > 0);
+    return filtered.length > 0 ? [{ scope: "global" as PluginScope, packages: filtered }] : [];
   }, [packages, normalizedQuery]);
 
   const loadPlugins = useCallback(async () => {
@@ -658,6 +711,35 @@ export function PluginsConfig({
       setLoading(false);
     }
   }, [effectiveCwd]);
+
+  const toggleManagedPlugin = useCallback(async (pkg: PluginPackageInfo, enabled: boolean) => {
+    if (!pkg.plugin) return;
+    const key = packageKey(pkg);
+    setBusyKey(`${enabled ? "enable" : "disable"}:${key}`);
+    setActionError(null);
+    setActionMessage(null);
+    setGroupStatus(null);
+    try {
+      const res = await fetch("/api/claude-plugins", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: enabled ? "enable" : "disable",
+          id: pkg.plugin.id,
+          configScope: isUserView ? "user" : "workspace",
+          ...(isUserView ? {} : { cwd: effectiveCwd }),
+        }),
+      });
+      await readJsonOrThrow<unknown>(res);
+      void import("./MentionChip").then((module) => module.refreshPluginVisuals()).catch(() => {});
+      await loadPlugins();
+      setActionMessage(t(enabled ? "i18n.packageEnabled" : "i18n.packageDisabled"));
+    } catch (err) {
+      setActionError(errorMessage(err));
+    } finally {
+      setBusyKey(null);
+    }
+  }, [effectiveCwd, isUserView, loadPlugins, t]);
 
   useEffect(() => {
     setUpdateStatuses({});
@@ -795,8 +877,9 @@ export function PluginsConfig({
     groupPackages: PluginPackageInfo[],
     enabled: boolean,
   ) => {
-    const targets = packagesToSwitch(groupPackages, enabled);
-    const keptOn = enabled ? 0 : filteredPackagesKeptOn(groupPackages).length;
+    const ownPackages = groupPackages.filter((pkg) => !pkg.plugin);
+    const targets = packagesToSwitch(ownPackages, enabled);
+    const keptOn = enabled ? 0 : filteredPackagesKeptOn(ownPackages).length;
     const note = keptOn > 0 ? t("plugins.bulkKeptFiltered", { count: keptOn }) : undefined;
     setActionError(null);
     setActionMessage(null);
@@ -954,6 +1037,8 @@ export function PluginsConfig({
                     onAction={runAction}
                     onCheckUpdate={() => void checkForUpdates(selectedPackage)}
                     onReloadSession={reloadSession}
+                    onOpenPlugin={onOpenPlugin}
+                    onToggleManaged={(pkg, enabled) => void toggleManagedPlugin(pkg, enabled)}
                   />
                 ) : null}
               </div>
@@ -1033,23 +1118,13 @@ export function PluginsConfig({
               ) : (
                 <>
                   {groupedPackages.map((group) => {
-                    const enabledCount = group.packages.filter((pkg) => !pkg.disabled).length;
-                    const allEnabled = enabledCount === group.packages.length;
                     return (
                       <section key={group.scope} className={listStyles.group}>
                         <div className={listStyles.groupHeader}>
                           <h3 className={listStyles.groupTitle}>
-                            <span>{scopeLabel(group.scope, t)}</span>
+                            <span>{t("i18n.installed")}</span>
                             <span className={listStyles.groupCount}>{group.packages.length}</span>
                           </h3>
-                          <ConfigSidebarGroupSwitch
-                            enabled={enabledCount}
-                            total={group.packages.length}
-                            disabled={footerBusy}
-                            loading={busyKey === `bulk:${group.scope}`}
-                            label={t(allEnabled ? "plugins.groupSwitchOn" : "plugins.groupSwitchOff", { group: scopeLabel(group.scope, t) })}
-                            onChange={(enabled) => void setGroupPackages(group.scope, group.packages, enabled)}
-                          />
                         </div>
                         {groupStatus?.scope === group.scope && (
                           <ConfigSidebarGroupStatus error={groupStatus.error} note={groupStatus.note} />
@@ -1057,11 +1132,100 @@ export function PluginsConfig({
                         <div className={listStyles.list}>
                           {group.packages.map((pkg) => {
                             const key = packageKey(pkg);
-                            const enabled = !pkg.disabled;
-                            const hasUpdate = updateStatuses[key]?.state === "update-available";
+                            const pluginManaged = Boolean(pkg.plugin);
+                            const enabled = pluginManaged ? Boolean(pkg.plugin?.enabled) : !pkg.disabled;
+                            const hasUpdate = !pluginManaged && updateStatuses[key]?.state === "update-available";
                             const pkgBusy = busyKey === `enable:${key}` || busyKey === `disable:${key}`;
-                            const displayName = pkg.packageName || pkg.source;
-                            const desc = pkg.description || `${resourceSummary(pkg, t)} · ${pkg.source}`;
+                            const displayName = pluginManaged ? (pkg.plugin?.name || pkg.packageName || pkg.source) : (pkg.packageName || pkg.source);
+                            const desc = pluginManaged
+                              ? (pkg.plugin?.description || t("plugins.pluginManagedNote", { plugin: pkg.plugin?.name ?? "" }))
+                              : pkg.description || `${resourceSummary(pkg, t)} · ${pkg.source}`;
+                            if (pluginManaged) {
+                              return (
+                                <div
+                                  key={key}
+                                  role="button"
+                                  tabIndex={0}
+                                  className="iwork-card-row"
+                                  onClick={() => {
+                                    setSelected(key);
+                                    setActionError(null);
+                                    setActionMessage(null);
+                                    setViewMode("detail");
+                                  }}
+                                  onKeyDown={(e) => {
+                                    if (e.key === "Enter" || e.key === " ") {
+                                      e.preventDefault();
+                                      setSelected(key);
+                                      setActionError(null);
+                                      setActionMessage(null);
+                                      setViewMode("detail");
+                                    }
+                                  }}
+                                >
+                                  {pkg.plugin?.icon ? (
+                                    // eslint-disable-next-line @next/next/no-img-element
+                                    <img
+                                      src={pkg.plugin.icon}
+                                      alt=""
+                                      width={40}
+                                      height={40}
+                                      referrerPolicy="no-referrer"
+                                      style={{ borderRadius: 8, objectFit: "cover", display: "block", flexShrink: 0 }}
+                                    />
+                                  ) : (
+                                    <div
+                                      aria-hidden="true"
+                                      style={{
+                                        width: 40,
+                                        height: 40,
+                                        borderRadius: 8,
+                                        background: "var(--bg-hover)",
+                                        color: "var(--text-muted)",
+                                        display: "flex",
+                                        alignItems: "center",
+                                        justifyContent: "center",
+                                        fontWeight: 600,
+                                        fontSize: 15,
+                                        flexShrink: 0,
+                                      }}
+                                    >
+                                      {displayName.slice(0, 1).toUpperCase()}
+                                    </div>
+                                  )}
+                                  <div className="iwork-card-row-info">
+                                    <div className="iwork-card-row-title">{displayName}</div>
+                                    <div className="iwork-card-row-desc">{desc}</div>
+                                  </div>
+                                  <div
+                                    className="iwork-card-row-actions"
+                                    onClick={(e) => e.stopPropagation()}
+                                    onKeyDown={(e) => e.stopPropagation()}
+                                  >
+                                    <button
+                                      type="button"
+                                      className="iwork-pill-btn"
+                                      disabled={pkgBusy}
+                                      onClick={() => {
+                                        if (enabled) onOpenPlugin?.(pkg.plugin!.id);
+                                        else void toggleManagedPlugin(pkg, true);
+                                      }}
+                                    >
+                                      {enabled ? "打开" : "启用"}
+                                    </button>
+                                    <label className="automation-switch" aria-label={enabled ? t("i18n.disablePackage") : t("i18n.enablePackage")}>
+                                      <input
+                                        type="checkbox"
+                                        checked={enabled}
+                                        disabled={pkgBusy || (footerBusy && !pkgBusy)}
+                                        onChange={(event) => void toggleManagedPlugin(pkg, event.target.checked)}
+                                      />
+                                      <span className="automation-switch-track" />
+                                    </label>
+                                  </div>
+                                </div>
+                              );
+                            }
                             return (
                               <div
                                 key={key}
@@ -1085,9 +1249,21 @@ export function PluginsConfig({
                                 }}
                               >
                                 <div className={listStyles.rowIconBox} aria-hidden="true">
+                                  {pkg.plugin?.icon ? (
+                                    // eslint-disable-next-line @next/next/no-img-element
+                                    <img
+                                      src={pkg.plugin.icon}
+                                      alt=""
+                                      width={20}
+                                      height={20}
+                                      referrerPolicy="no-referrer"
+                                      style={{ borderRadius: 6, objectFit: "cover", display: "block" }}
+                                    />
+                                  ) : (
                                   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
                                     <path d="M9 7V2M15 7V2M6 13V8a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v5a6 6 0 0 1-12 0ZM12 19v3" />
                                   </svg>
+                                  )}
                                   <span
                                     className={`${listStyles.rowStatusCorner}${
                                       pkg.status === "loaded"
@@ -1117,13 +1293,36 @@ export function PluginsConfig({
                                   onClick={(e) => e.stopPropagation()}
                                   onKeyDown={(e) => e.stopPropagation()}
                                 >
-                                  <ConfigSwitch
-                                    checked={enabled}
-                                    loading={pkgBusy}
-                                    disabled={footerBusy && !pkgBusy}
-                                    label={enabled ? t("i18n.disablePackage") : t("i18n.enablePackage")}
-                                    onChange={(nextEnabled) => void runAction(nextEnabled ? "enable" : "disable", pkg)}
-                                  />
+                                  {pluginManaged ? (
+                                    <>
+                                      <button
+                                        type="button"
+                                        className="iwork-pill-btn"
+                                        disabled={pkgBusy}
+                                        onClick={() => {
+                                          if (enabled) onOpenPlugin?.(pkg.plugin!.id);
+                                          else void toggleManagedPlugin(pkg, true);
+                                        }}
+                                      >
+                                        {enabled ? "打开" : "启用"}
+                                      </button>
+                                      <ConfigSwitch
+                                        checked={enabled}
+                                        loading={pkgBusy}
+                                        disabled={footerBusy && !pkgBusy}
+                                        label={enabled ? t("i18n.disablePackage") : t("i18n.enablePackage")}
+                                        onChange={(nextEnabled) => void toggleManagedPlugin(pkg, nextEnabled)}
+                                      />
+                                    </>
+                                  ) : (
+                                    <ConfigSwitch
+                                      checked={enabled}
+                                      loading={pkgBusy}
+                                      disabled={footerBusy && !pkgBusy}
+                                      label={enabled ? t("i18n.disablePackage") : t("i18n.enablePackage")}
+                                      onChange={(nextEnabled) => void runAction(nextEnabled ? "enable" : "disable", pkg)}
+                                    />
+                                  )}
                                 </div>
                               </div>
                             );

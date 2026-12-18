@@ -48,12 +48,11 @@ export const ROW_SIZES: Record<SidebarLayout, { regular: number; compact: number
 
 function rowHeightsFor({ regular, compact }: { regular: number; compact: number }): Record<SidebarRowKind, number> {
   const sessionHeight = regular === 34 ? 32 : regular;
-  return { "pinned-header": regular, session: sessionHeight, "pinned-more": compact, group: regular, "group-more": compact, "group-empty": regular, "recent-header": regular, spacer: 6, "footer-open": regular, "footer-archived": regular, "archive-group": regular };
+  return { "pinned-header": regular, session: sessionHeight, "pinned-more": compact, group: sessionHeight, "group-more": compact, "group-empty": regular, "recent-header": regular, spacer: 6, "footer-open": regular, "footer-archived": regular, "archive-group": regular };
 }
 
 /**
- * Per-kind row heights: one rhythm. Session rows, the section headers (a
- * project's, the pinned section's, a date's, the archive's projects), the empty
+ * Projects and sessions share a row height. Other section headers, the empty
  * group's note and the footer are the regular size; "show more" is compact. A
  * spacer opens the list and parts the pinned section from the groups, one
  * group from the next and the groups from the footer.
@@ -62,10 +61,10 @@ export const SIDEBAR_ROW_HEIGHTS: Record<SidebarLayout, Record<SidebarRowKind, n
   desktop: rowHeightsFor(ROW_SIZES.desktop),
   mobile: rowHeightsFor(ROW_SIZES.mobile),
 };
-export const GROUP_VISIBLE_LIMIT = 6;
+export const GROUP_VISIBLE_LIMIT = 5;
 export const PINNED_VISIBLE_LIMIT = 8;
 /** How many more families each "show more" click reveals. */
-export const SHOW_MORE_STEP = 20;
+export const SHOW_MORE_STEP = 5;
 /** `moreShown` entry for the pinned section's "show more". */
 export const PINNED_MORE_KEY = "pinned";
 
@@ -380,7 +379,7 @@ function sessionRow(
  * do not use up the click), or all that are left, and a long project never
  * mounts all of its rows at once.
  */
-function visibleFamilies(
+function visiblePinnedFamilies(
   families: readonly SessionFamily[],
   limit: number,
   shown: number,
@@ -479,7 +478,7 @@ export function recentSectionOf(family: SessionFamily, runningIds: ReadonlySet<s
 /**
  * The "show more" row: how many families are still hidden, and whether
  * "show less" would fold anything back (only rows "show more" revealed; the
- * running, unread or selected ones stay). Null when neither applies.
+ * pinned section keeps flagged rows). Null when neither applies.
  */
 function moreRowState(total: number, visible: number, revealed: number): { hidden: number; canShowLess: boolean } | null {
   const hidden = total - visible;
@@ -535,7 +534,7 @@ export function buildSessionTree(input: SessionTreeInput): SessionTreeModel {
     const { running, awaiting, unread } = activityCounts(sorted, input);
     rows.push({ kind: "pinned-header", key: "pinned-header", count: sorted.length, collapsed: input.pinnedCollapsed, running, awaiting, unread });
     if (!input.pinnedCollapsed) {
-      const { visible, revealed, nextShown } = visibleFamilies(sorted, PINNED_VISIBLE_LIMIT, shownMoreFor(input.moreShown, PINNED_MORE_KEY), input);
+      const { visible, revealed, nextShown } = visiblePinnedFamilies(sorted, PINNED_VISIBLE_LIMIT, shownMoreFor(input.moreShown, PINNED_MORE_KEY), input);
       for (const family of visible) {
         rows.push(sessionRow(family, "pinned", resolver.get(familyProjectKey(family)), input));
       }
@@ -615,7 +614,10 @@ export function buildSessionTree(input: SessionTreeInput): SessionTreeModel {
       if (groupFamilies.length === 0) {
         rows.push({ kind: "group-empty", key: `empty:${project.key}`, project });
       } else {
-        const { visible, revealed, nextShown } = visibleFamilies(groupFamilies, GROUP_VISIBLE_LIMIT, shownMoreFor(input.moreShown, project.key), input);
+        const end = GROUP_VISIBLE_LIMIT + shownMoreFor(input.moreShown, project.key);
+        const visible = groupFamilies.slice(0, end);
+        const revealed = Math.max(0, visible.length - GROUP_VISIBLE_LIMIT);
+        const nextShown = revealed + Math.min(SHOW_MORE_STEP, groupFamilies.length - visible.length);
         for (const family of visible) rows.push(sessionRow(family, "group", project, input));
         const more = moreRowState(groupFamilies.length, visible.length, revealed);
         if (more) rows.push({ kind: "group-more", key: `more:${project.key}`, projectKey: project.key, ...more, nextShown });
@@ -796,6 +798,25 @@ export function archivedFamilyIds(
       const archivedAt = finiteNumber(familyEntry(input.uiState, family.root.id)?.archivedAt);
       if (archivedAt === null || archivedAt >= filter.archivedBefore) continue;
     }
+    ids.push(family.root.id);
+  }
+  return ids;
+}
+
+/**
+ * Every live family of a project that Archive project can archive: pinned,
+ * selected and unread families included; children running or waiting for input
+ * and transient sessions stay. Unlike "old sessions", it is the whole project.
+ */
+export function familiesToArchiveProject(
+  input: Pick<SessionTreeInput, "sessions" | "uiState" | "runningIds">,
+  projectKey: string,
+): string[] {
+  const ids: string[] = [];
+  for (const family of listSessionFamilies(input.sessions)) {
+    if (familyProjectKey(family) !== projectKey || family.root.transient) continue;
+    if (isFamilyArchived(family, input.uiState, input.runningIds)) continue;
+    if (anyMemberIn(family, input.runningIds)) continue;
     ids.push(family.root.id);
   }
   return ids;

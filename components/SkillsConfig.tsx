@@ -30,7 +30,6 @@ import {
   ConfigSaveTarget,
   ConfigScopeTag,
   ConfigSidebarGroupStatus,
-  ConfigSidebarGroupSwitch,
   ConfigSwitch,
   ConfigTrustNotice,
 } from "./SettingsUi";
@@ -92,6 +91,7 @@ export function applySkillToggleResults<
 
 /** What a refused toggle shows: a read-only file in the page's language, any other refusal as the route words it. */
 export function skillToggleError(result: Pick<SkillToggleResult, "error" | "code">, t: Translate): string | undefined {
+  if (result.code === "plugin_managed") return t("skills.pluginManaged");
   return result.code === "read_only" ? t("skills.readOnly") : result.error;
 }
 
@@ -164,6 +164,7 @@ function SkillDetail({
   const { t } = useI18n();
   const label = sourceLabel(skill);
   const enabled = !skill.disableModelInvocation;
+  const pluginManaged = Boolean(skill.plugin);
   const [instructions, setInstructions] = useState<string | null>(null);
   const [instructionsError, setInstructionsError] = useState<string | null>(null);
   // Documents opened from the instructions' links; the last one shows.
@@ -222,7 +223,18 @@ function SkillDetail({
       <div className="skill-detail-heading">
         <ConfigDetailHeader>
           <ConfigDetailHeaderInfo>
-            <ConfigScopeTag scope={label}>{scopeLabel(label, t)}</ConfigScopeTag>
+            {pluginManaged && skill.plugin?.icon && (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={skill.plugin.icon}
+                alt=""
+                width={18}
+                height={18}
+                referrerPolicy="no-referrer"
+                style={{ borderRadius: 5, objectFit: "cover", display: "block", flexShrink: 0 }}
+              />
+            )}
+            <ConfigScopeTag scope={label}>{pluginManaged ? (skill.plugin?.name ?? "") : scopeLabel(label, t)}</ConfigScopeTag>
             <span className="config-detail-path">
               {label === "project" && cwd ? displayPathWithin(skill.filePath, cwd) : shortenPath(skill.filePath)}
             </span>
@@ -231,13 +243,19 @@ function SkillDetail({
             <ConfigSwitch
               checked={enabled}
               loading={toggling}
+              disabled={pluginManaged}
               label={enabled ? t("i18n.visibleInPrompt") : t("i18n.hiddenFromPrompt")}
               onChange={() => onToggle(skill)}
             />
           </ConfigDetailActions>
         </ConfigDetailHeader>
         <div className="skill-detail-status-row">
-          {!enabled && (
+          {pluginManaged && (
+            <span style={{ fontSize: 11, color: "var(--text-dim)" }}>
+              {t("skills.pluginManaged")}
+            </span>
+          )}
+          {!enabled && !pluginManaged && (
             <span style={{ fontSize: 11, color: "var(--text-dim)" }}>
               {t("i18n.hiddenButInvocable")}
             </span>
@@ -676,8 +694,6 @@ export function SkillsConfig({
   const [selected, setSelected] = useState<string | null>(() => getLastSettingsSelection("skills", activeCwd));
   const [toggling, setToggling] = useState<Set<string>>(new Set());
   const [saveError, setSaveError] = useState<string | null>(null);
-  // The group switch that is running, and what the last one left undone.
-  const [bulkGroup, setBulkGroup] = useState<string | null>(null);
   const [groupStatus, setGroupStatus] = useState<{ group: string; error: string } | null>(null);
   const [viewMode, setViewMode] = useState<"list" | "detail" | "add">("list");
   const [searchQuery, setSearchQuery] = useState("");
@@ -891,7 +907,6 @@ export function SkillsConfig({
     const filePaths = targets.map((skill) => skill.filePath);
     const disableModelInvocation = !enabled;
     setToggling((current) => new Set([...current, ...filePaths]));
-    setBulkGroup(group);
     setSaveError(null);
     setGroupStatus(null);
     try {
@@ -922,7 +937,6 @@ export function SkillsConfig({
     } catch (e) {
       setGroupStatus({ group, error: errorMessage(e) });
     } finally {
-      setBulkGroup(null);
       setToggling((current) => {
         const next = new Set(current);
         for (const filePath of filePaths) next.delete(filePath);
@@ -942,37 +956,30 @@ export function SkillsConfig({
   }, [skills, normalizedQuery]);
 
   const skillGroups = useMemo(() => {
-    const groups: { label: string; skills: Skill[] }[] = [];
-    const scopeLabels = {
-      project: t("skills.scope.project"),
-      global: t("skills.scope.global"),
-      path: t("skills.scope.path"),
-    };
-    const groupDefinitions = [
-      {
-        label: `${scopeLabels.project} / skills.sh`,
-        matches: (skill: Skill) => sourceLabel(skill) === "project" && Boolean(skill.install?.skillsShUrl),
-      },
-      {
-        label: scopeLabels.project,
-        matches: (skill: Skill) => sourceLabel(skill) === "project" && !skill.install?.skillsShUrl,
-      },
-      {
-        label: `${scopeLabels.global} / skills.sh`,
-        matches: (skill: Skill) => sourceLabel(skill) === "global" && Boolean(skill.install?.skillsShUrl),
-      },
-      {
-        label: scopeLabels.global,
-        matches: (skill: Skill) => sourceLabel(skill) === "global" && !skill.install?.skillsShUrl,
-      },
-      {
-        label: scopeLabels.path,
-        matches: (skill: Skill) => sourceLabel(skill) === "path",
-      },
-    ];
-    for (const { label, matches } of groupDefinitions) {
-      const grpSkills = visibleSkills.filter(matches);
-      if (grpSkills.length > 0) groups.push({ label, skills: grpSkills });
+    const groups: { key: string; label: string; plugin?: Skill["plugin"]; skills: Skill[]; readOnly?: boolean }[] = [];
+    const ownSkills = visibleSkills.filter((skill) => !skill.plugin);
+    const pluginSkills = visibleSkills.filter((skill) => Boolean(skill.plugin));
+    if (ownSkills.length > 0) {
+      groups.push({ key: "installed", label: t("i18n.installed"), skills: ownSkills });
+    }
+    const byPlugin = new Map<string, { plugin: NonNullable<Skill["plugin"]>; skills: Skill[] }>();
+    for (const skill of pluginSkills) {
+      const plugin = skill.plugin!;
+      let group = byPlugin.get(plugin.id);
+      if (!group) {
+        group = { plugin, skills: [] };
+        byPlugin.set(plugin.id, group);
+      }
+      group.skills.push(skill);
+    }
+    for (const { plugin, skills: pluginGroupSkills } of byPlugin.values()) {
+      groups.push({
+        key: `plugin:${plugin.id}`,
+        label: plugin.name,
+        plugin,
+        skills: pluginGroupSkills,
+        readOnly: true,
+      });
     }
     return groups;
   }, [visibleSkills, t]);
@@ -1130,24 +1137,63 @@ export function SkillsConfig({
                   {normalizedQuery ? "没有匹配的技能" : t("i18n.noSkills")}
                 </div>
               ) : (
-                skillGroups.map(({ label: grpLabel, skills: grpSkills }) => {
-                  const visible = grpSkills.filter((skill) => !skill.disableModelInvocation).length;
-                  const allVisible = visible === grpSkills.length;
+                skillGroups.map(({ key: groupKey, label: grpLabel, plugin: grpPlugin, skills: grpSkills }) => {
+                  if (grpPlugin) {
+                    return (
+                      <section key={groupKey} className={listStyles.group}>
+                        <div className={listStyles.groupHeader}>
+                          <h3 className={listStyles.groupTitle}>
+                            <span>{grpLabel}</span>
+                            <span className={listStyles.groupCount}>{grpSkills.length}</span>
+                          </h3>
+                        </div>
+                        <div className="plugin-capability-card">
+                          {grpSkills.map((skill) => (
+                            <div
+                              key={skill.filePath}
+                              role="button"
+                              tabIndex={0}
+                              className="plugin-capability-row"
+                              onClick={() => {
+                                setSelected(skill.filePath);
+                                setViewMode("detail");
+                              }}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter" || e.key === " ") {
+                                  e.preventDefault();
+                                  setSelected(skill.filePath);
+                                  setViewMode("detail");
+                                }
+                              }}
+                            >
+                              <div className="plugin-capability-icon" aria-hidden="true">
+                                {grpPlugin.icon ? (
+                                  // eslint-disable-next-line @next/next/no-img-element
+                                  <img src={grpPlugin.icon} alt="" referrerPolicy="no-referrer" />
+                                ) : (
+                                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                                    <path d="m12 2-10 5 10 5 10-5-10-5Z" />
+                                    <path d="m2 12 10 5 10-5M2 17l10 5 10-5" />
+                                  </svg>
+                                )}
+                              </div>
+                              <div className="plugin-capability-info">
+                                <div className="plugin-capability-title">{skill.name}</div>
+                                <div className="plugin-capability-desc">{skill.description || shortenPath(skill.filePath)}</div>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </section>
+                    );
+                  }
                   return (
-                    <section key={grpLabel} className={listStyles.group}>
+                    <section key={groupKey} className={listStyles.group}>
                       <div className={listStyles.groupHeader}>
                         <h3 className={listStyles.groupTitle}>
                           <span>{grpLabel}</span>
                           <span className={listStyles.groupCount}>{grpSkills.length}</span>
                         </h3>
-                        <ConfigSidebarGroupSwitch
-                          enabled={visible}
-                          total={grpSkills.length}
-                          disabled={bulkBusy}
-                          loading={bulkGroup === grpLabel}
-                          label={t(allVisible ? "skills.groupSwitchOn" : "skills.groupSwitchOff", { group: grpLabel })}
-                          onChange={(enabled) => void setGroupSkills(grpLabel, grpSkills, enabled)}
-                        />
                       </div>
                       {groupStatus?.group === grpLabel && <ConfigSidebarGroupStatus error={groupStatus.error} />}
                       <div className={listStyles.list}>
@@ -1175,10 +1221,22 @@ export function SkillsConfig({
                               }}
                             >
                               <div className={listStyles.rowIconBox} aria-hidden="true">
-                                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                                  <path d="m12 2-10 5 10 5 10-5-10-5Z" />
-                                  <path d="m2 12 10 5 10-5M2 17l10 5 10-5" />
-                                </svg>
+                                {skill.plugin?.icon ? (
+                                  // eslint-disable-next-line @next/next/no-img-element
+                                  <img
+                                    src={skill.plugin.icon}
+                                    alt=""
+                                    width={18}
+                                    height={18}
+                                    referrerPolicy="no-referrer"
+                                    style={{ borderRadius: 5, objectFit: "cover", display: "block" }}
+                                  />
+                                ) : (
+                                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                                    <path d="m12 2-10 5 10 5 10-5-10-5Z" />
+                                    <path d="m2 12 10 5 10-5M2 17l10 5 10-5" />
+                                  </svg>
+                                )}
                               </div>
                               <div className={listStyles.rowBody}>
                                 <div className={listStyles.rowTitleLine}>
@@ -1193,18 +1251,20 @@ export function SkillsConfig({
                                   {skill.description || shortenPath(skill.filePath)}
                                 </div>
                               </div>
-                              <div
-                                className={listStyles.rowActions}
-                                onClick={(e) => e.stopPropagation()}
-                                onKeyDown={(e) => e.stopPropagation()}
-                              >
-                                <ConfigSwitch
-                                  checked={enabled}
-                                  loading={toggling.has(skill.filePath)}
-                                  label={enabled ? t("i18n.visibleInPrompt") : t("i18n.hiddenFromPrompt")}
-                                  onChange={() => void toggle(skill)}
-                                />
-                              </div>
+                              {!skill.plugin && (
+                                <div
+                                  className={listStyles.rowActions}
+                                  onClick={(e) => e.stopPropagation()}
+                                  onKeyDown={(e) => e.stopPropagation()}
+                                >
+                                  <ConfigSwitch
+                                    checked={enabled}
+                                    loading={toggling.has(skill.filePath)}
+                                    label={enabled ? t("i18n.visibleInPrompt") : t("i18n.hiddenFromPrompt")}
+                                    onChange={() => void toggle(skill)}
+                                  />
+                                </div>
+                              )}
                             </div>
                           );
                         })}

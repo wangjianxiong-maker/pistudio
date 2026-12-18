@@ -103,6 +103,8 @@ export interface SkillInfo {
     scope?: string;
   };
   install?: SkillInstallInfo;
+  /** Set when the skill belongs to an installed plugin; its file and switch follow plugin management. */
+  plugin?: PluginOwnershipTag;
 }
 
 export interface SkillsResponse {
@@ -119,8 +121,8 @@ export interface SkillContentResponse {
 export interface SkillToggleResult {
   filePath: string;
   error?: string;
-  /** `read_only`: the file the skill loads from could not be written. */
-  code?: "read_only";
+  /** `read_only`: the file could not be written; `plugin_managed`: the skill belongs to a plugin. */
+  code?: "read_only" | "plugin_managed";
 }
 
 export interface ProjectTrustStatus {
@@ -241,6 +243,15 @@ export interface McpConfigFileInfo {
   autoEnableCodemode?: boolean;
 }
 
+/** The plugin a resource comes from, for settings pages that defer its configuration to plugin management. */
+export interface PluginOwnershipTag {
+  id: string;
+  name: string;
+  enabled: boolean;
+  description?: string;
+  icon?: string;
+}
+
 /**
  * One `mcpServers` entry, described from the file without resolving anything:
  * no `${VAR}` is expanded and no `!command` runs. Literal env and header
@@ -249,6 +260,8 @@ export interface McpConfigFileInfo {
  */
 export interface McpServerInfo {
   name: string;
+  /** Set when the entry is registered by an installed plugin; its configuration follows plugin management. */
+  plugin?: PluginOwnershipTag;
   scope: McpScope;
   sourcePath: string;
   /**
@@ -610,6 +623,8 @@ export type McpRefusalReason =
   | "mcp-off"
   /** A project entry, and no decision trusts the project, so its `.pi/mcp.json` is neither written nor connected. */
   | "project-untrusted"
+  /** The server is registered by an installed plugin; its configuration follows plugin management. */
+  | "plugin-managed"
   /** The file to write is not JSON; it was left as it is (`path`). */
   | "unparsable"
   /** The file to write is not an object with an `mcpServers` object; left as it is (`path`). */
@@ -891,6 +906,8 @@ export interface PluginPackageInfo {
   counts: PluginResourceCounts;
   resources: PluginResourceInfo[];
   status: "loaded" | "installed" | "missing" | "disabled";
+  /** Set when this Pi package is an installed Claude/iWork plugin managed by plugin management. */
+  plugin?: PluginOwnershipTag;
 }
 
 export interface PluginsResponse {

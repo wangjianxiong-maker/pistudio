@@ -1,3 +1,4 @@
+import { openFullSettings } from "./open-settings.mjs";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -119,7 +120,7 @@ try {
       page.on("request", trackFontConnections);
       await hidePanel();
       await showSidebar();
-      await page.getByRole("button", { name: "Settings", exact: true }).click();
+      await openFullSettings(page);
       await page.getByRole("textbox", { name: "Monospace font", exact: true }).fill("monospace");
       await page.getByRole("slider", { name: "Monospace font weight", exact: true }).fill("600");
       await page.keyboard.press("Escape");
@@ -204,7 +205,7 @@ try {
       page.on("request", trackFontConnections);
       await hidePanel();
       await showSidebar();
-      await page.getByRole("button", { name: "Settings", exact: true }).click();
+      await openFullSettings(page);
       await page.getByRole("slider", { name: "Chat & terminal font size", exact: true }).fill("18");
       await page.keyboard.press("Escape");
       if (viewport.width <= 640) {

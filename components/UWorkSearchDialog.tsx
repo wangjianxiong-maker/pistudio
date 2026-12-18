@@ -21,7 +21,7 @@ interface Props {
 }
 
 type ResultItem =
-  | { id: string; kind: "action"; label: string; hint?: string; icon: "new" | "project" | "plugins"; run: () => void }
+  | { id: string; kind: "action"; label: string; icon: "new" | "project" | "plugins"; run: () => void }
   | { id: string; kind: "session"; session: SessionInfo; title: string; project: string; time: string };
 
 export function UWorkSearchDialog({
@@ -51,7 +51,7 @@ export function UWorkSearchDialog({
   const items = useMemo<ResultItem[]>(() => {
     const q = query.trim().toLowerCase();
     const allActions: Extract<ResultItem, { kind: "action" }>[] = [
-      { id: "action:new", kind: "action", label: "新建任务", hint: "⌘N", icon: "new", run: () => { onClose(); onNewTask(); } },
+      { id: "action:new", kind: "action", label: "新建任务", icon: "new", run: () => { onClose(); onNewTask(); } },
       { id: "action:project", kind: "action", label: "新建项目", icon: "project", run: () => { onClose(); onAddProject(); } },
       ...(onOpenPlugins ? [{ id: "action:plugins", kind: "action" as const, label: "插件市场", icon: "plugins" as const, run: () => { onClose(); onOpenPlugins(); } }] : []),
     ];
@@ -167,7 +167,6 @@ export function UWorkSearchDialog({
                           {item.icon === "new" ? <MessageCirclePlusIcon size={15} /> : item.icon === "project" ? <FolderPlusIcon size={15} /> : <BlocksIcon size={15} />}
                         </span>
                         <span className="uwork-command-item-title">{item.label}</span>
-                        {item.hint && <span className="uwork-command-item-meta">{item.hint}</span>}
                       </button>
                     );
                   })}

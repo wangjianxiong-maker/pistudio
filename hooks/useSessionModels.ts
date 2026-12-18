@@ -73,6 +73,39 @@ export type ModelsResponse = {
   missingCwd?: string;
 };
 
+// Responses warmed before the home page mounts, so the composer's first paint
+// already shows the real model list. A mount consumes its entry; later loads
+// still fetch fresh data through loadModels.
+const prefetchedModels = new Map<string, { data: ModelsResponse; at: number }>();
+const PREFETCHED_MODELS_LIMIT = 12;
+
+function modelsRequestUrl(cwd: string): string {
+  return cwd ? `/api/models?cwd=${encodeURIComponent(cwd)}` : "/api/models";
+}
+
+export function hasPrefetchedModels(cwd: string | null | undefined): boolean {
+  return prefetchedModels.has(cwd ?? "");
+}
+
+/** Warm the composer's model list before the home page appears. */
+export async function prefetchModels(cwd: string | null | undefined): Promise<void> {
+  const key = cwd ?? "";
+  if (prefetchedModels.has(key)) return;
+  try {
+    const res = await fetch(modelsRequestUrl(key));
+    if (!res.ok) return;
+    const data = await res.json() as ModelsResponse;
+    prefetchedModels.delete(key);
+    prefetchedModels.set(key, { data, at: Date.now() });
+    if (prefetchedModels.size > PREFETCHED_MODELS_LIMIT) {
+      const oldest = prefetchedModels.keys().next().value;
+      if (typeof oldest === "string") prefetchedModels.delete(oldest);
+    }
+  } catch {
+    // A failed warm-up leaves the normal load and its retries to the hook.
+  }
+}
+
 // Retry temporary model-list failures without requiring a page refresh.
 const MODELS_RETRY_DELAYS_MS = [2_000, 5_000, 10_000];
 
@@ -116,34 +149,60 @@ export function useSessionModels(options: SessionModelsOptions) {
     [loadSessionRef],
   );
 
-  const [modelNames, setModelNames] = useState<Record<string, string>>({});
-  const [modelList, setModelList] = useState<ModelEntry[]>([]);
-  const [modelError, setModelError] = useState<string | null>(null);
+  const prefetchedKey = newSessionCwd ?? session?.cwd ?? "";
+  const prefetchedEntry = prefetchedModels.get(prefetchedKey);
+  const cachedModels = prefetchedEntry?.data;
+  const cachedModelsFresh = Boolean(prefetchedEntry && Date.now() - prefetchedEntry.at < 5_000);
+  const cachedDefaultEntry = cachedModels?.defaultModel
+    ? (cachedModels.modelList ?? []).find((model) => model.id === cachedModels.defaultModel?.modelId && model.provider === cachedModels.defaultModel?.provider)
+    : undefined;
+  const cachedDefaultModel: SelectedModel | null = cachedDefaultEntry
+    ? { provider: cachedDefaultEntry.provider, modelId: cachedDefaultEntry.id }
+    : null;
+  const [modelNames, setModelNames] = useState<Record<string, string>>(() => cachedModels?.models ?? {});
+  const [modelList, setModelList] = useState<ModelEntry[]>(() => cachedModels?.modelList ?? []);
+  const [modelError, setModelError] = useState<string | null>(() => cachedModels?.modelError ?? null);
   // The session's or composer's folder, once a route said it no longer exists (#1422).
   // Kept apart by source: a model list read from a removed worktree's main repo
   // succeeds, and must not clear what a refused prompt reported.
-  const [modelsMissingCwd, setModelsMissingCwd] = useState<string | null>(null);
-  const [modelScopeWarnings, setModelScopeWarnings] = useState<string[]>([]);
-  const [isModelScopeActive, setIsModelScopeActive] = useState(false);
+  const [modelsMissingCwd, setModelsMissingCwd] = useState<string | null>(() => (
+    typeof cachedModels?.missingCwd === "string" && cachedModels.missingCwd ? cachedModels.missingCwd : null
+  ));
+  const [modelScopeWarnings, setModelScopeWarnings] = useState<string[]>(() => cachedModels?.modelScopeWarnings ?? []);
+  const [isModelScopeActive, setIsModelScopeActive] = useState(() => Boolean(cachedModels?.isScoped));
   // Every available model, fetched only when the selector switches to "all" or the
   // shown model is outside the scope; null until then and after each loadModels.
   const [allModelList, setAllModelList] = useState<ModelEntry[] | null>(null);
   const allModelsLoadRef = useRef<object | null>(null);
-  const [modelThinkingLevels, setModelThinkingLevels] = useState<Record<string, string[]>>({});
-  const [modelThinkingLevelMaps, setModelThinkingLevelMaps] = useState<Record<string, Record<string, string | null>>>({});
+  const [modelThinkingLevels, setModelThinkingLevels] = useState<Record<string, string[]>>(() => cachedModels?.thinkingLevels ?? {});
+  const [modelThinkingLevelMaps, setModelThinkingLevelMaps] = useState<Record<string, Record<string, string | null>>>(() => cachedModels?.thinkingLevelMaps ?? {});
   const [rememberedModel] = useState(() => isNew && !initialChoices?.model ? readLastModel() : null);
   const modelPreferenceLoadRef = useRef<Promise<void> | null>(null);
-  const [newSessionModel, setNewSessionModel] = useState<SelectedModel | null>(() => initialChoices?.model ?? null);
-  const [newSessionDefaultModel, setNewSessionDefaultModel] = useState<SelectedModel | null>(null);
+  const [newSessionModel, setNewSessionModel] = useState<SelectedModel | null>(() => {
+    if (initialChoices?.model) return initialChoices.model;
+    if (!isNew || !cachedModels) return null;
+    const list = cachedModels.modelList ?? [];
+    const candidate = rememberedModel;
+    const picked = candidate && list.some((model) =>
+      model.provider === candidate.provider && model.id === candidate.modelId) ? candidate : null;
+    return picked ?? cachedDefaultModel;
+  });
+  const [newSessionDefaultModel, setNewSessionDefaultModel] = useState<SelectedModel | null>(() => cachedDefaultModel);
   const [newSessionThinkingLevel, setNewSessionThinkingLevel] = useState<ConcreteThinkingLevel | null>(() => initialChoices?.thinkingLevel ?? null);
-  const [newSessionDefaultThinkingLevel, setNewSessionDefaultThinkingLevel] = useState<ConcreteThinkingLevel | null>(null);
+  const [newSessionDefaultThinkingLevel, setNewSessionDefaultThinkingLevel] = useState<ConcreteThinkingLevel | null>(() => {
+    if (!isNew || !cachedModels) return null;
+    const startModel = newSessionModel ?? cachedDefaultModel;
+    const pinned = startModel ? cachedModels.thinkingLevelPins?.[`${startModel.provider}/${startModel.modelId}`] : undefined;
+    return asConcreteThinkingLevel(pinned) ?? asConcreteThinkingLevel(cachedModels.defaultThinkingLevel);
+  });
   // The same, for a switch back to automatic to send once a pending start has answered.
   const newSessionDefaultThinkingLevelRef = useRef<ConcreteThinkingLevel | null>(null);
   const setDefaultThinkingLevel = useCallback((level: ConcreteThinkingLevel | null) => {
     newSessionDefaultThinkingLevelRef.current = level;
     setNewSessionDefaultThinkingLevel(level);
   }, []);
-  const [savedDefaultThinkingLevel, setSavedDefaultThinkingLevel] = useState<ConcreteThinkingLevel | null>(null);
+  const [savedDefaultThinkingLevel, setSavedDefaultThinkingLevel] = useState<ConcreteThinkingLevel | null>(() =>
+    asConcreteThinkingLevel(cachedModels?.savedDefaultThinkingLevel));
   const [currentThinkingOverride, setCurrentThinkingOverride] = useState<ConcreteThinkingLevel | null>(null);
   const [liveThinkingLevel, setLiveThinkingLevel] = useState<ConcreteThinkingLevel | null>(null);
   const [currentModelOverride, setCurrentModelOverride] = useState<{ provider: string; modelId: string } | null>(null);
@@ -152,8 +211,8 @@ export function useSessionModels(options: SessionModelsOptions) {
   const [modelSwitching, setModelSwitching] = useState(false);
   const newSessionModelOverrideRef = useRef<SelectedModel | null>(initialChoices?.model ?? null);
   const thinkingLevelOverrideRef = useRef<ConcreteThinkingLevel | null>(initialChoices?.thinkingLevel ?? null);
-  const thinkingLevelPinsRef = useRef<Record<string, string>>({});
-  const defaultThinkingLevelRef = useRef<ConcreteThinkingLevel | null>(null);
+  const thinkingLevelPinsRef = useRef<Record<string, string>>(cachedModels?.thinkingLevelPins ?? {});
+  const defaultThinkingLevelRef = useRef<ConcreteThinkingLevel | null>(asConcreteThinkingLevel(cachedModels?.defaultThinkingLevel));
   const modelSwitchPendingRef = useRef(false);
 
   useEffect(() => {
@@ -318,7 +377,7 @@ export function useSessionModels(options: SessionModelsOptions) {
 
   const loadModels = useCallback(async (signal?: AbortSignal) => {
     const modelCwd = newSessionCwd ?? session?.cwd ?? "";
-    const modelsUrl = modelCwd ? `/api/models?cwd=${encodeURIComponent(modelCwd)}` : "/api/models";
+    const modelsUrl = modelsRequestUrl(modelCwd);
     let d: ModelsResponse;
     let cwdGone: string | null = null;
     try {
@@ -347,6 +406,7 @@ export function useSessionModels(options: SessionModelsOptions) {
       }
       throw e;
     }
+    if (prefetchedModels.has(modelCwd)) prefetchedModels.set(modelCwd, { data: d, at: Date.now() });
     setModelsMissingCwd(typeof d.missingCwd === "string" && d.missingCwd ? d.missingCwd : null);
     setModelNames(d.models);
     setModelError(d.modelError ?? null);
@@ -520,7 +580,13 @@ export function useSessionModels(options: SessionModelsOptions) {
   }, [addNotice, displayThinkingLevel, handleThinkingLevelChange, reloadModelsQuietly, saveDefaultPreferences]);
 
   // Load the model list with bounded retries; loadModels exposes each failure.
+  // A list just prefetched for this composer is already in its initial state.
+  const skipInitialModelLoadRef = useRef(cachedModelsFresh);
   useEffect(() => {
+    if (skipInitialModelLoadRef.current) {
+      skipInitialModelLoadRef.current = false;
+      return;
+    }
     const controller = new AbortController();
     (async () => {
       for (let attempt = 0; ; attempt++) {

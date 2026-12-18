@@ -1,3 +1,7 @@
+import {
+  Archive, Blocks, CalendarClock, Ellipsis, Folder, FolderOpen, ListChevronsDownUp, ListChevronsUpDown, ListFilter, ListTree, MessageCirclePlus, Pin, Plus, Search, UserRound,
+  type LucideIcon,
+} from "lucide-react";
 import type { ReactNode } from "react";
 
 /**
@@ -34,9 +38,16 @@ function SidebarIcon({ size = 13, className, label, strokeWidth = 2, children }:
   );
 }
 
-export function PlusIcon(props: SidebarIconProps) {
-  return <SidebarIcon {...props}><path d="M12 5v14M5 12h14" /></SidebarIcon>;
+// Same stroke weight as UWork's LucideProvider. Keep the sidebar's label API.
+function sidebarGlyph(Glyph: LucideIcon) {
+  return function SidebarGlyph({ size = 13, className, label }: SidebarIconProps) {
+    return <Glyph size={size} strokeWidth={1.5} className={className}
+      {...(label ? { role: "img", "aria-label": label } : { "aria-hidden": true })} />;
+  };
 }
+
+export const ProjectFolderIcon = sidebarGlyph(Folder);
+export const PlusIcon = sidebarGlyph(Plus);
 
 /** Horizontal dots: the "⋯" of a row or group. */
 export function MoreIcon(props: SidebarIconProps) {
@@ -49,15 +60,9 @@ export function MoreIcon(props: SidebarIconProps) {
   );
 }
 
-export function ArchiveIcon(props: SidebarIconProps) {
-  return (
-    <SidebarIcon {...props}>
-      <rect x="3" y="4" width="18" height="5" rx="1" />
-      <path d="M5 9v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9" />
-      <path d="M10 13h4" />
-    </SidebarIcon>
-  );
-}
+export const TaskMoreIcon = sidebarGlyph(Ellipsis);
+
+export const ArchiveIcon = sidebarGlyph(Archive);
 
 export function RestoreIcon(props: SidebarIconProps) {
   return (
@@ -68,14 +73,7 @@ export function RestoreIcon(props: SidebarIconProps) {
   );
 }
 
-export function PinIcon(props: SidebarIconProps) {
-  return (
-    <SidebarIcon {...props}>
-      <path d="M12 17v5" />
-      <path d="M9 10.8a2 2 0 0 1-1.1 1.8l-1.8.9A2 2 0 0 0 5 15.2V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.8a2 2 0 0 0-1.1-1.8l-1.8-.9a2 2 0 0 1-1.1-1.8V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" />
-    </SidebarIcon>
-  );
-}
+export const PinIcon = sidebarGlyph(Pin);
 
 export function PinOffIcon(props: SidebarIconProps) {
   return (
@@ -175,13 +173,7 @@ export function FolderIcon(props: SidebarIconProps) {
 }
 
 /** Lucide FolderOpen icon for expanded project rows (matching iWork). */
-export function ProjectFolderOpenIcon(props: SidebarIconProps) {
-  return (
-    <SidebarIcon {...props} strokeWidth={1.75}>
-      <path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2" />
-    </SidebarIcon>
-  );
-}
+export const ProjectFolderOpenIcon = sidebarGlyph(FolderOpen);
 
 export function FileIcon(props: SidebarIconProps) {
   return (
@@ -237,6 +229,8 @@ export function SearchIcon(props: SidebarIconProps) {
     </SidebarIcon>
   );
 }
+
+export const TaskSearchIcon = sidebarGlyph(Search);
 
 export function UploadIcon(props: SidebarIconProps) {
   return (
@@ -329,92 +323,21 @@ export function SpinnerIcon({ className, ...props }: SidebarIconProps) {
 }
 
 /** UWork-style primary nav icons (Lucide geometry). */
-export function MessageCirclePlusIcon(props: SidebarIconProps) {
-  return (
-    <SidebarIcon {...props} strokeWidth={1.8}>
-      <path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z" />
-      <path d="M8 12h8" />
-      <path d="M12 8v8" />
-    </SidebarIcon>
-  );
-}
+export const MessageCirclePlusIcon = sidebarGlyph(MessageCirclePlus);
 
-export function CalendarClockIcon(props: SidebarIconProps) {
-  return (
-    <SidebarIcon {...props} strokeWidth={1.8}>
-      <path d="M21 7.5V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h3.5" />
-      <path d="M16 2v4" />
-      <path d="M8 2v4" />
-      <path d="M3 10h5" />
-      <path d="M17.5 17.5 16 16.3V14" />
-      <circle cx="16" cy="16" r="6" />
-    </SidebarIcon>
-  );
-}
+export const CalendarClockIcon = sidebarGlyph(CalendarClock);
 
-export function BlocksIcon(props: SidebarIconProps) {
-  return (
-    <SidebarIcon {...props} strokeWidth={1.8}>
-      <rect width="7" height="7" x="14" y="3" rx="1" />
-      <path d="M10 21V8a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v12a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-5a1 1 0 0 0-1-1H3" />
-    </SidebarIcon>
-  );
-}
+export const BlocksIcon = sidebarGlyph(Blocks);
 
-export function ListFilterIcon(props: SidebarIconProps) {
-  return (
-    <SidebarIcon {...props} strokeWidth={1.8}>
-      <path d="M3 6h18" />
-      <path d="M7 12h10" />
-      <path d="M10 18h4" />
-    </SidebarIcon>
-  );
-}
+export const ListFilterIcon = sidebarGlyph(ListFilter);
 
 /** Lucide ListChevronsDownUp icon (matching iWork's "全部折叠" button). */
-export function CollapseAllIcon(props: SidebarIconProps) {
-  return (
-    <SidebarIcon {...props} strokeWidth={1.8}>
-      <path d="M3 5h8" />
-      <path d="M3 12h8" />
-      <path d="M3 19h8" />
-      <path d="m15 5 3 3 3-3" />
-      <path d="m15 19 3-3 3 3" />
-    </SidebarIcon>
-  );
-}
+export const CollapseAllIcon = sidebarGlyph(ListChevronsDownUp);
 
 /** Lucide ListChevronsUpDown icon (matching iWork's "全部展开" button). */
-export function ExpandAllIcon(props: SidebarIconProps) {
-  return (
-    <SidebarIcon {...props} strokeWidth={1.8}>
-      <path d="M3 5h8" />
-      <path d="M3 12h8" />
-      <path d="M3 19h8" />
-      <path d="m15 8 3-3 3 3" />
-      <path d="m15 16 3 3 3-3" />
-    </SidebarIcon>
-  );
-}
+export const ExpandAllIcon = sidebarGlyph(ListChevronsUpDown);
 
-export function UserRoundIcon(props: SidebarIconProps) {
-  return (
-    <SidebarIcon {...props} strokeWidth={1.8}>
-      <circle cx="12" cy="8" r="5" />
-      <path d="M20 21a8 8 0 0 0-16 0" />
-    </SidebarIcon>
-  );
-}
+export const UserRoundIcon = sidebarGlyph(UserRound);
 
 /** Lucide ListTree icon (used by iWork for "查看文件" on project headers). */
-export function ListTreeIcon(props: SidebarIconProps) {
-  return (
-    <SidebarIcon {...props} strokeWidth={1.8}>
-      <path d="M21 12h-8" />
-      <path d="M21 6H8" />
-      <path d="M21 18h-8" />
-      <path d="M3 6v4c0 1.1.9 2 2 2h3" />
-      <path d="M3 10v6c0 1.1.9 2 2 2h3" />
-    </SidebarIcon>
-  );
-}
+export const ListTreeIcon = sidebarGlyph(ListTree);

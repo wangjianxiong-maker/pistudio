@@ -46,6 +46,7 @@ import { loadPiSdkInternals, type PiSdkInternals } from "./pi-sdk-internals";
 import { freshFolderTrustBreadth, getProjectTrustStatus, hasTrustRelevantEntries } from "./project-trust";
 import { errorCode, errorMessage } from "./errors";
 import { isRecord } from "./is-record";
+import { readClaudePluginOwnership } from "./claude-plugins";
 
 // What Settings › MCP and the trust dialog list (ADR 0006): the entries of the
 // global `mcp.json` and of a project's `.pi/mcp.json`, read from the files
@@ -901,13 +902,32 @@ export async function readMcpOverview(options: McpOverviewOptions): Promise<McpR
     // The panel's rule for a project's servers being read (`trust.decision === true`).
     projectUntrusted: projectInfo?.trust?.decision !== true,
   });
+  const pluginMcpOwners = new Map<string, { id: string; name: string; enabled: boolean; description?: string; icon?: string }>();
+  for (const owner of readClaudePluginOwnership({ agentDir, cwd: project?.cwd, allowedRoots: project?.allowedRoots })) {
+    for (const name of owner.mcpServerNames) {
+      if (!pluginMcpOwners.has(name)) {
+        pluginMcpOwners.set(name, {
+          id: owner.id,
+          name: owner.name,
+          enabled: owner.enabled,
+          ...(owner.description ? { description: owner.description } : {}),
+          ...(owner.icon ? { icon: owner.icon } : {}),
+        });
+      }
+    }
+  }
+  const serversWithPlugin = servers.map((server) => (
+    server.scope === "global" && pluginMcpOwners.has(server.name)
+      ? { ...server, plugin: pluginMcpOwners.get(server.name)! }
+      : server
+  ));
   // A file whose servers are all listed: statuses of names it no longer defines can go.
   const listedFiles = files.filter((file) => !file.problems.some((item) => item.reason !== "auto-enable-codemode-invalid"));
   return {
     mcp: mcpAvailability(environment, internals, switches?.mcp),
     codemode: await codemodeInfo(agentDir, switches?.codemode, project && projectSettingsLoad ? project.cwd : undefined),
     files,
-    servers: withMcpStatuses(servers, listedFiles),
+    servers: withMcpStatuses(serversWithPlugin, listedFiles),
     ...(switches?.["tool-search"].enabled === false
       ? { toolSearchDisabled: switches["tool-search"].settingsPath ? { settingsPath: switches["tool-search"].settingsPath } : {} }
       : {}),

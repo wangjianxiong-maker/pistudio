@@ -204,3 +204,37 @@ test("enabling keeps an entry's own settings such as autoload", async () => {
 
   assert.deepEqual(await readPackages(), [{ source: alpha, autoload: false }, { source: beta, autoload: false }]);
 });
+
+test("a package owned by plugin management is labelled and refuses native writes", async () => {
+  const pluginId = "route-owner";
+  const pluginDir = join(agentDir, "claude-plugins", pluginId);
+  await mkdir(pluginDir, { recursive: true });
+  await writeFile(join(pluginDir, "package.json"), JSON.stringify({
+    name: `pi-claude-plugin-${pluginId}`,
+    version: "1.0.0",
+  }));
+  await writeFile(join(agentDir, "claude-plugins", "registry.json"), JSON.stringify({
+    version: 1,
+    plugins: [{
+      id: pluginId,
+      name: pluginId,
+      displayName: "Owner Plugin",
+      version: "1.0.0",
+      installPath: pluginDir,
+      enabled: true,
+      registeredMcpNames: [],
+      resources: { skills: [], commands: [], mcpServers: [] },
+      sourceLabel: "test",
+      installedAt: "2026-12-10T03:25:16.076Z",
+    }],
+  }));
+  await writeFile(settingsPath, JSON.stringify({ packages: [pluginDir] }));
+
+  const listed = await (await GET(new Request(`http://localhost/api/plugins?cwd=${encodeURIComponent(cwd)}`))).json();
+  const pkg = listed.packages.find((item) => item.source === pluginDir);
+  assert.deepEqual(pkg.plugin, { id: pluginId, name: "Owner Plugin", enabled: true });
+
+  const refused = await postPlugins({ action: "disable", source: pluginDir, scope: "global" });
+  assert.equal(refused.status, 409);
+  assert.match((await refused.json()).error, /插件管理/);
+});

@@ -1259,11 +1259,7 @@ export function ChatWindow({ agentStrip, onLaunchPlugin, onOutputFiles, session,
   );
 
   if (loading) {
-    return (
-      <div className="flex h-full items-center justify-center text-text-muted">
-         {t("chat.loadingSession")}
-      </div>
-    );
+    return <div aria-hidden="true" className="h-full" />;
   }
 
   if (error) {

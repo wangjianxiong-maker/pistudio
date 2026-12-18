@@ -43,8 +43,16 @@ function toggleSkillFile(
   // a link to the skill's folder or to its file alike: the write lands on the
   // file pi read the skill from. Such a file always opens with a frontmatter
   // block carrying a description, and the edit rewrites one key of that block.
-  if (!skills.some((item) => item.filePath === filePath) || !existsSync(filePath)) {
+  const skill = skills.find((item) => item.filePath === filePath);
+  if (!skill || !existsSync(filePath)) {
     return { status: 404, error: "Skill not found" };
+  }
+  if (skill.plugin) {
+    return {
+      status: 409,
+      error: "该技能由插件提供，修改请到对应插件中进行",
+      code: "plugin_managed",
+    };
   }
   const content = readFileSync(filePath, "utf8");
   const updated = setDisableModelInvocation(content, disableModelInvocation);

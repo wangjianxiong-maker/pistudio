@@ -45,6 +45,7 @@ function runHandleSessionDeleted(capturedSelectedSession, active) {
     setSessionKey: (fn) => { state.sessionKey = fn(state.sessionKey); },
     setActiveTopPanel() {},
     useCallback: (callback) => callback,
+    prepareHomeDataFor() {},
   });
   vm.runInContext(stripTypeScriptTypes(`${handleSessionDeletedBody()}
     handleSessionDeleted("gone-session");
@@ -59,6 +60,7 @@ test("an extension's session end leaves the session and closes only its panel", 
   const state = { deleted: [], closed: [] };
   const context = vm.createContext({
     useCallback: (callback) => callback,
+    prepareHomeDataFor() {},
     handleSessionDeleted: (id) => state.deleted.push(id),
     handleCloseFileTab: (id) => state.closed.push(id),
   });
@@ -100,6 +102,7 @@ test("a side chat's stored draft goes only once its delete succeeded", async () 
     const cleared = [];
     const context = vm.createContext({
       useCallback: (callback) => callback,
+      prepareHomeDataFor() {},
       deleteFamilyMember: async () => refusal,
       clearDraft: (id) => cleared.push(id),
       handleCloseFileTab() {},

@@ -564,7 +564,7 @@ export function ProjectWorktreePicker({
             ref={projectRef}
             type="button"
             className={`uwork-project-pill-btn${inlineProjectMenuOpen ? " is-open" : ""}`}
-            title={project?.root ?? ""}
+            title={isCurrentTemp ? "选择项目" : project?.root}
             aria-haspopup="menu"
             aria-expanded={inlineProjectMenuOpen}
             onClick={() => setInlineProjectMenuOpen((open) => !open)}
@@ -573,7 +573,7 @@ export function ProjectWorktreePicker({
             <span className="uwork-project-pill-label">
               {project && !isCurrentTemp
                 ? (project.alias ?? projectName?.name ?? projectNameOf(project.root))
-                : "不在项目中工作"}
+                : "选择项目"}
             </span>
             <ChevronIcon size={11} className="uwork-project-pill-chevron sidebar-icon-down" />
           </button>

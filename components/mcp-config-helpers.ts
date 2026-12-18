@@ -24,6 +24,7 @@ import type {
   McpSessionStatus,
   McpTestResponse,
   McpTestResult,
+  PluginOwnershipTag,
   ProjectTrustStatus,
 } from "@/lib/api-types";
 import type { MessageKey } from "@/lib/i18n/types";
@@ -324,6 +325,8 @@ export function isBlockingFileProblem(problem: McpConfigFileProblem): boolean {
 
 export interface McpServerGroup {
   scope: McpScope;
+  /** Servers of one installed plugin: their own section, read here only. */
+  plugin?: PluginOwnershipTag;
   /** Absent when the file was not read: a project the route refused (see the load's `projectError`). */
   file?: McpConfigFileInfo;
   servers: McpServerInfo[];
@@ -336,14 +339,27 @@ export interface McpServerGroup {
  */
 export function mcpServerGroups(data: Pick<McpResponse, "files" | "servers">, hasProject: boolean): McpServerGroup[] {
   const scopes: McpScope[] = hasProject ? ["project", "global"] : ["global"];
-  return scopes.map((scope) => {
+  const groups: McpServerGroup[] = scopes.map((scope) => {
     const file = data.files.find((info) => info.scope === scope);
     return {
       scope,
       ...(file ? { file } : {}),
-      servers: data.servers.filter((server) => server.scope === scope),
+      servers: data.servers.filter((server) => server.scope === scope && !(scope === "global" && server.plugin)),
     };
   });
+  const pluginGroups = new Map<string, McpServerGroup>();
+  for (const server of data.servers) {
+    if (server.scope !== "global" || !server.plugin || !server.plugin.enabled) continue;
+    let group = pluginGroups.get(server.plugin.id);
+    if (!group) {
+      group = { scope: "global", plugin: server.plugin, servers: [] };
+      pluginGroups.set(server.plugin.id, group);
+    }
+    group.servers.push(server);
+  }
+  groups.push(...Array.from(pluginGroups.values()).sort((a, b) =>
+    (a.plugin?.name ?? "").localeCompare(b.plugin?.name ?? "", undefined, { sensitivity: "base" })));
+  return groups;
 }
 
 /** Turned-on and total entries, the `n/m` a group heading shows. */

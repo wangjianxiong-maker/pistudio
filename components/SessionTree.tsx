@@ -34,7 +34,7 @@ import {
 import type { SessionInfo } from "@/lib/types";
 import { isPlainActivation, sessionDeepLink } from "@/lib/session-links";
 import { SESSION_DRAG_MIME, sessionDragData } from "@/lib/session-drag";
-import { formatRelativeTime, formatShortRelativeTime } from "@/lib/i18n/format";
+import { formatShortRelativeTime } from "@/lib/i18n/format";
 import { skillExpansionToCommand } from "@/lib/slash-display";
 import { useGroupDrag, type GroupDragHandlers } from "@/hooks/useGroupDrag";
 import { useI18n } from "@/hooks/useI18n";
@@ -44,12 +44,13 @@ import {
   ArchiveIcon,
   BranchIcon,
   ChevronIcon,
-  FolderIcon,
+  ProjectFolderIcon,
   FolderPlusIcon,
   ProjectFolderOpenIcon,
   ListTreeIcon,
   MessageCirclePlusIcon,
   MoreIcon,
+  TaskMoreIcon,
   PinIcon,
   PlusIcon,
   RestoreIcon,
@@ -118,6 +119,12 @@ export interface SessionTreeProps {
   /** The project whose group header is a name field (its menu's Rename…). */
   renamingProjectKey: string | null;
   confirmDeleteRootId: string | null;
+  /** Task row showing its inline archive confirmation, if any. */
+  archiveConfirmingRootId: string | null;
+  /** Project row showing its inline archive confirmation, if any. */
+  archiveConfirmingProjectKey: string | null;
+  onArchiveConfirm(): void;
+  onArchiveCancel(): void;
   /** Row whose menu is open: kept mounted, its ⋯ shown pressed. A group row's key works too. */
   activeMenuRowKey: string | null;
   onSelectFamily(family: SessionFamily): void;
@@ -356,7 +363,7 @@ export function SessionTree(props: SessionTreeProps): ReactNode {
 
   // "Show more" / "show less" change the rows under the pointer. After "show
   // less" the list can shrink by hundreds of pixels, and after a keyboard
-  // "show more" the focused button moves 20 rows down: either way the more
+  // "show more" the focused button moves down by one page: either way the more
   // row is scrolled back into view. The button a keyboard user was on may be
   // the one that disappears (the last "show more", any "show less"), or the
   // whole row may go; focus then moves to what remains of the row, else to
@@ -491,6 +498,7 @@ export function SessionTree(props: SessionTreeProps): ReactNode {
                     now={now}
                     renaming={row.family.root.id === renamingRootId}
                     confirming={row.family.root.id === confirmDeleteRootId}
+                    archiveConfirming={row.family.root.id === props.archiveConfirmingRootId}
                     menuOpen={menuOpen}
                     handlers={handlersRef}
                   />
@@ -509,6 +517,7 @@ export function SessionTree(props: SessionTreeProps): ReactNode {
                     height={height}
                     menuOpen={menuOpen}
                     renaming={renaming}
+                    archiveConfirming={row.project.key === props.archiveConfirmingProjectKey}
                     // A header that is a name field is no handle to drag.
                     canDrag={canMoveGroups && !renaming && groupsPerBand[row.project.pinned ? "pinned" : "other"] > 1}
                     dragPhase={dragView?.projectKey === row.project.key ? dragView.phase : null}
@@ -533,7 +542,7 @@ export function SessionTree(props: SessionTreeProps): ReactNode {
       {ghostRow && ghostProject && (
         <div ref={ghostRef} className="session-tree-row session-tree-group session-tree-drag-ghost" aria-hidden="true">
           <span className="session-tree-group-toggle">
-            <ChevronIcon size={12} strokeWidth={3} className={`session-tree-chevron${ghostRow.expanded ? " is-open" : ""}`} />
+            <ProjectFolderIcon size={16} className="session-tree-group-folder" />
             <span className="session-tree-group-name">{ghostProject.name}</span>
             {ghostProject.pinned && <PinIcon size={10} className="session-tree-group-pin" />}
           </span>
@@ -544,16 +553,6 @@ export function SessionTree(props: SessionTreeProps): ReactNode {
 }
 
 type Handlers = RefObject<SessionTreeProps>;
-
-function rowStyle(top: number, height: number, kind?: "session" | "group") {
-  if (kind === "session" && height === 32) {
-    return { top: top + 2, height: 28 };
-  }
-  if (kind === "group" && height === 34) {
-    return { top: top + 1, height: 32 };
-  }
-  return { top, height };
-}
 
 /** A session row dragged into the composer quotes that session (#1716). The row
  *  writes it under our own type, so the drop tells it apart from a file, and a
@@ -581,6 +580,7 @@ const SessionRowView = memo(function SessionRowView({
   now,
   renaming,
   confirming,
+  archiveConfirming,
   menuOpen,
   handlers,
 }: {
@@ -591,6 +591,7 @@ const SessionRowView = memo(function SessionRowView({
   now: number;
   renaming: boolean;
   confirming: boolean;
+  archiveConfirming: boolean;
   menuOpen: boolean;
   handlers: Handlers;
 }) {
@@ -606,6 +607,7 @@ const SessionRowView = memo(function SessionRowView({
     context === "archive" ? "is-archived" : "",
     menuOpen ? "is-menu-open" : "",
     confirming ? "is-confirming" : "",
+    archiveConfirming ? "is-archive-confirming" : "",
     renaming ? "is-renaming" : "",
   ].filter(Boolean).join(" ");
 
@@ -616,7 +618,7 @@ const SessionRowView = memo(function SessionRowView({
     return (
       <div
         className={className}
-        style={rowStyle(top, height)}
+        style={{ top, height }}
         data-row-key={row.key}
         onKeyDown={(event) => {
           if (event.key !== "Escape" || isImeKey(event)) return;
@@ -644,7 +646,7 @@ const SessionRowView = memo(function SessionRowView({
 
   if (renaming) {
     return (
-      <div className={className} style={rowStyle(top, height)} data-row-key={row.key}>
+      <div className={className} style={{ top, height }} data-row-key={row.key}>
         <RenameInput
           initialValue={title}
           label={t("sidebar.rename")}
@@ -659,24 +661,9 @@ const SessionRowView = memo(function SessionRowView({
   // A fork named by the sidebar's Fork: the ellipsis cuts its title before
   // the suffix that tells it from its source, never the suffix.
   const forkTitle = root.name && root.relation?.kind === "fork" ? splitForkSuffix(root.name) : null;
-  const details = root.detailsPending ? "…" : t("sidebar.messagesCount", { count: root.messageCount });
-  const projectPart = context === "pinned" || context === "recent" ? `${row.project.name} · ` : "";
-  const tooltip = `${title}\n${projectPart}${details} · ${formatRelativeTime(root.modified, locale, nowDate)}${branch ? ` · ⑂ ${branch}` : ""}`;
-
   const meta = context === "pinned" || context === "recent"
     ? <span className="session-tree-project">{row.project.name}</span>
     : formatShortRelativeTime(family.latestModified, locale, nowDate);
-
-  const taskHoverCard = JSON.stringify({
-    kind: "task",
-    title,
-    workspaceName: row.project.name,
-    path: root.cwd,
-    lastActivity: formatRelativeTime(family.latestModified, locale, nowDate),
-    branch: root.branch ?? null,
-    isWorktree: Boolean(root.isWorktree),
-    details,
-  });
 
   // Archive (or restore) one click away: desktop only, never for a running
   // family, which would come straight back.
@@ -699,15 +686,16 @@ const SessionRowView = memo(function SessionRowView({
           {branch}
         </span>
       )}
-      <span className="session-tree-meta">{meta}</span>
+      {!archiveConfirming && <span className="session-tree-meta">{meta}</span>}
     </>
   );
 
   return (
     <div
       className={className}
-      style={rowStyle(top, height, "session")}
+      style={{ top, height }}
       data-row-key={row.key}
+      data-archive-confirming={archiveConfirming ? "true" : undefined}
       draggable={!status.transient}
       onDragStart={(event) => startSessionDrag(event, root)}
       onClick={() => handlers.current.onSelectFamily(family)}
@@ -731,13 +719,13 @@ const SessionRowView = memo(function SessionRowView({
               handlers.current.onTogglePinFamily?.(family, !isPinned);
             }}
           >
-            <PinIcon size={12} />
+            <PinIcon size={16} />
           </button>
         );
       })()}
       {status.transient ? (
         // No file yet: a link would open a session no other tab can load.
-        <button type="button" className="session-tree-main" data-hover-card={taskHoverCard} aria-current={status.selected ? "true" : undefined}>
+        <button type="button" className="session-tree-main" aria-current={status.selected ? "true" : undefined}>
           {mainContent}
         </button>
       ) : (
@@ -748,7 +736,6 @@ const SessionRowView = memo(function SessionRowView({
         <a
           className="session-tree-main"
           href={sessionDeepLink(root.id)}
-          data-hover-card={taskHoverCard}
           aria-current={status.selected ? "true" : undefined}
           onClick={(event) => {
             // The row's handler must not select it again, nor on a modified click.
@@ -763,7 +750,18 @@ const SessionRowView = memo(function SessionRowView({
       )}
       {!status.transient && (
         <span className="session-tree-actions">
-          {quickAction && (context === "archive" ? (
+          {archiveConfirming ? (
+            <button
+              type="button"
+              className="uwork-archive-confirm"
+              onClick={(event) => {
+                event.stopPropagation();
+                handlers.current.onArchiveConfirm();
+              }}
+            >
+              {t("sidebar.archiveConfirm")}
+            </button>
+          ) : quickAction && (context === "archive" ? (
             <button
               type="button"
               className="session-tree-action session-tree-quick-action"
@@ -787,7 +785,7 @@ const SessionRowView = memo(function SessionRowView({
                 handlers.current.onArchiveFamily(family);
               }}
             >
-              <ArchiveIcon size={13} />
+              <ArchiveIcon size={14} />
             </button>
           ))}
         </span>
@@ -943,6 +941,7 @@ const GroupRowView = memo(function GroupRowView({
   height,
   menuOpen,
   renaming,
+  archiveConfirming,
   canDrag,
   dragPhase,
   drag,
@@ -955,6 +954,8 @@ const GroupRowView = memo(function GroupRowView({
   menuOpen: boolean;
   /** The header is a field for the project's display name. */
   renaming: boolean;
+  /** The header is showing its inline archive confirmation. */
+  archiveConfirming: boolean;
   /** Its band has another group to move it past. */
   canDrag: boolean;
   /** This group is picked up by a long-press, or being dragged. */
@@ -969,6 +970,7 @@ const GroupRowView = memo(function GroupRowView({
     "session-tree-row session-tree-group",
     project.current ? "is-current" : "",
     menuOpen ? "is-active" : "",
+    archiveConfirming ? "is-archive-confirming" : "",
     dragPhase === "armed" ? "is-drag-armed" : "",
   ].filter(Boolean).join(" ");
 
@@ -989,7 +991,7 @@ const GroupRowView = memo(function GroupRowView({
   // code points: whatever fits the field, the server takes.
   if (renaming) {
     return (
-      <div ref={rowRef} className={`${className} is-renaming`} style={rowStyle(top, height)} data-row-key={row.key}>
+      <div ref={rowRef} className={`${className} is-renaming`} style={{ top, height }} data-row-key={row.key}>
         <RenameInput
           initialValue={project.name}
           label={t("sidebar.projectName")}
@@ -1005,39 +1007,46 @@ const GroupRowView = memo(function GroupRowView({
     <div
       ref={rowRef}
       className={className}
-      style={rowStyle(top, height, "group")}
+      style={{ top, height }}
       data-row-key={row.key}
+      data-archive-confirming={archiveConfirming ? "true" : undefined}
       onPointerDown={canDrag ? (event) => drag.onPointerDown(event, project.key) : undefined}
     >
       <button
         type="button"
         className="session-tree-group-toggle"
         aria-expanded={expanded}
-        data-hover-card={JSON.stringify({
-          kind: "project",
-          title: project.name,
-          path: project.root,
-        })}
         onClick={(event) => handlers.current.onToggleGroup(project.key, event.altKey)}
       >
         {/* UWork-style project folder icon (closed / open) */}
         {expanded ? (
           <ProjectFolderOpenIcon size={16} className="session-tree-group-folder is-open" />
         ) : (
-          <FolderIcon size={16} className="session-tree-group-folder" />
+          <ProjectFolderIcon size={16} className="session-tree-group-folder" />
         )}
         <span className="session-tree-group-name">{project.name}</span>
         {project.pinned && <PinIcon size={10} className="session-tree-group-pin" label={t("sidebar.pinnedProject")} />}
-        <ChevronIcon size={14} className={`office-project-chevron${expanded ? " is-open" : ""}`} />
         {!expanded && <ActivitySummary running={row.running} awaiting={row.awaiting} unread={row.unread} t={t} />}
       </button>
-      <span className="office-project-count">{row.count}</span>
-      <span className="session-tree-group-actions">
+      <span className={`session-tree-group-actions${archiveConfirming ? " is-archive-confirming" : ""}`}>
+        {archiveConfirming ? (
+          <button
+            type="button"
+            className="uwork-archive-confirm"
+            onClick={(event) => {
+              event.stopPropagation();
+              handlers.current.onArchiveConfirm();
+            }}
+          >
+            {t("sidebar.archiveConfirm")}
+          </button>
+        ) : (
+        <>
         <button
           type="button"
           className={`session-tree-group-action${menuOpen ? " is-active" : ""}`}
-          aria-label={t("sidebar.projectActions", { name: project.name })}
-          title={t("sidebar.projectActions", { name: project.name })}
+          aria-label={t("sidebar.more")}
+          title={t("sidebar.more")}
           aria-haspopup="menu"
           aria-expanded={menuOpen}
           onClick={(event) => {
@@ -1045,7 +1054,7 @@ const GroupRowView = memo(function GroupRowView({
             handlers.current.onGroupMenu(project, event.currentTarget);
           }}
         >
-          <MoreIcon size={14} />
+          <TaskMoreIcon size={14} />
         </button>
         {handlers.current.onGroupViewFiles && (
           <button
@@ -1073,6 +1082,8 @@ const GroupRowView = memo(function GroupRowView({
         >
           <MessageCirclePlusIcon size={14} />
         </button>
+        </>
+        )}
       </span>
     </div>
   );
@@ -1100,7 +1111,7 @@ const PlainRowView = memo(function PlainRowView({
   onMoreAction: (rowKey: string, key: string, action: "more" | "less", button: HTMLElement) => void;
 }) {
   const { t } = useI18n();
-  const style = rowStyle(top, height);
+  const style = { top, height };
 
   switch (row.kind) {
     case "pinned-header":
@@ -1161,7 +1172,7 @@ const PlainRowView = memo(function PlainRowView({
               data-more-action="more"
               onClick={(event) => onMoreAction(row.key, moreKey, "more", event.currentTarget)}
             >
-              {t("sidebar.showMore", { count: row.hidden })}
+              {t("sidebar.showMore")}
             </button>
           )}
           {row.canShowLess && (
@@ -1244,12 +1255,11 @@ const ArchiveGroupRowView = memo(function ArchiveGroupRowView({
     menuOpen ? "is-active" : "",
   ].filter(Boolean).join(" ");
   return (
-    <div className={className} style={rowStyle(top, height)} data-row-key={row.key}>
+    <div className={className} style={{ top, height }} data-row-key={row.key}>
       <button
         type="button"
         className="session-tree-group-toggle"
         aria-expanded={expanded}
-        title={project.root}
         onClick={(event) => handlers.current.onToggleArchiveGroup?.(project.key, event.altKey)}
       >
         <ChevronIcon size={12} strokeWidth={3} className={`session-tree-chevron${expanded ? " is-open" : ""}`} />

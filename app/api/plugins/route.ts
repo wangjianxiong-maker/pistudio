@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { existsSync, readFileSync, statSync } from "fs";
-import { basename, dirname, extname, join, relative, sep } from "node:path";
+import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
 import {
   DefaultPackageManager,
   getAgentDir,
@@ -14,7 +14,7 @@ import { hasJsonContentType, isApiRequestAllowed } from "@/lib/request-security"
 import { getProjectTrustStatus } from "@/lib/project-trust";
 import { isPluginSourceCheckable, toPluginScope } from "@/lib/plugin-updates";
 import { invalidateModelRuntimeWithExtensions } from "@/lib/model-runtime";
-import { syncClaudePluginFromNativePackageAction } from "@/lib/claude-plugins";
+import { readClaudePluginOwnership, syncClaudePluginFromNativePackageAction } from "@/lib/claude-plugins";
 import { disposePluginUiClients } from "@/lib/plugin-ui-runtime";
 import type {
   PluginDiagnostic,
@@ -45,6 +45,22 @@ function keyFor(source: string, scope: PluginScope): string {
 function getPackageSource(entry: PackageSource): string {
   return typeof entry === "string" ? entry : entry.source;
 }
+function pluginOwnerForPackage(
+  source: string,
+  installedPath: string | undefined,
+  owners: readonly ReturnType<typeof readClaudePluginOwnership>[number][],
+) {
+  const candidates = new Set<string>([resolve(source), ...(installedPath ? [resolve(installedPath)] : [])]);
+  return owners.find((owner) => candidates.has(resolve(owner.installPath)));
+}
+
+function pluginManagedPackageError(owner: { name: string }) {
+  return NextResponse.json(
+    { error: `插件「${owner.name}」由插件管理，请在插件管理中启用、停用或卸载插件` },
+    { status: 409 },
+  );
+}
+
 
 function isDisabledPackage(entry: PackageSource): boolean {
   if (typeof entry === "string") return false;
@@ -339,6 +355,7 @@ async function readPlugins(cwd: string): Promise<PluginsResponse> {
   let standaloneExtensions: PluginStandaloneExtensionInfo[] = [];
   let totals = emptyCounts();
   const disabledByPackage = getDisabledPackages(settingsManager);
+  const pluginOwners = readClaudePluginOwnership({ agentDir, cwd: cwd || null });
 
   try {
     const resolved = await packageManager.resolve(async (source) => {
@@ -365,6 +382,7 @@ async function readPlugins(cwd: string): Promise<PluginsResponse> {
     const resources = resourcesByPackage.get(key) ?? [];
     const resourceCount = counts.extensions + counts.skills + counts.prompts + counts.themes;
     const packageMetadata = readPackageMetadata(pkg.installedPath);
+    const pluginOwner = pluginOwnerForPackage(pkg.source, pkg.installedPath, pluginOwners);
     if (!pkg.installedPath) {
       diagnostics.push({
         type: "warning",
@@ -386,6 +404,17 @@ async function readPlugins(cwd: string): Promise<PluginsResponse> {
       counts,
       resources,
       status: disabled ? "disabled" : resourceCount > 0 ? "loaded" : pkg.installedPath ? "installed" : "missing",
+      ...(pluginOwner
+        ? {
+            plugin: {
+              id: pluginOwner.id,
+              name: pluginOwner.name,
+              enabled: pluginOwner.enabled,
+              ...(pluginOwner.description ? { description: pluginOwner.description } : {}),
+              ...(pluginOwner.icon ? { icon: pluginOwner.icon } : {}),
+            },
+          }
+        : {}),
     } satisfies PluginPackageInfo;
   });
 
@@ -438,6 +467,7 @@ export async function POST(req: Request) {
     }
 
     const agentDir = getAgentDir();
+    const pluginOwners = readClaudePluginOwnership({ agentDir, cwd: body.cwd });
     const projectTrust = getProjectTrustStatus(body.cwd, agentDir);
     const settingsManager = SettingsManager.create(body.cwd, agentDir, {
       projectTrusted: projectTrust.trusted,
@@ -450,6 +480,11 @@ export async function POST(req: Request) {
       const packages = readPackageList(body.packages);
       if (!packages) {
         return NextResponse.json({ error: "packages must be a list of { source, scope }" }, { status: 400 });
+      }
+      for (const pkg of packages) {
+        if (pkg.scope !== "global") continue;
+        const owner = pluginOwnerForPackage(pkg.source, undefined, pluginOwners);
+        if (owner) return pluginManagedPackageError(owner);
       }
       const results = await setPackageListDisabled(
         settingsManager,
@@ -487,6 +522,10 @@ export async function POST(req: Request) {
     });
     const source = body.source?.trim();
     const local = scope === "project";
+    if (source && scope === "global" && body.action !== "install") {
+      const owner = pluginOwnerForPackage(source, undefined, pluginOwners);
+      if (owner) return pluginManagedPackageError(owner);
+    }
 
     if (body.action === "install") {
       if (!source) return NextResponse.json({ error: "source required" }, { status: 400 });
@@ -510,7 +549,15 @@ export async function POST(req: Request) {
           { status: 403 },
         );
       }
-      await packageManager.update(source);
+      if (source) {
+        await packageManager.update(source);
+      } else {
+        // Update all packages except those managed by plugin management.
+        for (const pkg of packageManager.listConfiguredPackages()) {
+          if (toPluginScope(pkg.scope) === "global" && pluginOwnerForPackage(pkg.source, pkg.installedPath, pluginOwners)) continue;
+          await packageManager.update(pkg.source);
+        }
+      }
     } else if (body.action === "disable") {
       if (!source) return NextResponse.json({ error: "source required" }, { status: 400 });
       const synced = await syncClaudePluginFromNativePackageAction({

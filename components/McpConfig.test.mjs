@@ -111,7 +111,7 @@ test("without a project only the global file is listed, under the Code mode row"
   const html = view();
   const shown = text(html);
   assert.ok(!shown.includes(messages["skills.scope.project"]), "no Project group without a project");
-  assert.match(decode(html), /class="config-sidebar-group-label-text">global</);
+  assert.match(decode(html), /class="config-sidebar-group-label-text">Installed</);
   // Code mode comes first, so the 190px phone sidebar always shows it.
   const sidebar = decode(html).slice(decode(html).indexOf('class="config-sidebar-list"'));
   assert.ok(sidebar.indexOf("Code mode: Automatic") < sidebar.indexOf("github: On"));
@@ -133,14 +133,7 @@ test("with a project, its group comes first and every row names its state", () =
   });
   const html = view({ cwd: "/Users/me/repo", load: { state: "loaded", data } });
   const markup = decode(html);
-  assert.ok(markup.indexOf(">project<") < markup.indexOf(">global<"));
-  // Each heading holds its n/m count and the group switch, on only while every server is.
-  assert.match(markup, /<span class="config-sidebar-group-count">1\/2<\/span><button type="button" role="switch" aria-checked="false" aria-label="Turn on every global server"/);
-  // The untrusted project's switch waits for trust, pointing at the notice that says so.
-  const projectSwitch = markup.match(/<span class="config-sidebar-group-count">2\/2<\/span>(<button[^>]*>)/)?.[1];
-  assert.match(projectSwitch, /aria-checked="true" aria-label="Turn off every project server" aria-describedby="([^"]+)"[^>]*disabled=""/);
-  const noticeId = projectSwitch.match(/aria-describedby="([^"]+)"/)[1];
-  assert.match(markup, new RegExp(`<div id="${noticeId}" role="status" class="config-notice">This project is not trusted`));
+  assert.ok(markup.indexOf(">project<") < markup.indexOf(">Installed<"));
   // The project is not trusted, so its entry does not connect and the global one is not replaced.
   assert.match(row(html, "shared: Project"), /aria-label="shared: Project not trusted"/);
   assert.match(row(html, "shared: On"), /aria-label="shared: On"/);
@@ -414,7 +407,7 @@ test("loading, a failed load and an empty listing each say so", () => {
   );
   const empty = text(view({ load: { state: "loaded", data: overview() } }));
   assert.match(empty, /No MCP servers yet\. Servers in ~\/\.pi\/agent\/mcp\.json and in a project's \.pi\/mcp\.json appear here\./);
-  assert.match(empty, /global No servers/);
+  assert.match(empty, /Installed No servers/);
   assert.doesNotMatch(empty, /0 of 0/);
   assert.match(text(view({ selected: "global\0gone" })), /Select a server or Code mode\./);
   assert.match(decode(view({ refreshing: true })), /<button type="button" disabled="" class="config-button config-button-secondary config-button-default">Refresh<\/button>/);
@@ -878,10 +871,7 @@ test("why a server cannot be changed is visible text its controls point at, said
   assert.match(mcpOff.toggle, /disabled=""/);
   assert.match(mcpOff.toggle, new RegExp(`aria-describedby="${noticeIdOf(offHtml, "MCP is off")}"`));
   assert.match(text(offHtml), /MCP is off: PI_STUDIO_DISABLE_MCP is set where PiStudio runs\. The servers are listed, but no session connects them\. Servers cannot be changed here while MCP is off\./);
-  const offSwitch = decode(offHtml).match(/<span class="config-sidebar-group-count">1\/2<\/span>(<button[^>]*>)/)[1];
-  const bannerId = offSwitch.match(/aria-describedby="([^"]+)"/)?.[1];
-  assert.ok(bannerId, "the disabled group switch points at the banner");
-  assert.match(decode(offHtml), new RegExp(`<div id="${bannerId}" role="status" class="config-notice">MCP is off`));
+  assert.match(decode(offHtml), /<div id="[^"]+" role="status" class="config-notice">MCP is off/);
   // -builtin:mcp leaves the files writable: a project can turn MCP back on.
   const builtin = writeView({ data: { mcp: { available: false, reason: "builtin-disabled", error: "x", settingsPath: "/s.json" } } });
   assert.doesNotMatch(detailControls(builtin).toggle, /disabled/);
@@ -908,8 +898,6 @@ test("while a change is on its way every control waits, and the one in use says 
   assert.equal(switching.remove[1], "Remove");
   // A load on its way holds the controls too, so a click acts on the listing shown.
   assert.match(detailControls(writeView({ view: { refreshing: true } })).toggle, /disabled=""/);
-  // The group switch shows its own wait (on: the one server off references PI_STUDIO_PASSWORD).
-  assert.match(decode(writeView({ view: { busy: "group:global" } })), /<span class="config-sidebar-group-count">1\/2<\/span><button type="button" role="switch" aria-checked="true" aria-busy="true"/);
 });
 
 test("a failed change is said in the server's pane with its reason, and a timeout as possibly landed", () => {
@@ -932,12 +920,12 @@ test("the group switch names what it left undone under the heading", () => {
   } } }));
   const status = html.match(/<div class="config-sidebar-group-status">([\s\S]*?)<\/div><\/div>/)?.[1];
   assert.ok(status, "the status sits under the Global heading");
-  assert.ok(html.indexOf("config-sidebar-group-status") > html.indexOf(">global<"));
+  assert.ok(html.indexOf("config-sidebar-group-status") > html.indexOf(">Installed<"));
   assert.match(status, /<div role="status" class="config-sidebar-group-note">1 server\(s\) that reference PI_STUDIO_PASSWORD stayed off\.<\/div>/);
   assert.match(status, /<div role="alert" class="config-sidebar-group-error">Could not change 2 of 3 servers:\ngone: The file no longer defines this server\.\nodd: EIO/);
   const whole = decode(writeView({ view: { groupStatus: { scope: "project", keptOff: 0, failures: [], total: 1, error: { error: "x", reason: "project-untrusted" } } } }));
   assert.match(whole, /<div role="alert" class="config-sidebar-group-error">Could not change the server: This project is not trusted, so PiStudio does not change its \.pi\/mcp\.json\.<\/div>/);
-  assert.ok(whole.indexOf("config-sidebar-group-error") < whole.indexOf(">global<"), "under the Project heading");
+  assert.ok(whole.indexOf("config-sidebar-group-error") < whole.indexOf(">Installed<"), "under the Project heading");
 });
 
 test("a removal offers Undo until the route lets it go, and says why an undo failed", () => {
@@ -958,26 +946,10 @@ function groupSwitch(html, count) {
   return decode(html).match(new RegExp(`<span class="config-sidebar-group-count">${count.replace("/", "\\/")}</span>(<button[^>]*>)`))?.[1];
 }
 
-test("a group holding a server the switch never turns on can still be switched off from its heading", () => {
-  // docs is on and pw, the only server off, references PI_STUDIO_PASSWORD: the switch reads on and
-  // offers to turn the group off. Reading "every row on" kept it off for good, and each click
-  // asked to turn on again and sent nothing.
-  assert.match(groupSwitch(writeView(), "1/2"), /aria-checked="true" aria-label="Turn off every global server"/);
-  // The count still says what the file says.
-  const pwOff = server({ name: "pw", transport: "http", url: "https://pw/mcp", enabled: false, webPasswordField: { kind: "header", name: "Authorization" } });
-  assert.match(
-    groupSwitch(writeView({ data: { servers: [server({ name: "docs", enabled: false, transport: "http", url: "https://docs/mcp" }), pwOff] } }), "0/2"),
-    /aria-checked="false" aria-label="Turn on every global server"/,
-  );
-  // The shared switch's click asks for the opposite of what it shows.
-  const asked = [];
-  const heading = ConfigSidebarGroupSwitch({ enabled: 1, total: 2, checked: true, label: "x", onChange: (next) => asked.push(next) });
-  const toggle = heading.props.children[1];
-  assert.equal(toggle.props.checked, true);
-  toggle.type(toggle.props).props.onClick();
-  assert.deepEqual(asked, [false]);
-  // Without `checked` it keeps the Skills and Plugins rule.
-  assert.equal(ConfigSidebarGroupSwitch({ enabled: 1, total: 2, label: "x", onChange() {} }).props.children[1].props.checked, false);
+test("group headings no longer carry a select-all switch", () => {
+  const markup = decode(writeView());
+  assert.doesNotMatch(markup, /Turn on every|Turn off every/);
+  assert.ok(!markup.includes("config-sidebar-group-switch"));
 });
 
 test("an entry that is not an object can be removed but not switched, and says so", () => {
@@ -987,8 +959,6 @@ test("an entry that is not an object can be removed but not switched, and says s
   assert.equal(controls.note, "This entry is not an object, so it cannot be turned on or off. Remove it, or fix it in the file.");
   assert.match(controls.toggle, new RegExp(`aria-describedby="${controls.noteId}"[^>]*disabled=""`));
   assert.doesNotMatch(controls.remove[0], /disabled/);
-  // It reads as on in the count, but does not hold the group switch off.
-  assert.match(groupSwitch(html, "2/2"), /aria-checked="true"/);
 });
 
 test("a Code mode save and a server change never overlap", () => {
@@ -998,7 +968,6 @@ test("a Code mode save and a server change never overlap", () => {
   const controls = detailControls(saving);
   assert.match(controls.toggle, /disabled=""/);
   assert.match(controls.remove[0], /disabled=""/);
-  assert.match(groupSwitch(saving, "1/2"), /disabled=""/);
   assert.match(decode(saving), /<button type="button" disabled="" class="config-button config-button-secondary config-button-default">Refresh<\/button>/);
   // While a server change runs, neither Code mode option can be chosen.
   const info = { sandbox: { state: "available" }, builtinDisabled: false, preference: "automatic" };

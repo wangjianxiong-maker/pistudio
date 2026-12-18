@@ -535,7 +535,7 @@ export function McpAppTab({
         src={iframeSrc}
         title={tab.title}
         aria-label={tab.title}
-        sandbox="allow-scripts"
+        sandbox="allow-scripts allow-same-origin"
         style={{
           flex: 1,
           minHeight: 0,

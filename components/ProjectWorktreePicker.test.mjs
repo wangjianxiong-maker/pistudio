@@ -42,6 +42,13 @@ function render(props = {}) {
   })));
 }
 
+test("inline: standalone tasks prompt for a project without exposing the temporary path", () => {
+  const root = "/home/me/.pi/workspace/task-1";
+  const html = render({ layout: "inline", context: { ...context, cwd: root, project: { key: root, root }, worktrees: null, currentWorktreePath: null } });
+  assert.match(html, /class="uwork-project-pill-label">选择项目<\/span>/);
+  assert.doesNotMatch(html, /\.pi\/workspace/);
+});
+
 test("inline: the project's name and the branch as text, no path and no notes", () => {
   const html = render({ layout: "inline", homeDir: "/home/me" });
   assert.match(html, /^<div class="project-picker is-inline" role="group" aria-label="Project and worktree">/);

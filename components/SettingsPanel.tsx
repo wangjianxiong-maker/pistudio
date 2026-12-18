@@ -3,8 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useI18n } from "@/hooks/useI18n";
 import { useIsMobile } from "@/hooks/useIsMobile";
-import { useTheme } from "@/hooks/useTheme";
-import { THEME_OPTIONS } from "@/lib/theme";
+import { AppearanceControls } from "./AppearanceControls";
 import {
   CHAT_CONTENT_WIDTH_DEFAULT,
   CHAT_CONTENT_WIDTH_MAX,
@@ -68,6 +67,8 @@ interface Props {
   onOpenTrustDialog?: () => void;
   /** Settings › MCP added a project server, which changed `cwd`'s trust (and may have trusted a fresh folder). */
   onProjectTrustChanged?: (cwd: string, status: ProjectTrustStatus) => void;
+  /** Settings › 插件: opens an enabled Claude/iWork plugin. */
+  onOpenPlugin?: (pluginId: string) => void;
 }
 
 const GROUP_LABELS: Record<SettingsSectionGroupId, string> = {
@@ -174,7 +175,6 @@ const QUEUE_MODES = [
 
 function AppearanceSettings() {
   const { t } = useI18n();
-  const { preference, setThemePreference } = useTheme();
   const { width: chatContentWidth, setWidth: setChatContentWidth, fontSize, setFontSize } = useChatAppearance();
 
   return (
@@ -183,42 +183,7 @@ function AppearanceSettings() {
         <h3 className={styles.sectionHeading}>{t("settings.appearance")}</h3>
         <div className={styles.card}>
           <div className={styles.rowStack}>
-            <div role="radiogroup" aria-label={t("settings.appearance")} className="settings-theme-options">
-              {THEME_OPTIONS.map((option) => {
-                const selected = preference === option.id;
-                return (
-                  <label
-                    key={option.id}
-                    className="settings-theme-option"
-                    data-system={option.id === "auto" || undefined}
-                    data-wide={option.id === "contrast-light" || option.id === "contrast-dark" || option.id === "zenburn" || undefined}
-                  >
-                    <input
-                      type="radio"
-                      name="theme"
-                      value={option.id}
-                      checked={selected}
-                      onChange={() => setThemePreference(option.id)}
-                      className="sr-only"
-                    />
-                    {option.id === "auto" ? (
-                      <span className="settings-theme-swatch settings-theme-system" aria-hidden="true">
-                        <span data-theme="light" className="settings-theme-chip" />
-                        <span data-theme="dark" className="settings-theme-chip" />
-                        <span className="settings-theme-system-name">{t(option.label)}</span>
-                      </span>
-                    ) : (
-                      <span className="settings-theme-swatch" aria-hidden="true">
-                        <span data-theme={option.id} className="settings-theme-fill">
-                          <span className="settings-theme-name">{t(option.label)}</span>
-                        </span>
-                      </span>
-                    )}
-                    <span className="sr-only">{t(option.label)}</span>
-                  </label>
-                );
-              })}
-            </div>
+            <AppearanceControls />
           </div>
         </div>
       </section>
@@ -1003,6 +968,7 @@ export function SettingsPanel({
   projectTrust,
   onOpenTrustDialog,
   onProjectTrustChanged,
+  onOpenPlugin,
 }: Props) {
   const { t } = useI18n();
   const [section, setSection] = useState<SettingsSection>(initialSection);
@@ -1139,12 +1105,13 @@ export function SettingsPanel({
               <button
                 type="button"
                 className={styles.backBtn}
+                title={t("settings.backWorkspace")}
                 onClick={onClose}
               >
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <path d="m15 18-6-6 6-6" />
                 </svg>
-                <span>返回应用</span>
+                <span>{t("settings.backWorkspace")}</span>
               </button>
             </div>
 
@@ -1167,6 +1134,7 @@ export function SettingsPanel({
                         key={item.id}
                         type="button"
                         data-settings-section-nav={item.id}
+                        aria-label={item.label}
                         className={`${styles.navItem}${selected ? ` ${styles.navItemActive}` : ""}`}
                         disabled={disabled}
                         title={disabled ? t("settings.projectRequired") : item.label}
@@ -1268,7 +1236,7 @@ export function SettingsPanel({
                 />
               ))}
               {cwd && sectionHost("agents", <AgentsConfig embedded key={cwd} cwd={cwd} projects={projects} sessionId={sessionId} trust={projectTrust} onClose={onClose} onReloaded={onSessionReloaded} onDirtyChange={reportAgentsDirty} />)}
-              {cwd && sectionHost("plugins", <PluginsConfig embedded key={cwd} cwd={cwd} projects={projects} sessionId={sessionId} trust={projectTrust} onClose={onClose} onReloaded={onSessionReloaded} />)}
+              {cwd && sectionHost("plugins", <PluginsConfig embedded key={cwd} cwd={cwd} projects={projects} sessionId={sessionId} trust={projectTrust} onClose={onClose} onReloaded={onSessionReloaded} onOpenPlugin={onOpenPlugin} />)}
               {sectionHost("mcp", (
                 <McpConfig
                   embedded

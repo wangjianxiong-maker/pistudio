@@ -148,6 +148,9 @@ test("on a desktop the files sit below the sessions, folded until opened", () =>
   assert.match(html, /<div class="uwork-sidebar-top"><div class="uwork-sidebar-brand-row"><button type="button" class="sidebar-brand uwork-brand-wordmark" aria-label="PiStudio, versions: web [^",]+, pi [^",]+"/);
   assert.doesNotMatch(html, /role="tablist"|role="tab"|role="tabpanel"|View options|sidebar-title/);
   assert.match(html, /<span class="uwork-nav-label">新建任务<\/span>/);
+  assert.doesNotMatch(html, /⌘\s*N/);
+  assert.match(html, /lucide-search/);
+  assert.match(html, /lucide-list-filter/);
   // Both regions render on the server, stacked, the files section folded.
   const sessions = openingTag(html, "session-sidebar-panel-sessions");
   const files = openingTag(html, "session-sidebar-panel-files");

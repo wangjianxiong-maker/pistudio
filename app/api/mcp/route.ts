@@ -42,6 +42,7 @@ import {
 } from "@/lib/mcp-entry-request";
 import { MCP_EXPOSURES, isMcpExposure, suggestFreeName } from "@/lib/mcp-import";
 import { mcpOAuthUrl, signOutMcpServer } from "@/lib/mcp-sign-in";
+import { readClaudePluginOwnership } from "@/lib/claude-plugins";
 import { forgetMcpEntryStatuses } from "@/lib/mcp-status";
 import { findWebPasswordField } from "@/lib/mcp-transport";
 import { holdRemovedEntry, returnRemovedEntry, takeRemovedEntry } from "@/lib/mcp-undo";
@@ -565,6 +566,24 @@ async function addServer(
   return overviewResponse(agentDir, project, { added: { scope, name, path }, ...(trust ? { trust } : {}) });
 }
 
+/** MCP server names that installed plugins register; their configuration follows plugin management. */
+function pluginManagedMcpNames(agentDir: string, project: Project | undefined): Set<string> {
+  const names = new Set<string>();
+  for (const owner of readClaudePluginOwnership({ agentDir, cwd: project?.cwd, allowedRoots: project?.allowedRoots })) {
+    for (const name of owner.mcpServerNames) names.add(name);
+  }
+  return names;
+}
+
+function pluginManagedMcpRefusal(scope: McpScope, name: string, names: ReadonlySet<string>) {
+  if (scope !== "global" || !names.has(name)) return null;
+  return mcpRefusalResponse(
+    409,
+    "plugin-managed",
+    `MCP 服务器「${name}」由插件提供，配置跟随插件管理，请在插件管理中启用、停用或卸载插件`,
+  );
+}
+
 // POST /api/mcp body: { action, cwd?, ... }
 //   enable | disable | remove | sign-out: { scope, name }
 //   set-enabled: { enabled, servers: [{ scope, name }] } → per-server `results`
@@ -595,6 +614,7 @@ export async function POST(req: Request) {
   const internals = await mcpWritable();
   if (internals instanceof Refusal) return internals.response();
   const agentDir = getAgentDir();
+  const pluginMcpNames = pluginManagedMcpNames(agentDir, project);
 
   try {
     switch (body.action) {
@@ -605,6 +625,10 @@ export async function POST(req: Request) {
         const scope = readMcpScope(body.scope);
         const name = readMcpServerName(body.name);
         if (!scope || name === undefined) return mcpRefusalResponse(400, "invalid-request", "scope must be \"global\" or \"project\", and name a server name");
+        if (body.action !== "sign-out") {
+          const refused = pluginManagedMcpRefusal(scope, name, pluginMcpNames);
+          if (refused) return refused;
+        }
         if (body.action === "remove") return await removeServer(agentDir, project, { scope, name });
         if (body.action === "sign-out") return await signOutServer(agentDir, project, internals, { scope, name });
         return await switchServer(agentDir, project, internals, { scope, name }, body.action === "enable");
@@ -614,6 +638,10 @@ export async function POST(req: Request) {
         if (typeof body.enabled !== "boolean" || !servers) {
           return mcpRefusalResponse(400, "invalid-request", `enabled must be a boolean, and servers a list of 1 to ${MAX_BULK_SERVERS} { scope, name }`);
         }
+        for (const server of servers) {
+          const refused = pluginManagedMcpRefusal(server.scope, server.name, pluginMcpNames);
+          if (refused) return refused;
+        }
         return await switchServers(agentDir, project, internals, servers, body.enabled);
       }
       case "set-exposure": {
@@ -622,6 +650,8 @@ export async function POST(req: Request) {
         if (!scope || name === undefined || !isMcpExposure(body.exposure)) {
           return mcpRefusalResponse(400, "invalid-request", `scope must be "global" or "project", name a server name, and exposure one of ${MCP_EXPOSURES.join(", ")}`);
         }
+        const refused = pluginManagedMcpRefusal(scope, name, pluginMcpNames);
+        if (refused) return refused;
         return await setServerExposure(agentDir, project, { scope, name }, body.exposure);
       }
       case "set-in-project": {
@@ -629,6 +659,8 @@ export async function POST(req: Request) {
         if (name === undefined || typeof body.enabled !== "boolean") {
           return mcpRefusalResponse(400, "invalid-request", "name must name a global server, and enabled be a boolean");
         }
+        const refused = pluginManagedMcpRefusal("global", name, pluginMcpNames);
+        if (refused) return refused;
         return await switchServerInProject(agentDir, project, internals, name, body.enabled);
       }
       case "undo": {

@@ -42,7 +42,7 @@ interface PluginMarketPanelProps {
 
 type PageView = "store" | "detail" | "manage";
 type StoreSegment = "public" | "personal";
-type ImportMode = "local" | "git";
+type ImportMode = "local" | "git" | "skillhub";
 
 interface SessionReloadFailure {
   sessionId: string;
@@ -154,6 +154,7 @@ function marketplaceDisplayLabel(id: string): string {
   if (id === "local-cache") return "本机缓存";
   if (id === "local-import") return "本地导入";
   if (id === "git-import") return "Git 导入";
+  if (id === "skillhub") return "SkillHub";
   return id;
 }
 
@@ -242,6 +243,8 @@ export function PluginMarketPanel({
   const [view, setView] = useState<PageView>("store");
   const [detailOriginView, setDetailOriginView] = useState<"store" | "manage">("store");
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [detailTab, setDetailTab] = useState<"commands" | "skills" | "more">("commands");
+  useEffect(() => { setDetailTab("commands"); }, [selectedId]);
   const [segment, setSegment] = useState<StoreSegment>("public");
   // ZCode parity: management defaults to "user" (global) and lets the user switch to any project.
   const [selectedScopeKey, setSelectedScopeKey] = useState<string>("user");
@@ -259,6 +262,7 @@ export function PluginMarketPanel({
   const [localPath, setLocalPath] = useState("");
   const [gitUrl, setGitUrl] = useState("");
   const [gitSubdir, setGitSubdir] = useState("");
+  const [skillhubSlug, setSkillhubSlug] = useState("");
   const [importing, setImporting] = useState(false);
   const [importError, setImportError] = useState<string | null>(null);
 
@@ -432,6 +436,21 @@ export function PluginMarketPanel({
       null
     );
   }, [selectedId, allInstalledItems, publicItems]);
+  const detailCommands = useMemo(() => {
+    if (!selectedItem?.installedInfo) return [];
+    return selectedItem.installedInfo.resourceDetails?.commands
+      ?? selectedItem.installedInfo.resources.commands.map((name) => ({ name, description: "" }));
+  }, [selectedItem]);
+  const detailSkills = useMemo(() => {
+    if (!selectedItem?.installedInfo) return [];
+    return selectedItem.installedInfo.resourceDetails?.skills
+      ?? selectedItem.installedInfo.resources.skills.map((name) => ({ name, description: "" }));
+  }, [selectedItem]);
+  const activeDetailTab = detailTab === "commands" && detailCommands.length === 0 && detailSkills.length > 0
+    ? "skills"
+    : detailTab === "skills" && detailSkills.length === 0 && detailCommands.length > 0
+      ? "commands"
+      : detailTab;
 
   const matchesQuery = useCallback(
     (item: UnifiedPluginItem) => {
@@ -619,8 +638,8 @@ export function PluginMarketPanel({
   const handleOpenPlugin = useCallback(
     async (item: UnifiedPluginItem, customPrompt?: string) => {
       if (item.installed && !item.enabled) {
-        const ok = await runAction(item.id, { action: "enable", id: item.id });
-        if (!ok) return;
+        await runAction(item.id, { action: "enable", id: item.id });
+        return;
       }
       if (!customPrompt && isUiAppPlugin(item) && onOpenUiPlugin) {
         onOpenUiPlugin({
@@ -686,6 +705,12 @@ export function PluginMarketPanel({
           return;
         }
         source = { type: "local", path: localPath.trim() };
+      } else if (importMode === "skillhub") {
+        if (!skillhubSlug.trim()) {
+          setImportError("请输入 SkillHub 专家包链接或标识");
+          return;
+        }
+        source = { type: "skillhub", slug: skillhubSlug.trim() };
       } else {
         if (!gitUrl.trim()) {
           setImportError("请输入 Git 仓库地址或 owner/repo");
@@ -717,6 +742,7 @@ export function PluginMarketPanel({
         setLocalPath("");
         setGitUrl("");
         setGitSubdir("");
+        setSkillhubSlug("");
         applySessionSyncFeedback(
           data.sessionSync as SessionReloadSync | undefined,
           `已导入「${data.plugin?.displayName ?? "插件"}」`,
@@ -727,7 +753,7 @@ export function PluginMarketPanel({
         setImporting(false);
       }
     },
-    [importMode, localPath, gitUrl, gitSubdir, activeConfigScope, activeScopeCwd, applySessionSyncFeedback],
+    [importMode, localPath, gitUrl, gitSubdir, skillhubSlug, activeConfigScope, activeScopeCwd, applySessionSyncFeedback],
   );
 
   const renderAddDropdown = () => (
@@ -781,6 +807,20 @@ export function PluginMarketPanel({
           >
             <BlocksIcon size={14} />
             <span>从 GitHub 仓库导入</span>
+          </button>
+          <button
+            type="button"
+            className="iwork-dropdown-item"
+            role="menuitem"
+            onClick={() => {
+              setAddMenuOpen(false);
+              setImportMode("skillhub");
+              setImportError(null);
+              setImportOpen(true);
+            }}
+          >
+            <BlocksIcon size={14} />
+            <span>从 SkillHub 安装专家包</span>
           </button>
         </div>
       )}
@@ -877,9 +917,9 @@ export function PluginMarketPanel({
                 type="button"
                 className="iwork-pill-btn"
                 disabled={busy}
-                onClick={() => void handleOpenPlugin(item)}
+                onClick={() => void (item.enabled ? handleOpenPlugin(item) : handleToggleEnabled(item))}
               >
-                打开
+                {item.enabled ? "打开" : "启用"}
               </button>
               <label className="automation-switch" aria-label={item.enabled ? "停用" : "启用"}>
                 <input
@@ -925,42 +965,16 @@ export function PluginMarketPanel({
             {renderStatusBanners()}
 
             <div className="iwork-detail-hero">
-              <PluginAvatar icon={selectedItem.icon} name={selectedItem.displayName} size={60} />
+              <PluginAvatar icon={selectedItem.icon} name={selectedItem.displayName} size={64} />
               <div className="iwork-detail-hero-info">
                 <h1 className="iwork-detail-title">{selectedItem.displayName}</h1>
-                <div className="iwork-detail-meta">
-                  <span>{selectedItem.author}</span>
-                  <span>·</span>
-                  <span>{isUiAppPlugin(selectedItem) ? "应用插件" : resolveOriginalCategory(selectedItem.category).label}</span>
-                  {selectedItem.version && (
-                    <>
-                      <span>·</span>
-                      <span>v{selectedItem.version}</span>
-                    </>
-                  )}
-                </div>
               </div>
               <div className="iwork-detail-actions">
                 {selectedItem.installed ? (
                   <>
-                    <button
-                      type="button"
-                      className="iwork-pill-btn is-primary"
-                      disabled={busyIds.has(selectedItem.id)}
-                      onClick={() => void handleOpenPlugin(selectedItem)}
-                    >
-                      立即试用
-                    </button>
-                    {activeConfigScope === "workspace" && selectedItem.installedInfo?.hasWorkspaceOverride && (
-                      <button
-                        type="button"
-                        className="iwork-header-btn"
-                        disabled={busyIds.has(selectedItem.id)}
-                        onClick={() => handleResetOverride(selectedItem)}
-                      >
-                        恢复用户默认
-                      </button>
-                    )}
+                    <span className={`iwork-expert-enabled-label${selectedItem.enabled ? " is-on" : ""}`}>
+                      {selectedItem.enabled ? "已启用" : "未启用"}
+                    </span>
                     <label className="automation-switch" aria-label={selectedItem.enabled ? "停用" : "启用"}>
                       <input
                         type="checkbox"
@@ -970,26 +984,8 @@ export function PluginMarketPanel({
                       />
                       <span className="automation-switch-track" />
                     </label>
-                    <button
-                      type="button"
-                      className="iwork-header-btn is-danger"
-                      disabled={busyIds.has(selectedItem.id)}
-                      onClick={() => void handleUninstall(selectedItem)}
-                    >
-                      卸载
-                    </button>
                   </>
-                ) : (
-                  <button
-                    type="button"
-                    className="iwork-pill-btn is-primary"
-                    disabled={busyIds.has(selectedItem.id) || Boolean(selectedItem.unavailableReason)}
-                    title={selectedItem.unavailableReason}
-                    onClick={() => handleInstall(selectedItem)}
-                  >
-                    {busyIds.has(selectedItem.id) ? "安装中" : selectedItem.unavailableReason ? "缺少依赖" : "安装"}
-                  </button>
-                )}
+                ) : null}
               </div>
             </div>
 
@@ -997,159 +993,264 @@ export function PluginMarketPanel({
               {selectedItem.description || "兼容 Claude Code / iWork 的扩展插件。"}
             </p>
 
-            {selectedItem.examplePrompts && selectedItem.examplePrompts.length > 0 && (
-              <section className="iwork-detail-section">
-                <h2 className="iwork-detail-section-title">示例用法</h2>
-                <div className="iwork-detail-prompts">
-                  {selectedItem.examplePrompts.map((prompt, idx) => (
-                    <button
-                      key={idx}
-                      type="button"
-                      className="iwork-detail-prompt-chip"
-                      onClick={() => void handleOpenPlugin(selectedItem, prompt)}
-                    >
-                      <span>{prompt}</span>
-                      <span className="iwork-detail-prompt-arrow" aria-hidden="true">→</span>
-                    </button>
-                  ))}
-                </div>
-              </section>
-            )}
+            <div className="iwork-expert-stats">
+              <div>
+                <strong>{selectedItem.author || "社区"}</strong>
+                <span>开发者</span>
+              </div>
+              <div>
+                <strong>{selectedItem.version ? `v${selectedItem.version}` : "—"}</strong>
+                <span>版本</span>
+              </div>
+              <div>
+                <strong>{isUiAppPlugin(selectedItem) ? "应用插件" : resolveOriginalCategory(selectedItem.category).label}</strong>
+                <span>分类</span>
+              </div>
+            </div>
 
-            <section className="iwork-detail-section">
-              <h2 className="iwork-detail-section-title">包含能力</h2>
-              {selectedItem.installedInfo ? (
-                <div className="iwork-detail-components">
-                  <div className="iwork-detail-comp-block">
-                    <div className="iwork-detail-comp-head">
-                      技能（{selectedItem.installedInfo.resources.skills.length}）
-                    </div>
-                    {selectedItem.installedInfo.resources.skills.length > 0 ? (
-                      <div className="iwork-detail-chip-list">
-                        {selectedItem.installedInfo.resources.skills.map((s) => (
-                          <button
-                            key={s}
-                            type="button"
-                            className="iwork-detail-chip is-clickable"
-                            title={`在新对话中使用 /skill:${s}`}
-                            onClick={() => void handleOpenPlugin(selectedItem, `/skill:${s} `)}
-                          >
-                            /skill:{s}
-                          </button>
-                        ))}
-                      </div>
-                    ) : (
-                      <div className="iwork-detail-comp-empty">无</div>
-                    )}
-                  </div>
-                  <div className="iwork-detail-comp-block">
-                    <div className="iwork-detail-comp-head">
-                      命令（{selectedItem.installedInfo.resources.commands.length}）
-                    </div>
-                    {selectedItem.installedInfo.resources.commands.length > 0 ? (
-                      <div className="iwork-detail-chip-list">
-                        {selectedItem.installedInfo.resources.commands.map((c) => (
-                          <button
-                            key={c}
-                            type="button"
-                            className="iwork-detail-chip is-clickable"
-                            title={`在新对话中使用 /${c}`}
-                            onClick={() => void handleOpenPlugin(selectedItem, `/${c} `)}
-                          >
-                            /{c}
-                          </button>
-                        ))}
-                      </div>
-                    ) : (
-                      <div className="iwork-detail-comp-empty">无</div>
-                    )}
-                  </div>
-                  <div className="iwork-detail-comp-block">
-                    <div className="iwork-detail-comp-head">
-                      MCP 服务（{selectedItem.installedInfo.resources.mcpServers.length}）
-                    </div>
-                    {selectedItem.installedInfo.resources.mcpServers.length > 0 ? (
-                      <div className="iwork-detail-chip-list">
-                        {selectedItem.installedInfo.resources.mcpServers.map((m) => (
-                          <span key={m} className="iwork-detail-chip">{m}</span>
-                        ))}
-                      </div>
-                    ) : (
-                      <div className="iwork-detail-comp-empty">无</div>
-                    )}
-                  </div>
+            {selectedItem.installed ? (
+              <>
+                <div className="iwork-expert-tabs" role="tablist">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeDetailTab === "commands"}
+                    className={`iwork-expert-tab${activeDetailTab === "commands" ? " is-active" : ""}`}
+                    onClick={() => setDetailTab("commands")}
+                  >
+                    快捷命令
+                    <span>{detailCommands.length}</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeDetailTab === "skills"}
+                    className={`iwork-expert-tab${activeDetailTab === "skills" ? " is-active" : ""}`}
+                    onClick={() => setDetailTab("skills")}
+                  >
+                    知识技能
+                    <span>{detailSkills.length}</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeDetailTab === "more"}
+                    className={`iwork-expert-tab${activeDetailTab === "more" ? " is-active" : ""}`}
+                    onClick={() => setDetailTab("more")}
+                  >
+                    更多
+                  </button>
                 </div>
-              ) : (
-                <div className="iwork-detail-chip-list">
-                  {selectedItem.componentTypes && selectedItem.componentTypes.length > 0 ? (
-                    selectedItem.componentTypes.map((ct) => (
-                      <span key={ct} className="iwork-detail-chip">{componentTypeLabel(ct)}</span>
-                    ))
-                  ) : (
-                    <span className="iwork-detail-chip">技能 / 斜杠命令 / MCP 扩展</span>
-                  )}
-                </div>
-              )}
-            </section>
 
-            <section className="iwork-detail-section">
-              <h2 className="iwork-detail-section-title">信息</h2>
-              <div className="iwork-detail-info-grid">
-                <div className="iwork-detail-info-cell">
-                  <span className="iwork-detail-info-key">标识</span>
-                  <span className="iwork-detail-info-val automations-mono">{selectedItem.name}</span>
-                </div>
-                <div className="iwork-detail-info-cell">
-                  <span className="iwork-detail-info-key">作者</span>
-                  <span className="iwork-detail-info-val">{selectedItem.author || "社区"}</span>
-                </div>
-                <div className="iwork-detail-info-cell">
-                  <span className="iwork-detail-info-key">分类</span>
-                  <span className="iwork-detail-info-val">{isUiAppPlugin(selectedItem) ? "应用插件" : resolveOriginalCategory(selectedItem.category).label}</span>
-                </div>
-                <div className="iwork-detail-info-cell">
-                  <span className="iwork-detail-info-key">来源</span>
-                  <span className="iwork-detail-info-val">{marketplaceDisplayLabel(selectedItem.marketplace)}</span>
-                </div>
-                {selectedItem.version && (
-                  <div className="iwork-detail-info-cell">
-                    <span className="iwork-detail-info-key">版本</span>
-                    <span className="iwork-detail-info-val">v{selectedItem.version}</span>
-                  </div>
-                )}
-                {selectedItem.homepage && (
-                  <div className="iwork-detail-info-cell">
-                    <span className="iwork-detail-info-key">主页</span>
-                    <a
-                      href={selectedItem.homepage}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="iwork-detail-info-link"
-                    >
-                      {selectedItem.homepage}
-                    </a>
-                  </div>
-                )}
-                {selectedItem.installedInfo && (
-                  <div className="iwork-detail-info-cell is-full">
-                    <span className="iwork-detail-info-key">安装路径</span>
-                    <code className="iwork-detail-info-val automations-mono">
-                      {selectedItem.installedInfo.installPath}
-                    </code>
-                  </div>
-                )}
-                {selectedItem.keywords && selectedItem.keywords.length > 0 && (
-                  <div className="iwork-detail-info-cell is-full">
-                    <span className="iwork-detail-info-key">关键词</span>
-                    <div className="iwork-detail-chip-list">
-                      {selectedItem.keywords.map((kw) => (
-                        <span key={kw} className="iwork-detail-chip">{kw}</span>
+                {activeDetailTab === "commands" ? (
+                  detailCommands.length > 0 ? (
+                    <div className="iwork-expert-grid">
+                      {detailCommands.map((command) => (
+                        <div key={command.name} className="iwork-expert-item">
+                          <div className="iwork-expert-item-info">
+                            <div className="iwork-expert-item-title">{command.name}</div>
+                            <div className="iwork-expert-item-desc">{command.description || "插件提供的快捷命令"}</div>
+                          </div>
+                          <button
+                            type="button"
+                            className="iwork-expert-use"
+                            disabled={!selectedItem.enabled}
+                            title={selectedItem.enabled ? `在新对话中使用 /${command.name}` : "请先启用插件"}
+                            aria-label={`使用命令 ${command.name}`}
+                            onClick={() => void handleOpenPlugin(selectedItem, `/${command.name} `)}
+                          >
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                              <path d="M5 12h14" /><path d="m13 6 6 6-6 6" />
+                            </svg>
+                          </button>
+                        </div>
                       ))}
                     </div>
-                  </div>
+                  ) : (
+                    <div className="iwork-detail-comp-empty">该插件没有快捷命令。</div>
+                  )
+                ) : activeDetailTab === "skills" ? (
+                  detailSkills.length > 0 ? (
+                    <div className="iwork-expert-grid">
+                      {detailSkills.map((skill) => (
+                        <div key={skill.name} className="iwork-expert-item">
+                          <div className="iwork-expert-item-info">
+                            <div className="iwork-expert-item-title">{skill.name}</div>
+                            <div className="iwork-expert-item-desc">{skill.description || "插件提供的知识技能"}</div>
+                          </div>
+                          <button
+                            type="button"
+                            className="iwork-expert-use"
+                            disabled={!selectedItem.enabled}
+                            title={selectedItem.enabled ? `在新对话中使用 /skill:${skill.name}` : "请先启用插件"}
+                            aria-label={`使用技能 ${skill.name}`}
+                            onClick={() => void handleOpenPlugin(selectedItem, `/skill:${skill.name} `)}
+                          >
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                              <path d="M5 12h14" /><path d="m13 6 6 6-6 6" />
+                            </svg>
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="iwork-detail-comp-empty">该插件没有知识技能。</div>
+                  )
+                ) : (
+                  <>
+                    {selectedItem.examplePrompts && selectedItem.examplePrompts.length > 0 && (
+                      <section className="iwork-detail-section">
+                        <h2 className="iwork-detail-section-title">示例用法</h2>
+                        <div className="iwork-detail-prompts">
+                          {selectedItem.examplePrompts.map((prompt, idx) => (
+                            <button
+                              key={idx}
+                              type="button"
+                              className="iwork-detail-prompt-chip"
+                              disabled={!selectedItem.enabled}
+                              title={selectedItem.enabled ? undefined : "请先启用插件"}
+                              onClick={() => void handleOpenPlugin(selectedItem, prompt)}
+                            >
+                              <span>{prompt}</span>
+                              <span className="iwork-detail-prompt-arrow" aria-hidden="true">→</span>
+                            </button>
+                          ))}
+                        </div>
+                      </section>
+                    )}
+
+                    {selectedItem.installedInfo && selectedItem.installedInfo.resources.mcpServers.length > 0 && (
+                      <section className="iwork-detail-section">
+                        <h2 className="iwork-detail-section-title">
+                          MCP 服务（{selectedItem.installedInfo?.resources.mcpServers.length ?? 0}）
+                        </h2>
+                        <div className="iwork-detail-chip-list">
+                          {(selectedItem.installedInfo?.resources.mcpServers ?? []).map((m) => (
+                            <span key={m} className="iwork-detail-chip">{m}</span>
+                          ))}
+                        </div>
+                      </section>
+                    )}
+
+                    <section className="iwork-detail-section">
+                      <h2 className="iwork-detail-section-title">信息</h2>
+                      <div className="iwork-detail-info-grid">
+                        <div className="iwork-detail-info-cell">
+                          <span className="iwork-detail-info-key">标识</span>
+                          <span className="iwork-detail-info-val automations-mono">{selectedItem.name}</span>
+                        </div>
+                        <div className="iwork-detail-info-cell">
+                          <span className="iwork-detail-info-key">作者</span>
+                          <span className="iwork-detail-info-val">{selectedItem.author || "社区"}</span>
+                        </div>
+                        <div className="iwork-detail-info-cell">
+                          <span className="iwork-detail-info-key">分类</span>
+                          <span className="iwork-detail-info-val">{isUiAppPlugin(selectedItem) ? "应用插件" : resolveOriginalCategory(selectedItem.category).label}</span>
+                        </div>
+                        <div className="iwork-detail-info-cell">
+                          <span className="iwork-detail-info-key">来源</span>
+                          <span className="iwork-detail-info-val">{marketplaceDisplayLabel(selectedItem.marketplace)}</span>
+                        </div>
+                        {selectedItem.version && (
+                          <div className="iwork-detail-info-cell">
+                            <span className="iwork-detail-info-key">版本</span>
+                            <span className="iwork-detail-info-val">v{selectedItem.version}</span>
+                          </div>
+                        )}
+                        {selectedItem.homepage && (
+                          <div className="iwork-detail-info-cell">
+                            <span className="iwork-detail-info-key">主页</span>
+                            <a
+                              href={selectedItem.homepage}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="iwork-detail-info-link"
+                            >
+                              {selectedItem.homepage}
+                            </a>
+                          </div>
+                        )}
+                        <div className="iwork-detail-info-cell is-full">
+                          <span className="iwork-detail-info-key">安装路径</span>
+                          <code className="iwork-detail-info-val automations-mono">
+                            {selectedItem.installedInfo?.installPath}
+                          </code>
+                        </div>
+                        {selectedItem.keywords && selectedItem.keywords.length > 0 && (
+                          <div className="iwork-detail-info-cell is-full">
+                            <span className="iwork-detail-info-key">关键词</span>
+                            <div className="iwork-detail-chip-list">
+                              {selectedItem.keywords.map((kw) => (
+                                <span key={kw} className="iwork-detail-chip">{kw}</span>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    </section>
+
+                    <div className="iwork-expert-manage">
+                      {activeConfigScope === "workspace" && selectedItem.installedInfo?.hasWorkspaceOverride && (
+                        <button
+                          type="button"
+                          className="iwork-header-btn"
+                          disabled={busyIds.has(selectedItem.id)}
+                          onClick={() => handleResetOverride(selectedItem)}
+                        >
+                          恢复用户默认
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="iwork-header-btn is-danger"
+                        disabled={busyIds.has(selectedItem.id)}
+                        onClick={() => void handleUninstall(selectedItem)}
+                      >
+                        卸载
+                      </button>
+                    </div>
+                  </>
                 )}
+              </>
+            ) : (
+              <div className="iwork-detail-components">
+                <div className="iwork-detail-comp-block">
+                  <div className="iwork-detail-comp-head">包含能力</div>
+                  <div className="iwork-detail-chip-list">
+                    {selectedItem.componentTypes && selectedItem.componentTypes.length > 0 ? (
+                      selectedItem.componentTypes.map((ct) => (
+                        <span key={ct} className="iwork-detail-chip">{componentTypeLabel(ct)}</span>
+                      ))
+                    ) : (
+                      <span className="iwork-detail-chip">技能 / 斜杠命令 / MCP 扩展</span>
+                    )}
+                  </div>
+                </div>
               </div>
-            </section>
+            )}
+
+            <div className="iwork-expert-footer">
+              {selectedItem.installed ? (
+                <button
+                  type="button"
+                  className="iwork-pill-btn is-primary"
+                  disabled={busyIds.has(selectedItem.id)}
+                  onClick={() => void (selectedItem.enabled ? handleOpenPlugin(selectedItem) : handleToggleEnabled(selectedItem))}
+                >
+                  {selectedItem.enabled ? "去使用" : "启用"}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="iwork-pill-btn is-primary"
+                  disabled={busyIds.has(selectedItem.id) || Boolean(selectedItem.unavailableReason)}
+                  title={selectedItem.unavailableReason}
+                  onClick={() => handleInstall(selectedItem)}
+                >
+                  {busyIds.has(selectedItem.id) ? "安装中" : selectedItem.unavailableReason ? "缺少依赖" : "安装"}
+                </button>
+              )}
+            </div>
           </div>
         ) : view === "manage" ? (
           <>
@@ -1466,9 +1567,32 @@ export function PluginMarketPanel({
                 >
                   GitHub / Git 仓库
                 </button>
+                <button
+                  type="button"
+                  className={`automations-filter-tab${importMode === "skillhub" ? " is-active" : ""}`}
+                  onClick={() => setImportMode("skillhub")}
+                >
+                  SkillHub 专家包
+                </button>
               </div>
 
-              {importMode === "local" ? (
+              {importMode === "skillhub" ? (
+                <div className="automations-field">
+                  <label className="automations-label" htmlFor="plugin-skillhub-slug">SkillHub 专家包链接或标识</label>
+                  <input
+                    id="plugin-skillhub-slug"
+                    type="text"
+                    className="automations-input automations-mono"
+                    placeholder="例如：https://skillhub.cn/skillspackage/legal-contract-drafting"
+                    value={skillhubSlug}
+                    onChange={(e) => setSkillhubSlug(e.target.value)}
+                    autoFocus
+                  />
+                  <span className="automations-hint">
+                    自动下载该专家包内的全部技能并安装为插件，例如 legal-contract-drafting。
+                  </span>
+                </div>
+              ) : importMode === "local" ? (
                 <div className="automations-field">
                   <label className="automations-label" htmlFor="plugin-local-path">插件本地目录或 .zip 路径</label>
                   <input
@@ -1481,7 +1605,7 @@ export function PluginMarketPanel({
                     autoFocus
                   />
                   <span className="automations-hint">
-                    支持含 .zcode-plugin/plugin.json、.claude-plugin/plugin.json、skills/、commands/ 或 .mcp.json 的目录或 zip 包。
+                    支持含 .zcode-plugin/plugin.json、.claude-plugin/plugin.json、skills/、commands/ 或 .mcp.json 的目录或 zip 包，也支持 SkillHub 专家包下载的 zip。
                   </span>
                 </div>
               ) : (

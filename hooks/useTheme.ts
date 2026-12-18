@@ -1,11 +1,12 @@
 "use client";
 
 import { useCallback, useSyncExternalStore } from "react";
-import { isDarkTheme, isThemePreference, type ThemePreference, type ResolvedTheme } from "@/lib/theme";
+import { COLOR_KEY, DEFAULT_COLORS, SURFACES, isDarkTheme, storedTheme, readPalette, surfaceInk, type Palette, type ThemePreference, type ResolvedTheme } from "@/lib/theme";
 
 export type { ThemePreference, ResolvedTheme } from "@/lib/theme";
 
 type ThemeState = {
+  colors: Palette;
   preference: ThemePreference;
   theme: ResolvedTheme;
 };
@@ -13,7 +14,7 @@ type ThemeState = {
 type ToggleOrigin = { x: number; y: number };
 
 const STORAGE_KEY = "pi-theme";
-const SERVER_SNAPSHOT: ThemeState = { preference: "auto", theme: "iwork" };
+const SERVER_SNAPSHOT: ThemeState = { preference: "auto", theme: "iwork", colors: DEFAULT_COLORS.iwork };
 
 const listeners = new Set<() => void>();
 let state: ThemeState | null = null;
@@ -31,7 +32,7 @@ function getSystemTheme(): ResolvedTheme {
 function readStoredPreference(): ThemePreference {
   try {
     const value = localStorage.getItem(STORAGE_KEY);
-    if (isThemePreference(value)) return value;
+    return storedTheme(value);
   } catch {
     // ignore storage errors (private mode, quota, etc.)
   }
@@ -42,9 +43,44 @@ function resolveTheme(preference: ThemePreference): ResolvedTheme {
   return preference === "auto" ? getSystemTheme() : preference;
 }
 
+const palettes = new Map<ResolvedTheme, Palette>();
+function paletteFor(theme: ResolvedTheme) {
+  const cached = palettes.get(theme);
+  if (cached) return cached;
+  let raw = null;
+  try { raw = localStorage.getItem(COLOR_KEY + theme); } catch { /* In-memory preferences. */ }
+  const palette = readPalette(theme, raw);
+  palettes.set(theme, palette);
+  return palette;
+}
+
+function applyColors(theme: ResolvedTheme, colors: Palette) {
+  const style = document.documentElement.style;
+  for (const key of SURFACES) {
+    const custom = colors[key] !== DEFAULT_COLORS[theme][key];
+    style.setProperty(`--custom-${key}`, custom ? colors[key] : "");
+    style.setProperty(`--custom-${key}-ink`, custom ? surfaceInk(colors[key]) : "");
+  }
+}
+
+function setColors(colors: Palette) {
+  const { theme, preference } = ensureState();
+  const next = readPalette(theme, JSON.stringify(colors));
+  palettes.set(theme, next);
+  const overrides = Object.fromEntries(SURFACES.filter(k => next[k] !== DEFAULT_COLORS[theme][k]).map(k => [k, next[k]]));
+  try {
+    if (Object.keys(overrides).length) localStorage.setItem(COLOR_KEY + theme, JSON.stringify(overrides));
+    else localStorage.removeItem(COLOR_KEY + theme);
+  } catch { /* Keep this page's choices when storage is blocked. */ }
+  applyColors(theme, next);
+  state = { theme, preference, colors: next };
+  emit();
+}
+
 function applyDomTheme(theme: ResolvedTheme): void {
   if (typeof document === "undefined") return;
   const root = document.documentElement;
+  applyColors(theme, paletteFor(theme));
   if (root.dataset.theme === theme) return;
   // Controls fade their colors out (globals.css, Motion): without this they
   // would trail the page into the new theme. The next frame resolves the new
@@ -65,7 +101,7 @@ function ensureState(): ThemeState {
   const preference = readStoredPreference();
   const theme = resolveTheme(preference);
   applyDomTheme(theme);
-  state = { preference, theme };
+  state = { preference, theme, colors: paletteFor(theme) };
   return state;
 }
 
@@ -78,7 +114,7 @@ function setThemeState(preference: ThemePreference, theme: ResolvedTheme, persis
       // ignore storage errors (private mode, quota, etc.)
     }
   }
-  state = { preference, theme };
+  state = { preference, theme, colors: paletteFor(theme) };
   emit();
 }
 
@@ -99,6 +135,13 @@ function ensureSystemListener(): void {
   window.addEventListener("focus", syncAutoThemeFromSystem);
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") syncAutoThemeFromSystem();
+  });
+  window.addEventListener("storage", event => {
+    if (event.key !== null && event.key !== STORAGE_KEY && !event.key.startsWith(COLOR_KEY)) return;
+    if (event.key === null) palettes.clear();
+    else if (event.key !== STORAGE_KEY) palettes.delete(event.key.slice(COLOR_KEY.length) as ResolvedTheme);
+    const preference = readStoredPreference();
+    setThemeState(preference, resolveTheme(preference), false);
   });
   systemListening = true;
 }
@@ -171,6 +214,8 @@ export function useTheme() {
   }, []);
 
   return {
+    colors: snapshot.colors,
+    setColors,
     theme: snapshot.theme,
     preference: snapshot.preference,
     setThemePreference,

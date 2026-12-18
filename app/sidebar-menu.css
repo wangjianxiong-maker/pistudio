@@ -9,24 +9,45 @@
 
 /* Desktop menu: portaled to body and placed by components/SidebarMenu.tsx (left/top inline). */
 .sidebar-menu {
+  --menu-bg: #ffffff;
+  --menu-hover: #f0f0f0;
+  --menu-danger: #e03131;
   position: fixed;
   top: 0;
   left: 0;
   z-index: 400;
   box-sizing: border-box;
+  min-width: 128px;
   max-width: calc(100vw - 16px);
   /* A long project list scrolls under its filter instead of covering the page. */
   max-height: min(calc(var(--app-viewport-height, 100dvh) - 16px), 480px);
   overflow-y: auto;
   overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
   padding: 4px;
   border: 1px solid var(--border);
   border-radius: 8px;
-  background: var(--bg);
+  background: var(--menu-bg);
   color: var(--text);
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.10);
-  font-size: 12px;
+  box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.10), 0 2px 4px -2px rgba(0, 0, 0, 0.10);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-size: 14px;
+  line-height: 20px;
   animation: motion-open-down var(--motion-open) var(--motion-ease);
+}
+
+.sidebar-menu > [role="menu"] {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+[data-theme="iwork-dark"] .sidebar-menu {
+  --menu-bg: #2b2b2b;
+  --menu-hover: #363636;
+  --menu-danger: #ff5c5c;
 }
 
 .sidebar-menu:focus {
@@ -38,17 +59,18 @@
   align-items: center;
   gap: 8px;
   width: 100%;
-  height: 28px;
-  padding: 0 8px;
+  min-height: 28px;
+  padding: 4px 8px;
   box-sizing: border-box;
   border: 0;
-  border-radius: 5px;
+  border-radius: 6px;
   background: transparent;
   color: var(--text);
   font: inherit;
-  font-size: 12px;
+  font-size: 14px;
+  line-height: 20px;
   text-align: left;
-  cursor: pointer;
+  cursor: default;
 }
 
 .sidebar-menu-item:focus {
@@ -57,32 +79,43 @@
 
 .sidebar-menu-item:not([aria-disabled="true"]):hover,
 .sidebar-menu-item:focus-visible {
-  background: var(--bg-hover);
+  background: var(--menu-hover);
 }
 
 .sidebar-menu-item[aria-disabled="true"] {
   cursor: not-allowed;
-  opacity: 0.45;
+  opacity: 0.4;
 }
 
 .sidebar-menu-item.is-danger,
 .sidebar-menu-item.is-danger .sidebar-menu-icon {
-  color: var(--danger);
+  color: var(--menu-danger);
 }
 
 .sidebar-menu-item.is-danger:not([aria-disabled="true"]):hover,
 .sidebar-menu-item.is-danger:focus-visible {
-  background: rgba(239, 68, 68, 0.08);
+  background: var(--menu-danger);
+  color: #ffffff;
+}
+
+.sidebar-menu-item.is-danger:not([aria-disabled="true"]):hover .sidebar-menu-icon,
+.sidebar-menu-item.is-danger:focus-visible .sidebar-menu-icon {
+  color: inherit;
 }
 
 .sidebar-menu-icon {
   display: inline-flex;
-  flex: 0 0 14px;
+  flex: 0 0 16px;
   align-items: center;
   justify-content: center;
-  width: 14px;
-  height: 14px;
-  color: var(--text-muted);
+  width: 16px;
+  height: 16px;
+  color: inherit;
+}
+
+.sidebar-menu-icon svg {
+  width: 16px;
+  height: 16px;
 }
 
 .sidebar-menu-item.is-checked .sidebar-menu-icon {
@@ -238,6 +271,7 @@
    (accent) where the icon goes, the folder actions after a double line. */
 .sidebar-menu.is-classic {
   padding: 0;
+  gap: 0;
 }
 
 .sidebar-menu.is-classic .sidebar-menu-item {

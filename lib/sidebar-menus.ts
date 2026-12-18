@@ -9,9 +9,8 @@
  */
 
 import type { MessageKey, Translate } from "./i18n/types";
-import { adjacentProjectMove, isGroupExpanded, type SessionRowContext, type SidebarFamilyStatus, type SidebarProject } from "./session-tree";
-import type { ProjectMovePosition } from "./session-ui-state-shared";
-import { projectNameMenuEntries, sessionMenuEntries, type SessionMenuActionId } from "./sidebar-actions";
+import type { SessionRowContext, SidebarFamilyStatus, SidebarProject } from "./session-tree";
+import { sessionMenuEntries, type SessionMenuActionId } from "./sidebar-actions";
 
 /** An item's icon, by name: the sidebar draws it (components/SidebarIcons.tsx). */
 export type SidebarMenuIcon =
@@ -113,64 +112,32 @@ export function sessionMenuItems(
 
 export interface GroupMenuInput {
   project: SidebarProject;
-  /** Every project as the tree has them now, top to bottom: the moves and the fold items read them. */
-  projects: readonly SidebarProject[];
-  /** The group expansion the tree shows (the saved choices over the groups kept open). */
-  groupExpansion: Readonly<Record<string, boolean>>;
-  /** Its families "Archive sessions older than 7 days" would archive. */
-  olderCount: number;
-  /** Its families "Archive all sessions" would archive: every live one of the project, pinned, running, unread and selected ones aside. */
-  allCount: number;
-  /** Its families in the archive. */
-  archivedCount: number;
-  /** Its families "Delete all sessions…" would delete. */
-  deletableCount: number;
+  /** Live families Archive project would move to the archive (running ones stay). */
+  archivableCount: number;
   /** The OS file manager item's label; null where the server cannot open one for this browser. */
   fileManagerLabel: string | null;
 }
 
-/** What a group menu's items do, each for the menu's project. */
+/** What a project's menu offers: the project itself, its archive, and removing it from the list. */
 export interface GroupMenuActions {
+  edit(): void;
   setPinned(pinned: boolean): void;
-  rename(): void;
-  resetName(): void;
-  openInFiles(): void;
-  openInNewTab(): void;
+  archive(): void;
+  deleteProject(): void;
   openInFileManager(): void;
-  move(anchorKey: string, position: ProjectMovePosition): void;
-  /** Every group at once, open where `expanded` says so. */
-  setAllExpanded(expanded: (project: SidebarProject) => boolean): void;
-  archiveOlder(): void;
-  archiveAll(): void;
-  viewArchived(): void;
-  /** Turns the menu into the delete question (the menu stays open). */
-  askDelete(): void;
 }
 
-/**
- * A project group's ⋯ menu, in three groups by what they act on: the project
- * itself, its place in the list (Move up/down within its band, disabled at
- * the band's edges; the fold items disabled when the groups already are so),
- * its sessions (Delete all last, in red).
- */
+/** A project group's ⋯ menu: Edit project, Pin/Unpin, Archive project, Open in Finder, Delete project. */
 export function groupMenuItems(input: GroupMenuInput, actions: GroupMenuActions, t: Translate): SidebarMenuEntry[] {
-  const { project, projects, groupExpansion, olderCount, allCount, archivedCount, deletableCount, fileManagerLabel } = input;
-  const up = adjacentProjectMove(projects, project.key, "up");
-  const down = adjacentProjectMove(projects, project.key, "down");
-  const nameItems = projectNameMenuEntries(project).map((id): SidebarMenuEntry => (id === "rename-project" ? {
-    type: "item",
-    id,
-    label: t("sidebar.renameProject"),
-    icon: "pencil",
-    onSelect: () => actions.rename(),
-  } : {
-    type: "item",
-    id,
-    label: t("sidebar.resetProjectName"),
-    icon: "restore",
-    onSelect: () => actions.resetName(),
-  }));
+  const { project, archivableCount, fileManagerLabel } = input;
   return [
+    {
+      type: "item",
+      id: "rename-project",
+      label: t("sidebar.editProject"),
+      icon: "pencil",
+      onSelect: () => actions.edit(),
+    },
     {
       type: "item",
       id: "pin-project",
@@ -178,21 +145,13 @@ export function groupMenuItems(input: GroupMenuInput, actions: GroupMenuActions,
       icon: project.pinned ? "pin-off" : "pin",
       onSelect: () => actions.setPinned(!project.pinned),
     },
-    ...nameItems,
     {
       type: "item",
-      id: "open-in-files",
-      label: t("sidebar.openInFilesTab"),
-      icon: "folder",
-      onSelect: () => actions.openInFiles(),
-    },
-    {
-      type: "item",
-      id: "open-new-tab",
-      label: t("sidebar.openInNewTab"),
-      icon: "open-new-tab",
-      shortcut: "T",
-      onSelect: () => actions.openInNewTab(),
+      id: "archive-project",
+      label: t("sidebar.archiveProject"),
+      icon: "archive",
+      disabled: archivableCount === 0,
+      onSelect: () => actions.archive(),
     },
     ...(fileManagerLabel === null ? [] : [{
       type: "item" as const,
@@ -201,78 +160,13 @@ export function groupMenuItems(input: GroupMenuInput, actions: GroupMenuActions,
       icon: "folder-open" as const,
       onSelect: () => actions.openInFileManager(),
     }]),
-    { type: "separator", id: "separator-layout" },
     {
       type: "item",
-      id: "move-up",
-      label: t("sidebar.moveProjectUp"),
-      icon: "chevron-up",
-      disabled: up === null,
-      onSelect: () => { if (up) actions.move(up.anchorKey, up.position); },
-    },
-    {
-      type: "item",
-      id: "move-down",
-      label: t("sidebar.moveProjectDown"),
-      icon: "chevron-down",
-      disabled: down === null,
-      onSelect: () => { if (down) actions.move(down.anchorKey, down.position); },
-    },
-    {
-      // This project open, every other one closed.
-      type: "item",
-      id: "collapse-others",
-      label: t("sidebar.collapseOtherGroups"),
-      icon: "chevron",
-      disabled: projects.every((other) => isGroupExpanded(other, groupExpansion) === (other.key === project.key)),
-      onSelect: () => actions.setAllExpanded((other) => other.key === project.key),
-    },
-    {
-      type: "item",
-      id: "expand-all",
-      label: t("sidebar.expandAllGroups"),
-      icon: "chevron-down",
-      disabled: projects.every((other) => isGroupExpanded(other, groupExpansion)),
-      onSelect: () => actions.setAllExpanded(() => true),
-    },
-    { type: "separator", id: "separator-sessions" },
-    {
-      type: "item",
-      id: "archive-older",
-      label: t("sidebar.archiveOlderThanWeek", { count: olderCount }),
-      icon: "archive",
-      disabled: olderCount === 0,
-      onSelect: () => actions.archiveOlder(),
-    },
-    {
-      // The project's last sessions: archiving them all is what takes its group
-      // out of the list (an unpinned group without live sessions is not shown).
-      type: "item",
-      id: "archive-all",
-      label: t("sidebar.archiveAllSessions", { count: allCount }),
-      icon: "archive",
-      disabled: allCount === 0,
-      onSelect: () => actions.archiveAll(),
-    },
-    {
-      type: "item",
-      id: "view-archived",
-      label: t("sidebar.viewArchived", { count: archivedCount }),
-      icon: "archive",
-      disabled: archivedCount === 0,
-      onSelect: () => actions.viewArchived(),
-    },
-    {
-      type: "item",
-      id: "delete-all",
-      label: t("sidebar.deleteProjectSessions", { count: deletableCount }),
+      id: "delete-project",
+      label: t("sidebar.deleteProject"),
       icon: "trash",
       danger: true,
-      disabled: deletableCount === 0,
-      onSelect: ({ keepOpen }) => {
-        keepOpen();
-        actions.askDelete();
-      },
+      onSelect: () => actions.deleteProject(),
     },
   ];
 }

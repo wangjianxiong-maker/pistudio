@@ -1,3 +1,4 @@
+import { openFullSettings } from "./open-settings.mjs";
 import assert from "node:assert/strict";
 
 // The UI must preserve omitted protocols so discovery can resolve them through
@@ -25,7 +26,7 @@ export async function checkModelDiscovery(page) {
     } });
   });
   try {
-    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await openFullSettings(page);
     const settings = page.getByRole("dialog", { name: "Settings", exact: true });
     await settings.getByRole("button", { name: "Models", exact: true }).click();
     const modelRows = settings.locator(".models-sidebar-indented-item");

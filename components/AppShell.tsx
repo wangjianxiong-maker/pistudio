@@ -9,14 +9,16 @@ import { useSidebarPeek } from "@/hooks/useSidebarPeek";
 import peekStyles from "./SidebarPeek.module.css";
 import { SessionSidebar, type SelectSessionOptions, type SessionSidebarControl } from "./SessionSidebar";
 import { FileExplorer } from "./FileExplorer";
-import { BlocksIcon, FolderOpenIcon, MessageCirclePlusIcon, MessageIcon, MoreIcon, PlusIcon, TerminalIcon, UserRoundIcon } from "./SidebarIcons";
+import { BlocksIcon, FolderOpenIcon, MessageCirclePlusIcon, MessageIcon, MoreIcon, PlusIcon, TerminalIcon } from "./SidebarIcons";
+import { QuickSettings } from "./AppearanceControls";
 import { ChatWindow } from "./ChatWindow";
 import { AutomationsPanel } from "./AutomationsPanel";
 import { PluginMarketPanel } from "./PluginMarketPanel";
 import { HeaderHelpMenu } from "./HeaderHelpMenu";
 import { SidePanePluginLauncher, SidePanePluginTabView, type SidePaneOpenedPlugin } from "./SidePanePluginLauncher";
 import { EMPTY_CHAT_TOOLBAR_STATE, type ChatToolbarFeed } from "@/lib/chat-toolbar-feed";
-import { NewSessionContextBar, type NewSessionContextControl } from "./NewSessionContextBar";
+import { NewSessionContextBar, prefetchNewSessionContext, type NewSessionContextControl } from "./NewSessionContextBar";
+import { hasPrefetchedModels, prefetchModels } from "@/hooks/useSessionModels";
 import type { ChatScrollPosition } from "@/lib/chat-scroll-position";
 import { PlanDetail } from "./PlanPreview";
 import { FileViewer } from "./FileViewer";
@@ -278,6 +280,26 @@ export function AppShell() {
   const [initialCwdStatus, setInitialCwdStatus] = useState<"idle" | "validating" | "ready" | "error">(
     () => initialNavigation.sessionId ? "idle" : "validating",
   );
+  // The home composer waits for its models and plugin bar to be prefetched, so
+  // the first paint never shows an empty model box or popping plugin icons.
+  const [homeDataReady, setHomeDataReady] = useState(() => Boolean(initialNavigation.sessionId));
+  // Every fresh composer waits for its model list and plugin bar to be ready,
+  // so entering it never flashes an empty model box or popping plugin icons.
+  const prepareHomeDataFor = useCallback((draftKey: string | null, cwd: string) => {
+    // The plugin bar loads behind the page; only the model list must be ready so
+    // its selector never appears as an empty box first.
+    void prefetchNewSessionContext(cwd);
+    if (hasPrefetchedModels(cwd)) {
+      setHomeDataReady(true);
+      return;
+    }
+    setHomeDataReady(false);
+    void prefetchModels(cwd).then(() => {
+      if (selectedSessionRef.current === null && activeNewSessionDraftKeyRef.current === draftKey) {
+        setHomeDataReady(true);
+      }
+    });
+  }, []);
   const [initialCwdError, setInitialCwdError] = useState<string | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const [sessionKey, setSessionKey] = useState(0);
@@ -639,6 +661,18 @@ export function AppShell() {
 
   const pendingPanelConnect = useRef<AbortController | null>(null);
   const pendingFileOpen = useRef<AbortController | null>(null);
+  // A plugin panel opens at once: a placeholder tab shows while the session or
+  // the plugin's process is still starting, so the panel and the sidebar's
+  // collapse never wait on that work. The real tab replaces it when ready.
+  const OPENING_PANEL_TAB_ID = "__uwork_opening__";
+  const [openingPanel, setOpeningPanel] = useState<{ label: string; icon?: string } | null>(null);
+  const openingPanelRef = useRef(openingPanel);
+  openingPanelRef.current = openingPanel;
+  const beginPanelOpening = useCallback((panel: { label: string; icon?: string }) => {
+    setOpeningPanel(panel);
+    setActiveFileTabId(OPENING_PANEL_TAB_ID);
+    setRightPanelOpen(true);
+  }, []);
   const [panelError, setPanelError] = useState<{ controller: AbortController; text: string; retry: () => void } | null>(null);
   const reportPanelError = useCallback((controller: AbortController, error: unknown, retry: () => void) => {
     if (controller.signal.aborted) return;
@@ -650,6 +684,7 @@ export function AppShell() {
   const hidePanel = useCallback(() => {
     pendingPanelConnect.current?.abort();
     pendingFileOpen.current?.abort();
+    setOpeningPanel(null);
     setRightPanelOpen(false);
   }, []);
   const handleRightPanelToggle = useCallback(() => {
@@ -791,11 +826,25 @@ export function AppShell() {
     return tab ? activeDiagrams.current.get(tab.id) ?? undefined : undefined;
   }, [activeFileTabId, effectiveRightPanelOpen, mcpAppTabs]);
   const pendingPanelPlugin = useRef<{ key: number; plugin: SidePaneOpenedPlugin } | null>(null);
+  // Opening a plugin from the plugin market starts a fresh task: the plugin
+  // opens into that task's composer once it renders (draftId is filled in when
+  // the sidebar's new session reaches the shell).
+  const pendingNewSessionPlugin = useRef<{ plugin: SidePaneOpenedPlugin; draftId: string | null } | null>(null);
+  const openSidePanePluginRef = useRef<((plugin: SidePaneOpenedPlugin) => void) | null>(null);
   const ensurePanelSession = useRef<(() => Promise<string | null>) | null>(null);
-  const connectPanel = useCallback(async (server: string, ensureSession: () => Promise<string | null>) => {
+  const connectPanel = useCallback(async (
+    server: string,
+    ensureSession: () => Promise<string | null>,
+    plugin?: { displayName?: string; name?: string; icon?: string },
+  ) => {
     const key = sessionKeyRef.current;
     pendingPanelConnect.current?.abort();
     pendingFileOpen.current?.abort();
+    const currentSessionId = selectedSessionRef.current?.id;
+    const alreadyOpen = currentSessionId
+      ? mcpAppTabs.find(tab => tab.sessionId === currentSessionId && tab.server === server)
+      : undefined;
+    if (!alreadyOpen) beginPanelOpening({ label: plugin?.displayName || plugin?.name || server, icon: plugin?.icon });
     const controller = new AbortController();
     pendingPanelConnect.current = controller;
     try {
@@ -806,6 +855,7 @@ export function AppShell() {
       if (existing) {
         setActiveFileTabId(existing.id);
         setRightPanelOpen(true);
+        setOpeningPanel(null);
         return;
       }
       const response = await fetch(`/api/agent/${encodeURIComponent(sessionId)}/mcp-app`, {
@@ -821,19 +871,30 @@ export function AppShell() {
         { ...app, id, sessionId, draftOwner: rightPanelOwner.startsWith("new:") ? rightPanelOwner : undefined, cwd: selectedSessionRef.current?.cwd, inputRevision: 0, resultRevision: 0 }]);
       setActiveFileTabId(id);
       setRightPanelOpen(true);
+      setOpeningPanel(null);
     } catch (error) {
       if (!controller.signal.aborted && key === sessionKeyRef.current) {
-        reportPanelError(controller, error, () => void connectPanel(server, ensureSession));
+        setOpeningPanel(null);
+        reportPanelError(controller, error, () => void connectPanel(server, ensureSession, plugin));
       }
     }
-  }, [mcpAppTabs, rightPanelOwner, reportPanelError]);
+  }, [mcpAppTabs, rightPanelOwner, reportPanelError, beginPanelOpening]);
   const handleComposerReady = useCallback((input: ChatInputHandle, ensureSession: () => Promise<string | null>) => {
     ensurePanelSession.current = ensureSession;
     const pending = pendingPanelPlugin.current;
     pendingPanelPlugin.current = null;
     if (pending?.key === sessionKeyRef.current) {
       input.addPluginToken(pending.plugin, true);
-      if (pending.plugin.mcpServers.length === 1) void connectPanel(pending.plugin.mcpServers[0], ensureSession);
+      if (pending.plugin.mcpServers.length === 1) void connectPanel(pending.plugin.mcpServers[0], ensureSession, pending.plugin);
+    }
+    const pendingNew = pendingNewSessionPlugin.current;
+    if (
+      pendingNew?.draftId
+      && selectedSessionRef.current === null
+      && activeNewSessionDraftKeyRef.current?.startsWith(`new:${pendingNew.draftId}:`)
+    ) {
+      pendingNewSessionPlugin.current = null;
+      openSidePanePluginRef.current?.(pendingNew.plugin);
     }
   }, [connectPanel]);
   const selectComposerApp = useCallback((server: string) => {
@@ -843,7 +904,7 @@ export function AppShell() {
   const launchComposerPlugin = useCallback((pluginId: string) => {
     const plugin = panelPlugins.find(item => item.id === pluginId && item.enabled !== false);
     if (plugin?.mcpServers.length === 1 && ensurePanelSession.current && plugin.mcpServers[0] !== "flint") {
-      void connectPanel(plugin.mcpServers[0], ensurePanelSession.current);
+      void connectPanel(plugin.mcpServers[0], ensurePanelSession.current, plugin);
     }
   }, [panelPlugins, connectPanel]);
   const panelView = useRef({ activeFileTabId, rightPanelOpen, mcpAppTabs });
@@ -992,6 +1053,13 @@ export function AppShell() {
       kind: "extension" as const,
       iconUrl: plugin.icon,
     })),
+    ...(openingPanel ? [{
+      id: OPENING_PANEL_TAB_ID,
+      label: openingPanel.label,
+      filePath: openingPanel.label,
+      kind: "extension" as const,
+      iconUrl: openingPanel.icon,
+    }] : []),
   ], panelTabOrder);
   const showNewTabPill = panelTabs.length === 0 || activeFileTabId === null || activeFileTabId === RIGHT_PANEL_NEW_TAB_ID;
   const displayPanelTabs: Tab[] = showNewTabPill
@@ -1070,7 +1138,8 @@ export function AppShell() {
       try {
         sessionStorage.setItem(panelKey(rightPanelOwner), encodePanel({
           tabs: fileTabs, apps: mcpAppTabs, order: panelTabOrder, files: rightFilesTabOpen,
-          agents: agentTabs.filter(t => !t.side), recent: recentClosedTabs, active: activeFileTabId,
+          agents: agentTabs.filter(t => !t.side), recent: recentClosedTabs,
+          active: activeFileTabId === OPENING_PANEL_TAB_ID ? null : activeFileTabId,
           open: rightPanelOpen, expanded: rightPanelExpanded, sidebar: desktopSidebarOpenRef.current,
           sidebarAlongside: rightPanelOpen && sidebarAlongside,
           leftWidth: sidebarResizer.preferredRef.current, rightWidth: rightPanelResizer.preferredRef.current,
@@ -1105,6 +1174,13 @@ export function AppShell() {
     pendingFileOpen.current?.abort();
     pendingPanelConnect.current?.abort();
     pendingPanelPlugin.current = null;
+    // A plugin opened from the plugin market is still opening in the fresh task
+    // the sidebar just created: keep its placeholder tab on screen across the
+    // switch. Any other owner switch drops it.
+    const keepOpening = Boolean(openingPanelRef.current
+      && pendingNewSessionPlugin.current?.draftId
+      && rightPanelOwner === `new:${pendingNewSessionPlugin.current.draftId}`);
+    if (!keepOpening) setOpeningPanel(null);
     const oldOwner = previous?.owner;
     const keep = oldOwner && !oldOwner.startsWith("new:") && oldOwner !== deletedPanel.current;
     deletedPanel.current = null;
@@ -1132,8 +1208,9 @@ export function AppShell() {
     if (disk?.apps.length) setMcpAppTabs(tabs => [...tabs, ...disk.apps.filter(a => !tabs.some(t => t.id === a.id))]);
     const saved = parked ?? (disk ? { ...disk, plugins: [], terminals: undefined } : undefined);
     parkedPanels.current.delete(rightPanelOwner);
+    const activeForWorkspace = activeFileTabId === OPENING_PANEL_TAB_ID ? null : activeFileTabId;
     const next = switchFileWorkspace(fileWorkspaceStatesRef.current, keep ? oldOwner : null, rightPanelOwner,
-      { tabs: fileTabs, activeTabId: activeFileTabId, open: rightPanelOpen }, fileWorkspaceGenerationRef.current);
+      { tabs: fileTabs, activeTabId: activeForWorkspace, open: rightPanelOpen }, fileWorkspaceGenerationRef.current);
     fileWorkspaceGenerationRef.current += 1;
     setFileWorkspaceGeneration(fileWorkspaceGenerationRef.current);
     setFileTabs(disk?.tabs ?? next.tabs);
@@ -1159,6 +1236,11 @@ export function AppShell() {
     const open = disk?.open ?? (next.open || Boolean(terminalState.activeId && terminalState.open));
     setRightPanelOpen(showFiles || (!isMobile && open));
     setRightPanelExpanded(!isMobile && Boolean(saved?.expanded && open));
+    if (keepOpening) {
+      setActiveFileTabId(OPENING_PANEL_TAB_ID);
+      setRightPanelOpen(true);
+      setSidebarAlongside(false);
+    }
   }, [rightPanelOwner, sessionKey, activeCwd, pendingProjectFiles, selectedSession?.id, fileTabs, activeFileTabId, rightPanelOpen,
     rightPanelExpanded, rightFilesTabOpen, pluginTabs, recentClosedTabs, panelTabOrder, terminalTabs, agentTabs,
     rememberSideTabs, isMobile, restoreLeft, restoreRight, selectedSession?.cwd]);
@@ -1321,6 +1403,9 @@ export function AppShell() {
     const controller = new AbortController();
     setInitialCwdStatus("validating");
     setInitialCwdError(null);
+    // Warm the model list alongside the folder check, not after it; the plugin
+    // bar is fetched behind the page once it appears.
+    const prefetched = prefetchModels(requestedCwd);
 
     // Only a definite "does not exist" forgets the folder: a server that is
     // restarting or a folder it could not read keeps it for the next reload.
@@ -1338,6 +1423,15 @@ export function AppShell() {
           missing = missingCwdFromBody(data) !== null;
           throw new Error(data.error ?? `HTTP ${response.status}`);
         }
+        // Load the home page's models and plugin bar before it appears, so nothing
+        // pops in or shifts after the first paint.
+        void prefetchNewSessionContext(data.cwd);
+        if (data.cwd === requestedCwd) {
+          await prefetched;
+        } else {
+          await prefetchModels(data.cwd);
+        }
+        if (controller.signal.aborted || token !== workspaceRestoreTokenRef.current) return;
 
         // The sidebar will notify us when it adopts this cwd. Avoid remounting
         // the just-created empty chat during that initial synchronization.
@@ -1346,6 +1440,7 @@ export function AppShell() {
         setNewSessionDraftId(draftId);
         activeNewSessionDraftKeyRef.current = `new:${draftId}:${data.cwd}`;
         setNewSessionCwd(data.cwd);
+        setHomeDataReady(true);
         setInitialCwdStatus("ready");
         if (!new URLSearchParams(window.location.search).get("cwd")) {
           router.replace(`?cwd=${encodeURIComponent(data.cwd)}`, { scroll: false });
@@ -1469,6 +1564,7 @@ export function AppShell() {
       if (prev && prev !== cwd) return null;
       return prev;
     });
+    prepareHomeDataFor(draftKey, cwd);
     setSessionKey((k) => k + 1);
     // The debug panel stays open across the switch: it follows whichever session is shown.
     setActiveTopPanel((panel) => panel === "debug" ? panel : null);
@@ -1483,6 +1579,7 @@ export function AppShell() {
   const handleSelectSession = useCallback((session: SessionInfo, isRestore = false, entryId?: string, blockIndex?: number, options?: SelectSessionOptions) => {
     setAutomationsViewOpen(false);
     setPluginMarketViewOpen(false);
+    pendingNewSessionPlugin.current = null;
     // A sidebar pick still waiting for its view yields to this one.
     noteSessionNavigation(session.id);
     setSearchTarget(entryId ? { sessionId: session.id, entryId, blockIndex } : null);
@@ -1562,8 +1659,11 @@ export function AppShell() {
     if (!getDraft(draftKey)) rekeyDraft(parkedNewSessionDraftKey(cwd), draftKey);
     activeNewSessionDraftKeyRef.current = draftKey;
     setNewSessionDraftId(sessionId);
+    const pendingNew = pendingNewSessionPlugin.current;
+    if (pendingNew && pendingNew.draftId === null) pendingNew.draftId = sessionId;
     setSelectedSession(null);
     setNewSessionCwd(cwd);
+    prepareHomeDataFor(draftKey, cwd);
     setSessionKey((k) => k + 1);
     setActiveTopPanel((panel) => panel === "debug" ? panel : null);
     if (isMobile) setSidebarOpen(false);
@@ -1821,9 +1921,11 @@ export function AppShell() {
         ? crypto.randomUUID()
         : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
       setNewSessionDraftId(draftId);
-      activeNewSessionDraftKeyRef.current = cwd ? `new:${draftId}:${cwd}` : null;
+      const draftKey = cwd ? `new:${draftId}:${cwd}` : null;
+      activeNewSessionDraftKeyRef.current = draftKey;
       setSelectedSession(null);
       setNewSessionCwd(cwd ?? null);
+      if (cwd) prepareHomeDataFor(draftKey, cwd);
       setSessionKey((k) => k + 1);
       setActiveTopPanel((panel) => panel === "debug" ? panel : null);
       router.replace(cwd ? `?cwd=${encodeURIComponent(cwd)}` : (typeof window !== "undefined" ? window.location.pathname : "/"), { scroll: false });
@@ -1841,6 +1943,8 @@ export function AppShell() {
       if (isMobile) setSidebarOpen(false);
       return;
     }
+    beginPanelOpening({ label: getFileName(filePath) });
+    if (isMobile) setSidebarOpen(false);
     const controller = new AbortController();
     pendingFileOpen.current = controller;
     const selectedId = selectedSessionRef.current?.id;
@@ -1853,11 +1957,15 @@ export function AppShell() {
       if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
       if (data.activated) refreshPluginVisuals();
       handleMcpAppOpen(sessionId, data, filePath);
+      setOpeningPanel(null);
       if (isMobile) setSidebarOpen(false);
     }).catch((error) => {
-      if (!controller.signal.aborted && selectedSessionRef.current?.id === selectedId) reportPanelError(controller, error, () => requestPluginOpen(sessionId, filePath, server, page));
+      if (!controller.signal.aborted && selectedSessionRef.current?.id === selectedId) {
+        setOpeningPanel(null);
+        reportPanelError(controller, error, () => requestPluginOpen(sessionId, filePath, server, page));
+      }
     });
-  }, [handleMcpAppOpen, isMobile, mcpAppTabs, reportPanelError]);
+  }, [beginPanelOpening, handleMcpAppOpen, isMobile, mcpAppTabs, reportPanelError]);
   const handleOutputFiles = useCallback((sid: string, paths: string[]) => {
     const view = panelView.current;
     const app = view.mcpAppTabs.find(t => t.sessionId === sid && t.id === view.activeFileTabId);
@@ -2126,6 +2234,13 @@ export function AppShell() {
       setActiveFileTabId((current) => current === tabId ? next : current);
       if (!next && activeFileTabId !== RIGHT_PANEL_NEW_TAB_ID) hidePanel();
     };
+    if (tabId === OPENING_PANEL_TAB_ID) {
+      pendingPanelConnect.current?.abort();
+      pendingFileOpen.current?.abort();
+      setOpeningPanel(null);
+      finishClose();
+      return;
+    }
     if (tabId === RIGHT_PANEL_FILES_TAB_ID) {
       recordClosedTab({
         id: RIGHT_PANEL_FILES_TAB_ID,
@@ -2288,7 +2403,7 @@ export function AppShell() {
       onPickPlugin={(plugin) => {
         chatInputRef.current?.addPluginToken(plugin);
         if (plugin.mcpServers?.length === 1 && ensurePanelSession.current) {
-          void connectPanel(plugin.mcpServers[0], ensurePanelSession.current);
+          void connectPanel(plugin.mcpServers[0], ensurePanelSession.current, plugin);
         } else launchComposerPlugin(plugin.id);
       }}
       onBrowsePluginMarket={() => {
@@ -2384,7 +2499,7 @@ export function AppShell() {
     if (chatInputRef.current) chatInputRef.current.addPluginToken(plugin, true);
     else pendingPanelPlugin.current = { key: sessionKeyRef.current, plugin };
     if (plugin.mcpServers.length === 1) {
-      if (chatInputRef.current && ensurePanelSession.current) void connectPanel(plugin.mcpServers[0], ensurePanelSession.current);
+      if (chatInputRef.current && ensurePanelSession.current) void connectPanel(plugin.mcpServers[0], ensurePanelSession.current, plugin);
       return;
     }
     const tabId = `${RIGHT_PANEL_PLUGIN_TAB_PREFIX}${plugin.id}`;
@@ -2394,7 +2509,9 @@ export function AppShell() {
     });
     setActiveFileTabId(tabId);
     setRightPanelOpen(true);
+    setOpeningPanel(null);
   }, [connectPanel]);
+  openSidePanePluginRef.current = handleOpenSidePanePlugin;
   const selectPanelTab = (id: string) => {
     pendingPanelConnect.current?.abort();
     pendingFileOpen.current?.abort();
@@ -2483,6 +2600,64 @@ export function AppShell() {
         if (filePath) handleOpenLinkedFile(filePath);
       });
   }, [pluginTabs, handleOpenSidePanePlugin, handleOpenLinkedFile, handleOpenInPlugin, projectTrustCwd]);
+  const openClaudePluginById = useCallback(async (pluginId: string) => {
+    try {
+      const url = projectTrustCwd
+        ? `/api/claude-plugins?chat=1&cwd=${encodeURIComponent(projectTrustCwd)}`
+        : "/api/claude-plugins?chat=1";
+      const res = await fetch(url, { cache: "no-store" });
+      if (!res.ok) return;
+      const data = await res.json() as {
+        installed?: Array<{
+          id: string;
+          name: string;
+          displayName?: string;
+          description?: string;
+          icon?: string;
+          version?: string;
+          author?: string;
+          homepage?: string;
+          enabled?: boolean;
+          resources?: { hasUi?: boolean; skills?: string[]; commands?: string[]; mcpServers?: string[] };
+        }>;
+      } | null;
+      const plugin = (data?.installed ?? []).find((item) => item.id === pluginId && item.enabled !== false);
+      if (!plugin) return;
+      setSettingsSection(null);
+      if (plugin.resources?.hasUi) {
+        handleOpenSidePanePlugin({
+          id: plugin.id,
+          name: plugin.name,
+          displayName: plugin.displayName || plugin.name,
+          description: plugin.description || "",
+          icon: plugin.icon,
+          version: plugin.version,
+          author: plugin.author,
+          homepage: plugin.homepage,
+          hasUi: true,
+          skills: plugin.resources.skills ?? [],
+          commands: plugin.resources.commands ?? [],
+          mcpServers: plugin.resources.mcpServers ?? [],
+        });
+        return;
+      }
+      const commands = plugin.resources?.commands ?? [];
+      const skills = plugin.resources?.skills ?? [];
+      const prompt = commands.length > 0
+        ? `/${commands[0]} `
+        : skills.length > 0
+          ? `/skill:${skills[0]} `
+          : `请使用插件「${plugin.displayName || plugin.name}」协助我完成任务，先介绍可用能力并询问我的需求。`;
+      setPluginMarketViewOpen(false);
+      sidebarControlRef.current?.startNewSession();
+      window.setTimeout(() => {
+        chatInputRef.current?.setText(prompt);
+        chatInputRef.current?.focus();
+      }, 120);
+    } catch {
+      // The plugin list could not be read; the button stays without effect.
+    }
+  }, [projectTrustCwd, handleOpenSidePanePlugin]);
   const activeCwdName = activeCwd ? getFileName(activeCwd) || activeCwd : null;
   const pageTitleSuffix = settingsSection
     ? "设置"
@@ -2556,20 +2731,10 @@ export function AppShell() {
         floating={peek.visible}
         onToggleSidebar={handleSidebarToggle}
       />
-      <footer className="uwork-sidebar-footer">
-        <button
-          type="button"
-          className="uwork-sidebar-footer-btn"
-          onClick={() => {
-            setSettingsOpenAtHome(true);
-            setSettingsSection(getLastSettingsSection(projectTrustCwd));
-          }}
-          aria-label={translate("common.settings")}
-        >
-          <UserRoundIcon size={18} className="uwork-sidebar-footer-icon" />
-          <span className="uwork-sidebar-footer-label">{translate("common.settings")}</span>
-        </button>
-      </footer>
+      <QuickSettings onOpen={() => {
+        setSettingsOpenAtHome(true);
+        setSettingsSection(getLastSettingsSection(projectTrustCwd));
+      }} />
     </>
   );
 
@@ -3368,11 +3533,6 @@ export function AppShell() {
                         type="button"
                         className="uwork-icon-btn uwork-header-icon-btn"
                         aria-label={activeCwdName || activeCwd}
-                        data-hover-card={JSON.stringify({
-                          kind: "project",
-                          title: activeCwdName || activeCwd,
-                          path: activeCwd,
-                        })}
                         onClick={() => {
                           setRightFilesTabOpen(true);
                           setActiveFileTabId(RIGHT_PANEL_FILES_TAB_ID);
@@ -3391,7 +3551,7 @@ export function AppShell() {
                         )}
                       </button>
                     )}
-                    <span className="uwork-header-title" title={selectedSession.name || selectedSession.firstMessage || ""}>
+                    <span className="uwork-header-title">
                       {selectedSession.name || selectedSession.firstMessage || ""}
                     </span>
                     <div ref={headerMoreMenuRef} className="uwork-header-more-wrap">
@@ -3890,7 +4050,17 @@ export function AppShell() {
               onOpenNativePlugins={() => openSettingsSection("plugins")}
               onOpenUiPlugin={(plugin) => {
                 setPluginMarketViewOpen(false);
-                handleOpenSidePanePlugin(plugin);
+                // Open the panel at once: the task starts and the plugin connects behind this.
+                beginPanelOpening({ label: plugin.displayName, icon: plugin.icon });
+                setSidebarAlongside(false);
+                if (isMobile) setSidebarOpen(false);
+                const control = sidebarControlRef.current;
+                if (!control) {
+                  handleOpenSidePanePlugin(plugin);
+                  return;
+                }
+                pendingNewSessionPlugin.current = { plugin, draftId: null };
+                control.startNewSession();
               }}
               onCreatePluginByChat={(prompt) => {
                 setPluginMarketViewOpen(false);
@@ -3918,7 +4088,7 @@ export function AppShell() {
                 }
               }}
             />
-          ) : showChat ? (
+          ) : showChat && (selectedSession !== null || homeDataReady) ? (
             <ChatWindow
               key={sessionKey}
               session={selectedSession}
@@ -3974,16 +4144,8 @@ export function AppShell() {
               unlockAudio={unlockAudio}
               holdAudio={holdAudio}
             />
-          ) : initialCwdStatus === "validating" ? (
-            <div
-              role="status"
-              style={{ height: "100%", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 8, padding: 24, color: "var(--text-muted)", textAlign: "center" }}
-            >
-               <div style={{ fontSize: 14, color: "var(--text)" }}>{translate("workspace.opening")}</div>
-              <div style={{ maxWidth: "min(720px, 100%)", overflowWrap: "anywhere", fontFamily: "var(--font-mono)", fontSize: 12 }}>
-                {initialNavigation.requestedCwd}
-              </div>
-            </div>
+          ) : initialCwdStatus === "validating" || (showChat && selectedSession === null && !homeDataReady) ? (
+            <div aria-hidden="true" style={{ height: "100%" }} />
           ) : initialCwdStatus === "error" ? (
             <div
               role="alert"
@@ -4362,7 +4524,7 @@ export function AppShell() {
               }}
             />
           )}
-          {drawerVisible && activeFileTabId !== RIGHT_PANEL_FILES_TAB_ID && !activeFileTab?.filePath && !terminalTabs.some((tab) => tab.id === activeFileTabId) && !activeAgentTab && !activeLongLivedTab && !activePluginTab && !activeFileTabId?.startsWith(RIGHT_PANEL_MCP_APP_TAB_PREFIX) && (
+          {drawerVisible && activeFileTabId !== RIGHT_PANEL_FILES_TAB_ID && activeFileTabId !== OPENING_PANEL_TAB_ID && !activeFileTab?.filePath && !terminalTabs.some((tab) => tab.id === activeFileTabId) && !activeAgentTab && !activeLongLivedTab && !activePluginTab && !activeFileTabId?.startsWith(RIGHT_PANEL_MCP_APP_TAB_PREFIX) && (
             <div className="uwork-side-launcher scrollbar-subtle">
               <div className="uwork-side-launcher-inner">
                 <h2 className="uwork-side-launcher-title">打开新标签页</h2>
@@ -4506,6 +4668,7 @@ export function AppShell() {
         projectTrust={projectTrust}
         onOpenTrustDialog={openProjectTrustDialog}
         onProjectTrustChanged={handleProjectTrustChanged}
+        onOpenPlugin={(pluginId) => void openClaudePluginById(pluginId)}
       />
     )}
     {/* After Settings, so it opens above it (z-index 1100 over 1000) when Settings › MCP asks for it. */}
