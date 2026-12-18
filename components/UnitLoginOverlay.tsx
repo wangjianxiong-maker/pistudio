@@ -1,6 +1,9 @@
 "use client";
 
 import { useState } from "react";
+import { Settings } from "lucide-react";
+
+const ARTWORKS = ["/signin/aurora.webp", "/signin/dunes.webp", "/signin/venice.webp", "/signin/lavender.webp"];
 
 interface Props {
   adminOrigin: string;
@@ -15,6 +18,7 @@ export function UnitLoginOverlay({ adminOrigin, onClose, onLoggedIn }: Props) {
   const [originOpen, setOriginOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [artwork] = useState(() => ARTWORKS[Math.floor(Math.random() * ARTWORKS.length)]);
 
   const saveOrigin = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -61,11 +65,9 @@ export function UnitLoginOverlay({ adminOrigin, onClose, onLoggedIn }: Props) {
 
   return (
     <div className="unit-login-overlay" role="dialog" aria-modal="true" aria-label="登录工作台">
+      <div className="unit-login-layout">
       <div className="unit-login-art" aria-hidden="true">
-        <div className="unit-login-art-inner">
-          <div className="unit-login-brand">iWork</div>
-          <div className="unit-login-art-title">连接单位账号<br />使用单位模型</div>
-        </div>
+        <img src={artwork} alt="" fetchPriority="high" />
       </div>
       <div className="unit-login-panel">
         {originOpen ? (
@@ -91,7 +93,11 @@ export function UnitLoginOverlay({ adminOrigin, onClose, onLoggedIn }: Props) {
         ) : (
           <form className="unit-login-card" onSubmit={(event) => void login(event)}>
             <div className="unit-login-brand-row">
-              <span className="unit-login-brand-small">iWork</span>
+              <span className="unit-login-brand-small">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src="/icons/icon.svg" alt="" width={36} height={36} />
+                <span>PiStudio</span>
+              </span>
               <button
                 type="button"
                 className="unit-login-gear"
@@ -100,7 +106,7 @@ export function UnitLoginOverlay({ adminOrigin, onClose, onLoggedIn }: Props) {
                 disabled={busy}
                 onClick={() => { setError(""); setOriginOpen(true); }}
               >
-                ⚙︎
+                <Settings size={20} strokeWidth={1.7} />
               </button>
             </div>
             <h1 className="unit-login-title">登录工作台</h1>
@@ -137,6 +143,7 @@ export function UnitLoginOverlay({ adminOrigin, onClose, onLoggedIn }: Props) {
             <div className="unit-login-origin">{origin}</div>
           </form>
         )}
+      </div>
       </div>
     </div>
   );
