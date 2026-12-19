@@ -3612,7 +3612,8 @@ html[data-pistudio="macos"] .uwork-sidebar {
   width: 284px;
   display: flex;
   flex-direction: column;
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: auto;
   border-radius: 14px;
   border: 1px solid var(--border);
   background: var(--input-bg, var(--bg));
@@ -3652,13 +3653,10 @@ html[data-pistudio="macos"] .uwork-sidebar {
 
 .uwork-project-popover-list {
   display: flex;
-  flex: 1 1 auto;
+  flex: none;
   flex-direction: column;
   gap: 2px;
-  min-height: 0;
   padding: 6px 8px;
-  max-height: 256px;
-  overflow-y: auto;
 }
 
 .uwork-project-popover-empty {

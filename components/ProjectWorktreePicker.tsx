@@ -252,7 +252,7 @@ export function ProjectWorktreePicker({
       const pad = 8;
       const aboveSpace = Math.max(0, rect.top - gap - (bounds.top + pad));
       const belowSpace = Math.max(0, (bounds.bottom - pad) - rect.bottom - gap);
-      const naturalHeight = Math.max(140, Math.min(420, menu.scrollHeight || 397));
+      const naturalHeight = Math.max(140, menu.scrollHeight || 397);
       // Open on the side that shows the menu whole (above when the composer sits
       // low, below on the centered home composer), capped to the visible bounds so
       // no search box, project or action can ever be clipped by the chat frame.
@@ -282,8 +282,16 @@ export function ProjectWorktreePicker({
     window.addEventListener("scroll", schedule, true);
     viewport?.addEventListener("resize", schedule);
     viewport?.addEventListener("scroll", schedule);
+    // The projects/choices can arrive after the menu opens; re-measure so the
+    // height cap follows the real list instead of keeping an empty short menu.
+    const resizeObserver = typeof ResizeObserver === "undefined" || !inlineProjectPopoverRef.current
+      ? null
+      : new ResizeObserver(schedule);
+    const list = inlineProjectPopoverRef.current?.querySelector(".uwork-project-popover-list");
+    if (resizeObserver && list) resizeObserver.observe(list);
     return () => {
       cancelAnimationFrame(frame);
+      resizeObserver?.disconnect();
       window.removeEventListener("resize", schedule);
       window.removeEventListener("scroll", schedule, true);
       viewport?.removeEventListener("resize", schedule);
@@ -652,7 +660,7 @@ export function ProjectWorktreePicker({
                   className="uwork-project-popover-input"
                 />
               </div>
-              <div className="uwork-project-popover-list scrollbar-subtle" style={{ flex: "1 1 auto", minHeight: 0 }}>
+              <div className="uwork-project-popover-list scrollbar-subtle">
                 {filteredInlineProjects.length === 0 ? (
                   <div className="uwork-project-popover-empty">暂无匹配项目</div>
                 ) : (
@@ -681,7 +689,7 @@ export function ProjectWorktreePicker({
                 )}
               </div>
               <div className="uwork-project-popover-divider" />
-              <div className="uwork-project-popover-actions" style={{ flex: "none" }}>
+              <div className="uwork-project-popover-actions">
                 <button
                   type="button"
                   role="menuitem"
