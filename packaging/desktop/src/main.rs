@@ -151,9 +151,17 @@ fn main() {
             // AppKit keeps the button center 16pt above the bottom of that bar.
             #[cfg(target_os = "macos")]
             {
+                use tauri::window::{Effect, EffectState, EffectsBuilder};
                 const BRAND_CENTER: f64 = 10. + 32. / 2.;
                 const EXTRA_HEIGHT: f64 = BRAND_CENTER + 16. - 14.;
                 builder = builder
+                    .transparent(true)
+                    .effects(
+                        EffectsBuilder::new()
+                            .effect(Effect::UnderWindowBackground)
+                            .state(EffectState::Active)
+                            .build(),
+                    )
                     .hidden_title(true)
                     .title_bar_style(tauri::TitleBarStyle::Overlay)
                     .traffic_light_position(tauri::LogicalPosition::new(7., EXTRA_HEIGHT));

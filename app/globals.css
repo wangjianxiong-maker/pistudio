@@ -97,13 +97,13 @@ html.dark,
   --bg-subtle: rgba(255,255,255,0.04);
 }
 
-/* iWork light: match the macOS vibrancy composite visible against the current desktop (#f3e9f3). */
+/* iWork light: the solid web sidebar tint matches iWork's translucent macOS sidebar (#f1f0f2). */
 html[data-theme="iwork"],
 [data-theme="iwork"] {
   color-scheme: light;
   --bg: #f5f5f5;
   --bg-panel: #f0f0f0;
-  --sidebar-bg: #f3e9f3;
+  --sidebar-bg: #f1f0f2;
   --bg-hover: rgba(13, 13, 13, 0.05);
   --bg-selected: rgba(13, 13, 13, 0.05);
   --border: rgba(13, 13, 13, 0.10);
@@ -2837,6 +2837,23 @@ span.token.table {
 
 .app-shell-root {
   background: var(--custom-sidebar, var(--theme-panel));
+}
+
+/* Web and Windows keep the solid iWork sidebar tint. The macOS desktop window
+   is transparent over native NSVisualEffect under-window vibrancy, so the same
+   tint is translucent there and lets the desktop light through, like iWork. */
+html[data-pistudio="macos"],
+html[data-pistudio="macos"] body {
+  background: transparent;
+}
+html[data-pistudio="macos"] .app-shell-root {
+  background: color-mix(in srgb, var(--custom-sidebar, var(--theme-panel)) 70%, transparent);
+}
+html[data-pistudio="macos"] .sidebar-container {
+  --sidebar-container-bg: transparent;
+}
+html[data-pistudio="macos"] .uwork-sidebar {
+  background: transparent;
 }
 
 /* Settings retains the default palette while users preview workspace colors. */

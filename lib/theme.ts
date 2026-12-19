@@ -27,7 +27,7 @@ export const SURFACES = ["sidebar", "workspace", "input"] as const;
 export type Surface = (typeof SURFACES)[number];
 export type Palette = Record<Surface, string>;
 export const DEFAULT_COLORS: Record<ResolvedTheme, Palette> = {
-  iwork: { sidebar: "#F3E9F3", workspace: "#F5F5F5", input: "#FFFFFF" },
+  iwork: { sidebar: "#F1F0F2", workspace: "#F5F5F5", input: "#FFFFFF" },
   "iwork-dark": { sidebar: "#161616", workspace: "#0F0F0F", input: "#2B2B2B" },
 };
 export const COLOR_KEY = "pistudio:colors:";

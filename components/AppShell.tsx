@@ -3416,7 +3416,7 @@ export function AppShell() {
         className={`sidebar-container${sidebarOpen ? " sidebar-open" : " sidebar-closed"}${mobileSidebarReady ? "" : " sidebar-mobile-pending"}${sidebarResizer.isResizing ? " sidebar-resizing" : ""}`}
         style={{
           ...(mobileSidebarReady ? { "--sidebar-width": `${sidebarResizer.width}px` } : {}),
-          background: "var(--bg-panel)",
+          background: "var(--sidebar-container-bg, var(--bg-panel))",
           display: "flex",
           flexDirection: "column",
           flexShrink: 0,
@@ -3866,7 +3866,7 @@ export function AppShell() {
               )}
               {activeTopPanel === "session" && (
                 <div className="session-info-popover" style={{
-                  background: "var(--bg-panel)",
+                  background: "var(--sidebar-container-bg, var(--bg-panel))",
                   borderBottom: "1px solid var(--border)",
                   boxShadow: "0 10px 28px rgba(0,0,0,0.10)",
                   padding: "12px 16px",
