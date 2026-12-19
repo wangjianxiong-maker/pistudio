@@ -491,6 +491,7 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
   const [modeError, setModeError] = useState("");
   const [thinkingDropdownOpen, setThinkingDropdownOpen] = useState(false);
   const [plusMenuOpen, setPlusMenuOpen] = useState(false);
+  const [plusMenuMaxHeight, setPlusMenuMaxHeight] = useState<number | null>(null);
   const [plusPlugins, setPlusPlugins] = useState<Array<{
     id: string;
     name: string;
@@ -645,6 +646,7 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const thinkingDropdownRef = useRef<HTMLDivElement>(null);
   const plusMenuRef = useRef<HTMLDivElement>(null);
+  const plusMenuElRef = useRef<HTMLDivElement>(null);
   const controlsMenuRef = useRef<HTMLDivElement>(null);
   const historyMenuRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -2152,6 +2154,21 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
     if (!isMobile) setControlsMenuOpen(false);
   }, [isMobile]);
 
+  // The plus menu opens above the composer. On a short window (especially the
+  // centered home composer) it would otherwise extend past the top of the chat
+  // frame, hiding "添加 › 附件" above the viewport; cap it to the visible space.
+  useLayoutEffect(() => {
+    if (!plusMenuOpen) {
+      setPlusMenuMaxHeight(null);
+      return;
+    }
+    const menu = plusMenuElRef.current;
+    if (!menu) return;
+    return subscribeUpwardMenuMaxHeight(menu, (nextHeight) => {
+      setPlusMenuMaxHeight((current) => current === nextHeight ? current : nextHeight);
+    });
+  }, [plusMenuOpen]);
+
 
 
   return (
@@ -3254,7 +3271,8 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
                 </svg>
               </button>
               {plusMenuOpen && (
-                <div className="uwork-plus-menu motion-open-up" role="menu">
+                <div ref={plusMenuElRef} className="uwork-plus-menu motion-open-up" role="menu"
+                  style={plusMenuMaxHeight !== null ? { maxHeight: plusMenuMaxHeight } : undefined}>
                   <div className="uwork-plus-menu-scroll scrollbar-subtle">
                     <div className="uwork-plus-menu-heading">添加</div>
                     <button
