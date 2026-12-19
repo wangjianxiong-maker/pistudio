@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { useI18n } from "@/hooks/useI18n";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { ProviderIcon } from "./ProviderIcon";
+import { getVisibleVerticalBounds } from "@/lib/composer-menus";
 
 export interface ModelSelectorOption {
   provider: string;
@@ -363,13 +364,21 @@ export function ModelSelector({
         const viewportTop = window.visualViewport?.offsetTop ?? 0;
         const viewportHeight = window.visualViewport?.height ?? window.innerHeight;
         const viewportWidth = window.visualViewport?.width ?? window.innerWidth;
+        // Stay inside the workspace's clipping ancestors as well as the window:
+        // a menu opened from the centered home composer must not run off the top
+        // of the chat frame or overlap the title bar.
+        const bounds = rootRef.current
+          ? getVisibleVerticalBounds(rootRef.current)
+          : { top: viewportTop, bottom: viewportTop + viewportHeight };
+        const visibleTop = Math.max(viewportTop, bounds.top);
+        const visibleBottom = Math.min(viewportTop + viewportHeight, bounds.bottom);
         // A trigger the keyboard covers (a Settings field) still gets a
         // panel ending above the keyboard.
-        const aboveEnd = Math.min(anchorRect.top - 6, viewportTop + viewportHeight - 8);
-        const spaceAbove = aboveEnd - viewportTop - 8;
-        const spaceBelow = viewportTop + viewportHeight - anchorRect.bottom - 6 - 8;
+        const aboveEnd = Math.min(anchorRect.top - 6, visibleBottom - 8);
+        const spaceAbove = Math.max(0, aboveEnd - visibleTop - 8);
+        const spaceBelow = Math.max(0, visibleBottom - anchorRect.bottom - 6 - 8);
         const openAbove = placement === "up" || spaceAbove > spaceBelow;
-        const maxHeight = Math.max(160, Math.min(openAbove ? spaceAbove : spaceBelow, viewportHeight * 0.68));
+        const maxHeight = Math.max(0, Math.min(openAbove ? spaceAbove : spaceBelow, viewportHeight * 0.68));
         const verticalPosition: CSSProperties = openAbove
           ? { top: aboveEnd, transform: "translateY(-100%)" }
           : { top: anchorRect.bottom + 6 };
@@ -446,7 +455,8 @@ export function ModelSelector({
                     data-side={side ?? "inline"}
                     style={side ? {
                       width: sideWidth,
-                      maxHeight: openAbove ? `calc(100% + ${viewportTop + viewportHeight - aboveEnd - 10}px)` : maxHeight,
+                      maxHeight: Math.max(0, Math.min(320,
+                        visibleBottom - (openAbove ? aboveEnd - maxHeight : anchorRect.bottom + 6) - 8)),
                     } : undefined}
                   >
                     <div className="uwork-model-list-scroll">

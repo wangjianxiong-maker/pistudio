@@ -65,3 +65,23 @@ export function subscribeUpwardMenuMaxHeight(
     if (frameId !== null) cancelAnimationFrame(frameId);
   };
 }
+
+export interface VisibleVerticalBounds { top: number; bottom: number }
+
+/** The vertical part of an element's viewport that overflow-clipping ancestors leave visible. */
+export function getVisibleVerticalBounds(element: HTMLElement): VisibleVerticalBounds {
+  const viewport = window.visualViewport;
+  let top = viewport?.offsetTop ?? 0;
+  let bottom = top + (viewport?.height ?? window.innerHeight);
+
+  for (let parent = element.parentElement; parent; parent = parent.parentElement) {
+    const overflowY = window.getComputedStyle(parent).overflowY;
+    if (overflowY === "auto" || overflowY === "scroll" || overflowY === "hidden" || overflowY === "clip") {
+      const rect = parent.getBoundingClientRect();
+      top = Math.max(top, rect.top + parent.clientTop);
+      bottom = Math.min(bottom, rect.top + parent.clientTop + parent.clientHeight);
+    }
+  }
+
+  return { top, bottom };
+}

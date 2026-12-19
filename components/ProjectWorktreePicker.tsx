@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from "react";
+import { useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type Ref } from "react";
 import { useI18n } from "@/hooks/useI18n";
 import {
   currentWorktreeOf,
@@ -17,6 +17,7 @@ import { SidebarMenu, type SidebarMenuAnchor, type SidebarMenuItem } from "./Sid
 import { BranchIcon, CheckIcon, ChevronIcon, FolderIcon, FolderPlusIcon, MessageIcon, PlusIcon, SearchIcon, TrashIcon } from "./SidebarIcons";
 import { WorktreeCreateForm } from "./WorktreeCreateForm";
 import { errorMessage } from "@/lib/errors";
+import { getVisibleVerticalBounds } from "@/lib/composer-menus";
 
 /** The picker's two controls. A pick names the one it came from. */
 export type ProjectWorktreeControl = "project" | "worktree";
@@ -227,6 +228,8 @@ export function ProjectWorktreePicker({
   const [inlineProjectMenuOpen, setInlineProjectMenuOpen] = useState(false);
   const [inlineProjectQuery, setInlineProjectQuery] = useState("");
   const inlineProjectWrapRef = useRef<HTMLDivElement>(null);
+  const inlineProjectPopoverRef = useRef<HTMLDivElement>(null);
+  const [inlineProjectMenuStyle, setInlineProjectMenuStyle] = useState<CSSProperties | undefined>(undefined);
   const inlineSearchInputRef = useRef<HTMLInputElement>(null);
   const menuRef = useRef(menu);
   menuRef.current = menu;
@@ -234,6 +237,59 @@ export function ProjectWorktreePicker({
   const projectRef = useRef<HTMLButtonElement>(null);
   const worktreeRef = useRef<HTMLButtonElement>(null);
 
+  useLayoutEffect(() => {
+    if (!inlineProjectMenuOpen) {
+      setInlineProjectMenuStyle(undefined);
+      return;
+    }
+    const update = () => {
+      const anchor = projectRef.current;
+      const menu = inlineProjectPopoverRef.current;
+      if (!anchor || !menu) return;
+      const rect = anchor.getBoundingClientRect();
+      const bounds = getVisibleVerticalBounds(anchor);
+      const gap = 8;
+      const pad = 8;
+      const aboveSpace = Math.max(0, rect.top - gap - (bounds.top + pad));
+      const belowSpace = Math.max(0, (bounds.bottom - pad) - rect.bottom - gap);
+      const naturalHeight = Math.max(140, Math.min(420, menu.scrollHeight || 397));
+      // Open on the side that shows the menu whole (above when the composer sits
+      // low, below on the centered home composer), capped to the visible bounds so
+      // no search box, project or action can ever be clipped by the chat frame.
+      const openAbove = aboveSpace >= naturalHeight || aboveSpace >= belowSpace;
+      const maxHeight = Math.max(0, Math.min(naturalHeight, openAbove ? aboveSpace : belowSpace));
+      const width = Math.min(284, Math.max(0, window.innerWidth - pad * 2));
+      const left = Math.min(Math.max(pad, rect.left), Math.max(pad, window.innerWidth - pad - width));
+      setInlineProjectMenuStyle({
+        position: "fixed",
+        left,
+        width,
+        bottom: "auto",
+        top: openAbove ? rect.top - gap : rect.bottom + gap,
+        transform: openAbove ? "translateY(-100%)" : undefined,
+        maxHeight,
+        visibility: "visible",
+      });
+    };
+    update();
+    let frame = 0;
+    const schedule = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(update);
+    };
+    const viewport = window.visualViewport;
+    window.addEventListener("resize", schedule);
+    window.addEventListener("scroll", schedule, true);
+    viewport?.addEventListener("resize", schedule);
+    viewport?.addEventListener("scroll", schedule);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener("resize", schedule);
+      window.removeEventListener("scroll", schedule, true);
+      viewport?.removeEventListener("resize", schedule);
+      viewport?.removeEventListener("scroll", schedule);
+    };
+  }, [inlineProjectMenuOpen]);
   useEffect(() => {
     if (!inlineProjectMenuOpen) return;
     setInlineProjectQuery("");
@@ -578,7 +634,13 @@ export function ProjectWorktreePicker({
             <ChevronIcon size={11} className="uwork-project-pill-chevron sidebar-icon-down" />
           </button>
           {inlineProjectMenuOpen && (
-            <div className="uwork-project-popover motion-open-up" role="menu" aria-label="选择项目">
+            <div
+              ref={inlineProjectPopoverRef}
+              className="uwork-project-popover motion-open-up"
+              role="menu"
+              aria-label="选择项目"
+              style={inlineProjectMenuStyle ?? { position: "fixed", left: 0, top: 0, bottom: "auto", visibility: "hidden" }}
+            >
               <div className="uwork-project-popover-search">
                 <SearchIcon size={16} className="uwork-project-popover-search-icon" />
                 <input
@@ -590,7 +652,7 @@ export function ProjectWorktreePicker({
                   className="uwork-project-popover-input"
                 />
               </div>
-              <div className="uwork-project-popover-list scrollbar-subtle">
+              <div className="uwork-project-popover-list scrollbar-subtle" style={{ flex: "1 1 auto", minHeight: 0 }}>
                 {filteredInlineProjects.length === 0 ? (
                   <div className="uwork-project-popover-empty">暂无匹配项目</div>
                 ) : (
@@ -619,7 +681,7 @@ export function ProjectWorktreePicker({
                 )}
               </div>
               <div className="uwork-project-popover-divider" />
-              <div className="uwork-project-popover-actions">
+              <div className="uwork-project-popover-actions" style={{ flex: "none" }}>
                 <button
                   type="button"
                   role="menuitem"
