@@ -77,10 +77,27 @@ export const goalInstructions: ExtensionFactory = pi => {
   });
   pi.on("before_agent_start", (event, ctx) => {
     automatic = submitted = continued = planOnly = false;
+    const entry = ctx.sessionManager.getBranch().findLast(e => e.type === "custom" && e.customType === "plan-state");
+    const state = entry?.type === "custom" ? entry.data as { isActive?: boolean; state?: string } : undefined;
+    // Plan mode is opt-in from the composer. pi-plan advertises plan(action='enter')
+    // to every session, which lets an ordinary task enter plan mode on its own.
+    // Keep the tool out of the ordinary loadout; a /plan turn, an active plan, or a
+    // 【计划】 continuation adds it back for that turn.
+    const planRequested = Boolean(state?.isActive)
+      || (event.messageType === "user" && (event.prompt.startsWith("【计划】") || /^\/plan(?:\s|$)/.test(event.prompt)))
+      || (event.messageType === "custom" && event.message.customType === "plan-context"
+        && String(event.message.content).startsWith("[PLAN MODE] Entered plan mode."));
+    const activeBefore = pi.getActiveTools();
+    if (typeof pi.setActiveTools === "function" && typeof pi.getAllTools === "function") {
+      if (planRequested && !activeBefore.includes("plan")
+        && pi.getAllTools().some(tool => tool.name === "plan")) {
+        pi.setActiveTools([...activeBefore, "plan"]);
+      } else if (!planRequested && activeBefore.includes("plan")) {
+        pi.setActiveTools(activeBefore.filter(name => name !== "plan"));
+      }
+    }
     const tools = pi.getActiveTools();
     if (tools.includes("plan")) {
-      const entry = ctx.sessionManager.getBranch().findLast(e => e.type === "custom" && e.customType === "plan-state");
-      const state = entry?.type === "custom" ? entry.data as { isActive?: boolean; state?: string } : undefined;
       if (event.messageType === "user" && event.prompt.startsWith("【计划】") && !state?.isActive) {
         const file = registeredPlanFile(state, ctx.cwd);
         if (file) return {
