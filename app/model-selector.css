@@ -5,12 +5,12 @@
   gap: 8px;
   width: 100%;
   min-height: 32px;
-  padding: 5px 8px;
+  padding: 4px 8px;
   border: 0;
   border-radius: 8px;
   background: transparent;
   color: var(--text);
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 400;
   text-align: left;
   cursor: pointer;
@@ -57,6 +57,20 @@
   height: 16px;
   color: var(--text-dim);
   flex: none;
+}
+
+.uwork-model-vision-badge {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  color: var(--text-dim);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 16px;
 }
 
 .uwork-model-option-row:hover .uwork-model-vision-icon,
@@ -215,24 +229,24 @@
   display: flex;
   flex-direction: column;
   overflow: visible;
-  padding: 5px;
+  padding: 4px;
   border-radius: 12px;
   border: 1px solid var(--border);
-  background: var(--bg);
+  background: var(--input-bg, var(--bg));
   color: var(--text);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.14);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.10), 0 1px 3px rgba(0, 0, 0, 0.06);
 }
 
 .uwork-model-section-head {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 4px 8px 3px;
+  gap: 10px;
+  padding: 4px 8px 2px;
 }
 
 .uwork-model-section-label {
-  font-size: 11.5px;
-  font-weight: 500;
+  font-size: 12px;
+  font-weight: 400;
   color: var(--text-dim);
 }
 
@@ -243,12 +257,12 @@
   gap: 8px;
   width: 100%;
   min-height: 32px;
-  padding: 5px 8px;
+  padding: 4px 8px;
   border: 0;
   border-radius: 8px;
   background: transparent;
   color: var(--text);
-  font-size: 13px;
+  font-size: 14px;
   text-align: left;
   cursor: pointer;
   transition: background-color 0.12s ease;
@@ -272,11 +286,11 @@
   position: absolute;
   top: -1px;
   z-index: 1;
-  padding: 5px;
+  padding: 4px;
   border: 1px solid var(--border);
   border-radius: 10px;
-  background: var(--bg);
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.1);
+  background: var(--input-bg, var(--bg));
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.10), 0 1px 3px rgba(0, 0, 0, 0.06);
 }
 
 .uwork-model-provider-view[data-side="left"] { right: calc(100% + 6px); }
@@ -361,7 +375,7 @@
 .uwork-model-list-scroll {
   flex: 1 1 auto;
   min-height: 0;
-  max-height: 220px;
+  max-height: 240px;
   overflow-y: auto;
 }
 

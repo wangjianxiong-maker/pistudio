@@ -3570,14 +3570,14 @@ html[data-pistudio="macos"] .uwork-sidebar {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  height: 30px;
-  padding: 0 10px;
+  height: 32px;
+  padding: 0 12px 0 12px;
   border: 0;
-  border-radius: 8px;
+  border-radius: 999px;
   background: transparent;
   color: var(--text);
-  font-size: 13px;
-  font-weight: 500;
+  font-size: 14px;
+  font-weight: 400;
   cursor: pointer;
   transition: background-color 0.12s ease;
 }
@@ -3609,24 +3609,24 @@ html[data-pistudio="macos"] .uwork-sidebar {
   bottom: calc(100% + 8px);
   left: 0;
   z-index: 460;
-  width: 284px;
+  width: 288px;
   display: flex;
   flex-direction: column;
   overflow-x: hidden;
   overflow-y: auto;
-  border-radius: 14px;
+  border-radius: 12px;
   border: 1px solid var(--border);
   background: var(--input-bg, var(--bg));
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.14);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.10), 0 1px 3px rgba(0, 0, 0, 0.06);
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
 }
 
 .uwork-project-popover-search {
   display: flex;
   align-items: center;
-  gap: 10px;
-  height: 44px;
-  padding: 0 14px;
+  gap: 6px;
+  height: 40px;
+  padding: 4px 8px;
   border-bottom: 1px solid var(--border);
   flex: none;
 }
@@ -3656,7 +3656,9 @@ html[data-pistudio="macos"] .uwork-sidebar {
   flex: none;
   flex-direction: column;
   gap: 2px;
-  padding: 6px 8px;
+  max-height: 240px;
+  padding: 4px;
+  overflow-y: auto;
 }
 
 .uwork-project-popover-empty {
@@ -3668,7 +3670,8 @@ html[data-pistudio="macos"] .uwork-sidebar {
 
 .uwork-project-popover-divider {
   height: 1px;
-  background: var(--border);
+  margin: 0 4px;
+  background: color-mix(in srgb, var(--border) 75%, transparent);
   flex: none;
 }
 
@@ -3677,24 +3680,24 @@ html[data-pistudio="macos"] .uwork-sidebar {
   flex: none;
   flex-direction: column;
   gap: 2px;
-  padding: 8px;
+  padding: 4px;
 }
 
 .uwork-project-popover-item {
   display: flex;
   flex: none;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   width: 100%;
-  height: 38px;
-  min-height: 38px;
-  padding: 0 12px;
+  min-height: 32px;
+  padding: 4px 8px;
   border: 0;
   border-radius: 8px;
   background: transparent;
   color: var(--text);
   font-size: 14px;
   font-weight: 400;
+  line-height: 20px;
   text-align: left;
   cursor: pointer;
   transition: background-color 0.12s ease;
@@ -4203,30 +4206,34 @@ html[data-pistudio="macos"] .uwork-sidebar {
   left: -10px;
   z-index: 120;
   width: min(640px, calc(100vw - 40px));
-  max-height: 400px;
   display: flex;
   flex-direction: column;
   border-radius: 16px;
   border: 1px solid var(--border);
   background: var(--input-bg, var(--bg));
-  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.12);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.10), 0 1px 3px rgba(0, 0, 0, 0.06);
   overflow: hidden;
 }
 
 .uwork-plus-menu-scroll {
-  flex: 1;
+  flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
-  padding: 8px 10px 6px;
+  padding: 2px 4px;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 0;
 }
 
 .uwork-plus-menu-heading {
-  padding: 6px 10px 4px;
-  font-size: 12px;
-  font-weight: 500;
+  display: flex;
+  align-items: center;
+  flex: none;
+  height: 32px;
+  padding: 0 12px;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
   color: var(--text-dim);
   user-select: none;
 }
@@ -4234,15 +4241,17 @@ html[data-pistudio="macos"] .uwork-sidebar {
 .uwork-plus-menu-item {
   display: flex;
   align-items: center;
+  flex: none;
   gap: 10px;
   width: 100%;
-  min-height: 36px;
-  padding: 0 10px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0 12px;
   border: 0;
-  border-radius: 10px;
+  border-radius: 12px;
   background: transparent;
   color: var(--text);
-  font-size: 13.5px;
+  font-size: 14px;
   text-align: left;
   cursor: pointer;
   white-space: nowrap;
@@ -4250,7 +4259,8 @@ html[data-pistudio="macos"] .uwork-sidebar {
   transition: background-color 0.1s ease;
 }
 
-.uwork-plus-menu-item:hover {
+.uwork-plus-menu-item:hover,
+.uwork-plus-menu-item.is-active {
   background: var(--bg-hover);
 }
 
@@ -4267,6 +4277,7 @@ html[data-pistudio="macos"] .uwork-sidebar {
 .uwork-plus-menu-name {
   flex: none;
   font-weight: 500;
+  font-size: 14px;
   color: var(--text);
 }
 
@@ -4276,7 +4287,7 @@ html[data-pistudio="macos"] .uwork-sidebar {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12.5px;
+  font-size: 12px;
   color: var(--text-dim);
 }
 
@@ -4288,13 +4299,14 @@ html[data-pistudio="macos"] .uwork-sidebar {
 
 .uwork-plus-menu-footer {
   display: flex;
+  flex: none;
   align-items: center;
   flex-wrap: wrap;
-  gap: 14px;
-  padding: 8px 14px;
-  border-top: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+  gap: 8px 16px;
+  padding: 10px 16px 12px;
+  border-top: 0;
   font-size: 12px;
-  color: var(--text-muted);
+  color: var(--text-dim);
 }
 
 .uwork-plus-hint {

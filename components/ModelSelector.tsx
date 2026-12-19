@@ -382,7 +382,7 @@ export function ModelSelector({
         const verticalPosition: CSSProperties = openAbove
           ? { top: aboveEnd, transform: "translateY(-100%)" }
           : { top: anchorRect.bottom + 6 };
-        const panelWidth = 296;
+        const panelWidth = 288;
         const panelLeft = Math.max(8, Math.min(anchorRect.right, viewportWidth - 8) - panelWidth);
         const horizontalPosition: CSSProperties = isMobile
           ? { left: 8, right: 8, maxWidth: "calc(100vw - 16px)" }
@@ -392,7 +392,7 @@ export function ModelSelector({
 
         if (isUWorkCombined) {
           const activeGroupOptions = activeGroup ? filterModelOptions(activeGroup.options, filter) : [];
-          const sideWidth = 176;
+          const sideWidth = 192;
           const roomLeft = panelLeft - 14;
           const roomRight = viewportWidth - panelLeft - panelWidth - 14;
           const side = !isMobile && roomLeft >= sideWidth ? "left"
@@ -551,7 +551,6 @@ export function ModelSelector({
                           className={`uwork-model-option-row${active ? " is-active" : ""}`}
                           onClick={() => choose(option)}
                         >
-                          <ProviderIcon id={option.provider} modelId={option.modelId} size={15} />
                           <OptionLabel label={option.name} />
                           <span className="uwork-model-option-trailing">
                             {option.supportsVision && <VisionIcon />}
@@ -782,12 +781,7 @@ function OptionLabel({ label }: { label: string }) {
 
 function VisionIcon() {
   return (
-    <span className="uwork-model-vision-icon" title="支持视觉输入" aria-label="支持视觉输入">
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-        <path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0" />
-        <circle cx="12" cy="12" r="3" />
-      </svg>
-    </span>
+    <span className="uwork-model-vision-badge" title="支持视觉输入" aria-label="支持视觉输入">视觉</span>
   );
 }
 

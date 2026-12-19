@@ -62,7 +62,7 @@ import { useChatAppearance } from "@/hooks/useChatAppearance";
 import { useFontPreferences } from "@/hooks/useFontPreferences";
 import { SelectorRow } from "./SelectorRow";
 import { ModelSelector, type ModelSelectorOption } from "./ModelSelector";
-import { subscribeUpwardMenuMaxHeight } from "@/lib/composer-menus";
+import { getVisibleVerticalBounds, subscribeUpwardMenuMaxHeight } from "@/lib/composer-menus";
 import { composerKeyAction } from "@/lib/composer-keys";
 import { pasteIntoComposer } from "@/lib/composer-paste";
 import { builtinCommandFocusEffect, queueDraft, runLockedBuiltinCommand, sendDraft } from "@/lib/composer-send";
@@ -491,7 +491,7 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
   const [modeError, setModeError] = useState("");
   const [thinkingDropdownOpen, setThinkingDropdownOpen] = useState(false);
   const [plusMenuOpen, setPlusMenuOpen] = useState(false);
-  const [plusMenuMaxHeight, setPlusMenuMaxHeight] = useState<number | null>(null);
+  const [plusMenuPlacement, setPlusMenuPlacement] = useState<{ style: React.CSSProperties; listMaxHeight: number } | null>(null);
   const [plusPlugins, setPlusPlugins] = useState<Array<{
     id: string;
     name: string;
@@ -647,6 +647,7 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
   const thinkingDropdownRef = useRef<HTMLDivElement>(null);
   const plusMenuRef = useRef<HTMLDivElement>(null);
   const plusMenuElRef = useRef<HTMLDivElement>(null);
+  const composerCardRef = useRef<HTMLDivElement>(null);
   const controlsMenuRef = useRef<HTMLDivElement>(null);
   const historyMenuRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -2154,19 +2155,66 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
     if (!isMobile) setControlsMenuOpen(false);
   }, [isMobile]);
 
-  // The plus menu opens above the composer. On a short window (especially the
-  // centered home composer) it would otherwise extend past the top of the chat
-  // frame, hiding "添加 › 附件" above the viewport; cap it to the visible space.
+  // Like iWork's composer popover, the + menu spans the composer card and sits
+  // above (or below, if the window is short) the whole card, never over the
+  // text field, and is capped to the visible workspace area.
   useLayoutEffect(() => {
     if (!plusMenuOpen) {
-      setPlusMenuMaxHeight(null);
+      setPlusMenuPlacement(null);
       return;
     }
-    const menu = plusMenuElRef.current;
-    if (!menu) return;
-    return subscribeUpwardMenuMaxHeight(menu, (nextHeight) => {
-      setPlusMenuMaxHeight((current) => current === nextHeight ? current : nextHeight);
-    });
+    const update = () => {
+      const card = composerCardRef.current;
+      const menu = plusMenuElRef.current;
+      if (!card || !menu) return;
+      const rect = card.getBoundingClientRect();
+      const bounds = getVisibleVerticalBounds(card);
+      const gap = 6;
+      const pad = 8;
+      const aboveSpace = Math.max(0, rect.top - gap - (bounds.top + pad));
+      const belowSpace = Math.max(0, (bounds.bottom - pad) - rect.bottom - gap);
+      const openAbove = aboveSpace >= 150 || aboveSpace >= belowSpace;
+      const available = Math.max(0, openAbove ? aboveSpace : belowSpace);
+      const width = Math.min(rect.width, Math.max(0, window.innerWidth - pad * 2));
+      const left = Math.min(Math.max(pad, rect.left), Math.max(pad, window.innerWidth - pad - width));
+      setPlusMenuPlacement({
+        style: {
+          position: "fixed",
+          left,
+          width,
+          bottom: "auto",
+          top: openAbove ? rect.top - gap : rect.bottom + gap,
+          transform: openAbove ? "translateY(-100%)" : undefined,
+          maxHeight: Math.min(available, 460),
+          visibility: "visible",
+        },
+        // iWork: listMaxHeight = min(24rem, max(8rem, available - 6rem))
+        listMaxHeight: Math.max(128, Math.min(384, available - 96)),
+      });
+    };
+    update();
+    let frame = 0;
+    const schedule = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(update);
+    };
+    const viewport = window.visualViewport;
+    const resizeObserver = typeof ResizeObserver === "undefined" || !composerCardRef.current
+      ? null
+      : new ResizeObserver(schedule);
+    if (resizeObserver && composerCardRef.current) resizeObserver.observe(composerCardRef.current);
+    window.addEventListener("resize", schedule);
+    window.addEventListener("scroll", schedule, true);
+    viewport?.addEventListener("resize", schedule);
+    viewport?.addEventListener("scroll", schedule);
+    return () => {
+      cancelAnimationFrame(frame);
+      resizeObserver?.disconnect();
+      window.removeEventListener("resize", schedule);
+      window.removeEventListener("scroll", schedule, true);
+      viewport?.removeEventListener("resize", schedule);
+      viewport?.removeEventListener("scroll", schedule);
+    };
   }, [plusMenuOpen]);
 
 
@@ -2804,7 +2852,7 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
               </div>
             );
           })()}
-          <div className={!compact && contextHeader ? "uwork-composer-surface" : undefined}>
+          <div ref={composerCardRef} className={!compact && contextHeader ? "uwork-composer-surface" : undefined}>
           {!compact && contextHeader && (
             <div className="uwork-composer-context-header">
               {contextHeader}
@@ -3272,8 +3320,9 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
               </button>
               {plusMenuOpen && (
                 <div ref={plusMenuElRef} className="uwork-plus-menu motion-open-up" role="menu"
-                  style={plusMenuMaxHeight !== null ? { maxHeight: plusMenuMaxHeight } : undefined}>
-                  <div className="uwork-plus-menu-scroll scrollbar-subtle">
+                  style={plusMenuPlacement?.style ?? { position: "fixed", left: 0, top: 0, bottom: "auto", visibility: "hidden" }}>
+                  <div className="uwork-plus-menu-scroll scrollbar-subtle"
+                    style={plusMenuPlacement ? { maxHeight: plusMenuPlacement.listMaxHeight } : undefined}>
                     <div className="uwork-plus-menu-heading">添加</div>
                     <button
                       type="button"

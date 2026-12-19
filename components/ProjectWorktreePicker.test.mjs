@@ -54,7 +54,7 @@ test("inline: the project's name and the branch as text, no path and no notes", 
   assert.match(html, /^<div class="project-picker is-inline" role="group" aria-label="Project and worktree">/);
   // A folder icon, the name, a chevron; the whole path only as the tooltip
   // (the menu's rows show it on a desktop).
-  assert.match(html, /<button type="button" class="uwork-project-pill-btn" title="\/home\/me\/work\/app" aria-haspopup="menu" aria-expanded="false"><svg width="15"[\s\S]*?<span class="uwork-project-pill-label">app<\/span>/);
+  assert.match(html, /<button type="button" class="uwork-project-pill-btn" title="\/home\/me\/work\/app" aria-haspopup="menu" aria-expanded="false"><svg width="16"[\s\S]*?<span class="uwork-project-pill-label">app<\/span>/);
   assert.doesNotMatch(html, /~\/work\/app<|project-picker-label/);
   // The branch, cut at its left, and the chevron: neither "main" nor the count.
   assert.match(html, /class="project-picker-icon is-linked"[\s\S]*?<\/svg><span class="project-picker-path"><span>feature\/x<\/span><\/span><svg width="9" height="9"/);

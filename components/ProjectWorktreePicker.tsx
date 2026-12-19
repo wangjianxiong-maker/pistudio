@@ -258,7 +258,7 @@ export function ProjectWorktreePicker({
       // no search box, project or action can ever be clipped by the chat frame.
       const openAbove = aboveSpace >= naturalHeight || aboveSpace >= belowSpace;
       const maxHeight = Math.max(0, Math.min(naturalHeight, openAbove ? aboveSpace : belowSpace));
-      const width = Math.min(284, Math.max(0, window.innerWidth - pad * 2));
+      const width = Math.min(288, Math.max(0, window.innerWidth - pad * 2));
       const left = Math.min(Math.max(pad, rect.left), Math.max(pad, window.innerWidth - pad - width));
       setInlineProjectMenuStyle({
         position: "fixed",
@@ -633,13 +633,13 @@ export function ProjectWorktreePicker({
             aria-expanded={inlineProjectMenuOpen}
             onClick={() => setInlineProjectMenuOpen((open) => !open)}
           >
-            <FolderIcon size={15} className="uwork-project-pill-icon" />
+            <FolderIcon size={16} className="uwork-project-pill-icon" />
             <span className="uwork-project-pill-label">
               {project && !isCurrentTemp
                 ? (project.alias ?? projectName?.name ?? projectNameOf(project.root))
                 : "选择项目"}
             </span>
-            <ChevronIcon size={11} className="uwork-project-pill-chevron sidebar-icon-down" />
+            <ChevronIcon size={14} className="uwork-project-pill-chevron sidebar-icon-down" />
           </button>
           {inlineProjectMenuOpen && (
             <div
@@ -650,7 +650,6 @@ export function ProjectWorktreePicker({
               style={inlineProjectMenuStyle ?? { position: "fixed", left: 0, top: 0, bottom: "auto", visibility: "hidden" }}
             >
               <div className="uwork-project-popover-search">
-                <SearchIcon size={16} className="uwork-project-popover-search-icon" />
                 <input
                   ref={inlineSearchInputRef}
                   type="text"
@@ -659,6 +658,7 @@ export function ProjectWorktreePicker({
                   placeholder="搜索项目"
                   className="uwork-project-popover-input"
                 />
+                <SearchIcon size={16} className="uwork-project-popover-search-icon" />
               </div>
               <div className="uwork-project-popover-list scrollbar-subtle">
                 {filteredInlineProjects.length === 0 ? (
