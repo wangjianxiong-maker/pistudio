@@ -105,7 +105,7 @@ test("model-load failures stay visible through bounded retries and clear on reco
   assert.equal(recovered.result().modelError, null);
   assert.equal(recovered.result().modelList[0].id, "test");
   assert.equal(recovered.result().newSessionDefaultModel.modelId, "test");
-  assert.equal(recovered.result().displayThinkingLevel, "high");
+  assert.equal(recovered.result().displayThinkingLevel, "off");
 });
 
 test("a folder that no longer exists is reported as such, not as a model error (#1422)", async (t) => {
@@ -214,14 +214,14 @@ test("a picked model the folder offers keeps its pinned reasoning level; one it 
   const offered = await setup(t, async () => Response.json(catalog), { initialChoices: { model: fast, thinkingLevel: null } });
   assert.equal(offered.result().newSessionModelOverrideRef.current, fast);
   assert.equal(offered.result().newSessionModel, fast);
-  assert.equal(offered.result().displayThinkingLevel, "low");
+  assert.equal(offered.result().displayThinkingLevel, "off");
   await offered.teardown();
 
   // A model another project scoped in that this one does not list.
   const missing = await setup(t, async () => Response.json(catalog), { initialChoices: { model: { provider: "other", modelId: "gone" }, thinkingLevel: null } });
   assert.equal(missing.result().newSessionModelOverrideRef.current, null);
   assert.equal(missing.result().newSessionModel, null);
-  assert.equal(missing.result().displayThinkingLevel, "high");
+  assert.equal(missing.result().displayThinkingLevel, "off");
   await missing.teardown();
 
   // A failed load answers 200 with no models (withSafeModelLoadFailure): nothing to compare with, the pick stays.
@@ -247,14 +247,14 @@ test("a fresh composer shows the reasoning level a model will start on, not one 
       "local:qwen": ["off", "low", "high", "xhigh"],
     },
   }));
-  assert.equal(state.result().displayThinkingLevel, "high", "the default model");
+  assert.equal(state.result().displayThinkingLevel, "off", "the default model starts with thinking off");
 
   await state.result().handleModelChange("local", "plain");
   await state.step();
-  assert.equal(state.result().displayThinkingLevel, "medium");
+  assert.equal(state.result().displayThinkingLevel, "off");
   await state.result().handleModelChange("local", "qwen");
   await state.step();
-  assert.equal(state.result().displayThinkingLevel, "high", "a model switched to");
+  assert.equal(state.result().displayThinkingLevel, "off", "a model switched to keeps thinking off");
 
   // A level picked on another model is sent as picked; pi moves it the same way.
   await state.result().handleModelChange("local", "plain");
@@ -319,22 +319,14 @@ test("a session started behind a fresh composer keeps the picked level across a 
   assert.equal(pi.level, "low");
   assert.equal(state.result().displayThinkingLevel, "low");
 
-  // No pick: a model's enabledModels pin is the level it starts on.
-  await state.result().handleThinkingLevelChange("auto");
+  // Thinking off is a concrete level, so switching models keeps it off.
+  await state.result().handleThinkingLevelChange("off");
   commands.length = 0;
   await state.result().handleModelChange("local", "qwen");
   await state.step();
-  assert.deepEqual(commands, ["set_model qwen", "set_thinking_level xhigh"]);
-  assert.equal(pi.level, "xhigh");
-  assert.equal(state.result().displayThinkingLevel, "xhigh");
-
-  // Neither: the composer shows the level pi took.
-  commands.length = 0;
-  await state.result().handleModelChange("local", "other");
-  await state.step();
-  assert.deepEqual(commands, ["set_model other"]);
-  assert.equal(pi.level, "medium");
-  assert.equal(state.result().displayThinkingLevel, "medium");
+  assert.deepEqual(commands, ["set_model qwen", "set_thinking_level off"]);
+  assert.equal(pi.level, "off");
+  assert.equal(state.result().displayThinkingLevel, "off");
 });
 
 test("a level picked while a started session's model switch is in flight, or back to automatic, is the level pi runs (#1986)", async (t) => {
@@ -381,11 +373,11 @@ test("a level picked while a started session's model switch is in flight, or bac
   assert.equal(pi.level, "low");
   assert.equal(state.result().displayThinkingLevel, "low");
 
-  // Back to automatic: pi runs the level the composer shows for it, not the earlier pick.
-  await state.result().handleThinkingLevelChange("auto");
+  // A later pick replaces the earlier one before pi answers.
+  await state.result().handleThinkingLevelChange("off");
   await state.step();
-  assert.equal(state.result().displayThinkingLevel, "medium");
-  assert.equal(pi.level, "medium");
+  assert.equal(state.result().displayThinkingLevel, "off");
+  assert.equal(pi.level, "off");
 });
 
 function withModelStorage(t) {
@@ -421,7 +413,7 @@ test("a draft pick survives a new chat without changing the star or bypassing pr
   const next = await setup(t, catalog);
   assert.deepEqual(next.result().displayModel, { provider: "custom", modelId: "fast" });
   assert.deepEqual(next.result().newSessionDefaultModel, modelCatalog.defaultModel);
-  assert.equal(next.result().displayThinkingLevel, "low");
+  assert.equal(next.result().displayThinkingLevel, "off");
   await next.teardown();
 });
 

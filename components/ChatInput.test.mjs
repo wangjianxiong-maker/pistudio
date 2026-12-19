@@ -1211,8 +1211,8 @@ test("a programmatic caret at the end scrolls an overflowing box to its bottom, 
 
 
 test("the chat toolbar and slider use Chinese labels for provider reasoning levels", () => {
-  const levels = ["auto", "off", "minimal", "low", "medium", "high", "xhigh", "max"];
-  assert.deepEqual(levels.map((level) => thinkingLabel(level)), ["自动", "关闭", "极低", "低", "中", "高", "超高", "最高"]);
+  const levels = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+  assert.deepEqual(levels.map((level) => thinkingLabel(level)), ["关闭", "极低", "低", "中", "高", "超高", "最高"]);
   assert.equal(thinkingLabel("off", { off: "none" }), "关闭");
   assert.equal(thinkingLabel("high", { high: "provider-specific" }), "高");
   assert.equal(thinkingLabel("xhigh", { xhigh: "max" }), "最高");

@@ -4,7 +4,7 @@ import type { AgentWireEvent, McpAppOpenEvent } from "@/lib/agent-events";
 import { useExtensionUi, type ExtensionUiDialogRequest } from "./useExtensionUi";
 import { useNoticeQueue } from "./useNoticeQueue";
 import { useSessionEventStream, type EventStreamGraceCheck } from "./useSessionEventStream";
-import { useSessionModels, type NewSessionChoices, type SelectedModel, type ThinkingLevelOption } from "./useSessionModels";
+import { useSessionModels, type ConcreteThinkingLevel, type NewSessionChoices, type SelectedModel, type ThinkingLevelOption } from "./useSessionModels";
 export type { NewSessionChoices, ThinkingLevelOption } from "./useSessionModels";
 import { useState, useCallback, useRef, useEffect, useLayoutEffect, useMemo } from "react";
 import { stripAnsi } from "@/lib/ansi";
@@ -450,7 +450,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const loadSessionRef = useRef<(sid: string, showLoading?: boolean, includeState?: boolean) => Promise<unknown>>(async () => false);
   const {
     modelNames, modelList, modelError, modelsMissingCwd, modelScopeWarnings, isModelScopeActive, allModelList,
-    modelThinkingLevels, modelThinkingLevelMaps, newSessionModel, newSessionThinkingLevel,
+    modelThinkingLevels, modelThinkingLevelMaps, newSessionModel,
     newSessionDefaultModel, savedDefaultThinkingLevel, currentModel, displayModel, displayThinkingLevel, modelSwitching,
     newSessionModelOverrideRef, thinkingLevelOverrideRef, modelPreferenceLoadRef,
     setPendingModel, syncLiveModel, applySessionRead, applyNewSessionStartState,
@@ -2667,7 +2667,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     setSessionStatsOverride(null);
   }, [messages.length, contextUsage?.tokens, contextUsage?.percent, contextUsage?.contextWindow]);
 
-  const thinkingLevel: ThinkingLevelOption = displayThinkingLevel ?? "auto";
+  const thinkingLevel: ConcreteThinkingLevel = displayThinkingLevel ?? "off";
   const messageKeys = useMemo(
     () => messageRenderKeys(entryIds, messages.length, messageKeyAliases),
     [entryIds, messages.length, messageKeyAliases],
@@ -2683,7 +2683,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     notices, extensionDialog, waitingExtensionDialogCount, waitingCustomUis, longLivedCustomUis, extensionStatuses, extensionWidgets, respondToExtensionUi, sendExtensionCustomInput,
     webCardWaits, webCardFallbacks, webCardsRevision, answerWebCard, messageWebCard, fallBackWebCard, commandSessionId,
     isAutoModelSelection: isNew && newSessionModel === null,
-    isAutoThinkingSelection: isNew && newSessionThinkingLevel === null,
     defaultModel: newSessionDefaultModel,
     savedDefaultThinkingLevel,
     agentPhase,

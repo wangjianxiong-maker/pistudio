@@ -65,7 +65,7 @@ app/api/
   agent/[id]/lease/route.ts        POST reset the selected session's idle timer (with or without its stream; never starts one); reply: running, awaitingInput, subagentsActive
   agent/running/route.ts           GET running + awaiting-input session ids, sidebar pins/archive revision, the server's clock
   agent/debug/route.ts             GET ?session= the Debug panel's read-only snapshot: wrappers, streams, subagents, MCP, terminals, file watches
-  enterprise/identity/route.ts     GET company (UCAS) login status | POST { action: orgs | login_start | login_poll | sync | logout }
+  enterprise/identity/route.ts     GET unit account status | POST { action: save_origin | login | sync | logout }
   auth/api-key/[provider]/route.ts POST/DELETE stored provider API key
   auth/login/[provider]/route.ts   GET OAuth/device-code SSE | POST manual code
   auth/logout/[provider]/route.ts  POST OAuth logout

@@ -52,6 +52,38 @@
   .compact { margin-inline: auto; }
 }
 
-.unitUser { display: flex; flex-direction: column; gap: 2px; padding: 6px 8px 8px; border-bottom: 1px solid var(--border); margin-bottom: 4px; }
-.unitUser span { font-size: 13px; font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.unitUser small { font-size: 11.5px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.userTrigger,
+.userTrigger:hover {
+  height: auto;
+  min-height: 56px;
+  padding: 8px 12px;
+  gap: 8px;
+  border-radius: 16px;
+  background: linear-gradient(90deg,
+    var(--bg-hover),
+    color-mix(in srgb, #818cf8 10%, transparent),
+    color-mix(in srgb, #818cf8 30%, transparent));
+}
+.userAvatar {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  overflow: hidden;
+  border-radius: 50%;
+  background: color-mix(in srgb, #818cf8 16%, var(--bg));
+  color: var(--text-muted);
+}
+.userAvatar img { width: 100%; height: 100%; object-fit: cover; }
+.userText { display: flex; flex: 1; flex-direction: column; gap: 1px; min-width: 0; text-align: left; }
+.userName, .userDept { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.userName { font-size: 14px; font-weight: 600; line-height: 20px; color: var(--text); }
+.userDept { font-size: 12px; font-weight: 400; line-height: 16px; color: var(--text-muted); }
+.userChevron { flex: none; color: var(--text-muted); }
+.unitProfile { display: flex; align-items: center; gap: 10px; padding: 8px 8px 10px; margin-bottom: 4px; border-bottom: 1px solid var(--border); }
+.unitProfileText { display: flex; flex: 1; flex-direction: column; gap: 1px; min-width: 0; }
+.unitProfileText strong, .unitProfileText small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.unitProfileText strong { font-size: 14px; font-weight: 600; color: var(--text); }
+.unitProfileText small { font-size: 12px; color: var(--text-muted); }
+.logoutButton { color: var(--danger); }

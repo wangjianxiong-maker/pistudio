@@ -329,6 +329,20 @@ export function AppShell() {
     }
   }, []);
   useEffect(() => { void refreshUnitAccount(); }, [refreshUnitAccount]);
+  const logoutUnitAccount = useCallback(async () => {
+    try {
+      await fetch("/api/enterprise/identity", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "logout" }),
+      });
+    } catch {
+      // The status refresh below reflects whatever the server kept.
+    }
+    await refreshUnitAccount();
+    setSessionKey((key) => key + 1);
+    setModelsRefreshKey((key) => key + 1);
+  }, [refreshUnitAccount]);
   // The plain Settings button opens a phone's Settings on its list of sections; shortcuts open theirs.
   const [settingsOpenAtHome, setSettingsOpenAtHome] = useState(false);
   const [modelsRefreshKey, setModelsRefreshKey] = useState(0);
@@ -2750,8 +2764,13 @@ export function AppShell() {
           setSettingsOpenAtHome(true);
           setSettingsSection(getLastSettingsSection(projectTrustCwd));
         }}
+        onOpenUserInfo={() => {
+          setSettingsOpenAtHome(true);
+          setSettingsSection("userInfo");
+        }}
         unitUser={unitAccountStatus?.authenticated ? unitAccountStatus.user : undefined}
         onUnitLogin={() => setUnitLoginOpen(true)}
+        onUnitLogout={() => void logoutUnitAccount()}
       />
     </>
   );

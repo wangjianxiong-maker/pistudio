@@ -507,7 +507,6 @@ export function ChatWindow({ agentStrip, onLaunchPlugin, onOutputFiles, session,
     notices, extensionDialog, waitingExtensionDialogCount, waitingCustomUis, longLivedCustomUis, extensionStatuses, extensionWidgets, respondToExtensionUi, sendExtensionCustomInput, setNoticePaused, addNotice,
     webCardWaits, webCardFallbacks, webCardsRevision, answerWebCard, messageWebCard, fallBackWebCard, commandSessionId,
     isAutoModelSelection,
-    isAutoThinkingSelection,
     defaultModel,
     savedDefaultThinkingLevel,
     agentPhase,
@@ -1229,7 +1228,6 @@ export function ChatWindow({ agentStrip, onLaunchPlugin, onOutputFiles, session,
       onDismissCompactError={dismissCompactError}
       compactResult={compactResult}
       thinkingLevel={thinkingLevel}
-      isAutoThinkingSelection={isAutoThinkingSelection}
       onThinkingLevelChange={session || isNew ? handleThinkingLevelChange : undefined}
       availableThinkingLevels={availableThinkingLevels}
       thinkingLevelMap={currentThinkingLevelMap}

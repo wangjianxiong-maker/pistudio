@@ -13,8 +13,8 @@ import type { NoticeType } from "@/lib/notice-queue";
 // (`syncLiveModel`, `applySessionRead`, `applyNewSessionStartState`), and reads the
 // composer's picks (`newSessionModelOverrideRef`, `thinkingLevelOverrideRef`) to start one.
 
-export type ThinkingLevelOption = "auto" | "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
-export type ConcreteThinkingLevel = Exclude<ThinkingLevelOption, "auto">;
+export type ThinkingLevelOption = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+export type ConcreteThinkingLevel = ThinkingLevelOption;
 
 /**
  * What a fresh composer was told to use instead of the automatic choice. The
@@ -154,7 +154,7 @@ export function useSessionModels(options: SessionModelsOptions) {
   const prefetchedKey = newSessionCwd ?? session?.cwd ?? "";
   const prefetchedEntry = prefetchedModels.get(prefetchedKey);
   const cachedModels = prefetchedEntry?.data;
-  const cachedModelsFresh = Boolean(prefetchedEntry && Date.now() - prefetchedEntry.at < 5_000);
+  const [cachedModelsFresh] = useState(() => Boolean(prefetchedEntry && Date.now() - prefetchedEntry.at < 5_000));
   const cachedDefaultEntry = cachedModels?.defaultModel
     ? (cachedModels.modelList ?? []).find((model) => model.id === cachedModels.defaultModel?.modelId && model.provider === cachedModels.defaultModel?.provider)
     : undefined;
@@ -191,7 +191,7 @@ export function useSessionModels(options: SessionModelsOptions) {
     return picked ?? cachedDefaultModel;
   });
   const [newSessionDefaultModel, setNewSessionDefaultModel] = useState<SelectedModel | null>(() => cachedDefaultModel);
-  const [newSessionThinkingLevel, setNewSessionThinkingLevel] = useState<ConcreteThinkingLevel | null>(() => initialChoices?.thinkingLevel ?? null);
+  const [newSessionThinkingLevel, setNewSessionThinkingLevel] = useState<ConcreteThinkingLevel | null>(() => initialChoices?.thinkingLevel ?? "off");
   const [newSessionDefaultThinkingLevel, setNewSessionDefaultThinkingLevel] = useState<ConcreteThinkingLevel | null>(() => {
     if (!isNew || !cachedModels) return null;
     const startModel = newSessionModel ?? cachedDefaultModel;
@@ -213,7 +213,7 @@ export function useSessionModels(options: SessionModelsOptions) {
   const [pendingModel, setPendingModel] = useState<{ provider: string; modelId: string } | null>(null);
   const [modelSwitching, setModelSwitching] = useState(false);
   const newSessionModelOverrideRef = useRef<SelectedModel | null>(initialChoices?.model ?? null);
-  const thinkingLevelOverrideRef = useRef<ConcreteThinkingLevel | null>(initialChoices?.thinkingLevel ?? null);
+  const thinkingLevelOverrideRef = useRef<ConcreteThinkingLevel | null>(initialChoices?.thinkingLevel ?? "off");
   const thinkingLevelPinsRef = useRef<Record<string, string>>(cachedModels?.thinkingLevelPins ?? {});
   const defaultThinkingLevelRef = useRef<ConcreteThinkingLevel | null>(asConcreteThinkingLevel(cachedModels?.defaultThinkingLevel));
   const modelSwitchPendingRef = useRef(false);
@@ -245,8 +245,8 @@ export function useSessionModels(options: SessionModelsOptions) {
   const startingThinkingLevel = (level: ConcreteThinkingLevel | null) =>
     level && displayModelLevels ? clampThinkingLevel(level, displayModelLevels) : level;
   const displayThinkingLevel = isNew
-    ? startingThinkingLevel(newSessionThinkingLevel ?? newSessionDefaultThinkingLevel)
-    : currentThinkingLevel ?? (context?.messageCount === 0 ? startingThinkingLevel(newSessionDefaultThinkingLevel) : null);
+    ? startingThinkingLevel(newSessionThinkingLevel ?? "off")
+    : currentThinkingLevel ?? (context?.messageCount === 0 ? startingThinkingLevel(newSessionDefaultThinkingLevel ?? "off") : null);
 
   const syncLiveModel = useCallback((state?: LiveModelState) => {
     setLiveModel(state?.model
@@ -534,21 +534,6 @@ export function useSessionModels(options: SessionModelsOptions) {
   }, [addNotice, displayModel, handleModelChange, reloadModelsQuietly, saveDefaultPreferences]);
 
   const handleThinkingLevelChange = useCallback(async (level: ThinkingLevelOption) => {
-    if (level === "auto") {
-      thinkingLevelOverrideRef.current = null;
-      setNewSessionThinkingLevel(null);
-      setCurrentThinkingOverride(null);
-      if (!isNew) return;
-      // A session already started behind the composer still runs the earlier pick: it gets the
-      // automatic level the composer now shows, as a start without a pick would (#1986).
-      const sid = sessionIdRef.current ?? await ensuringNewSessionRef.current;
-      const automatic = newSessionDefaultThinkingLevelRef.current;
-      if (!sid || !automatic || !sessionHookMountedRef.current || sessionIdRef.current !== sid
-        || thinkingLevelOverrideRef.current !== null) return;
-      await sendAgentCommand(sid, { type: "set_thinking_level", level: automatic })
-        .catch((e) => console.error("Failed to set thinking level:", e));
-      return;
-    }
     if (isNew) {
       thinkingLevelOverrideRef.current = level;
       setNewSessionThinkingLevel(level);

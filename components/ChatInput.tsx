@@ -149,10 +149,8 @@ interface Props {
   compactError?: string | null;
   onDismissCompactError?: () => void;
   compactResult?: CompactResultInfo | null;
-  thinkingLevel?: "auto" | "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
-  /** New session has not committed a thinking level; the button still shows the resolved default. */
-  isAutoThinkingSelection?: boolean;
-  onThinkingLevelChange?: (level: "auto" | "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max") => void;
+  thinkingLevel?: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+  onThinkingLevelChange?: (level: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max") => void;
   availableThinkingLevels?: string[] | null;
   thinkingLevelMap?: Record<string, string | null> | null;
   /** `defaultThinkingLevel` saved in settings, starred in the reasoning menu. */
@@ -224,14 +222,14 @@ export interface ChatInputHandle {
   focus: () => void;
 }
 
-const THINKING_LEVELS = ["auto", "off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
+const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 const THINKING_LABELS = {
-  auto: "自动", off: "关闭", minimal: "极低", low: "低",
+  off: "关闭", minimal: "极低", low: "低",
   medium: "中", high: "高", xhigh: "超高", max: "最高",
 };
 
 export function thinkingLabel(level: typeof THINKING_LEVELS[number], mapping?: Record<string, string | null> | null) {
-  const mapped = level !== "auto" && mapping?.[level];
+  const mapped = mapping?.[level];
   if (mapped === "none") return THINKING_LABELS.off;
   return mapped && Object.hasOwn(THINKING_LABELS, mapped)
     ? THINKING_LABELS[mapped as keyof typeof THINKING_LABELS]
@@ -465,7 +463,7 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
   planActive = false, planContinuation = false, onPlanSelection, onLaunchPlugin, onSend, onAbort, onSteer, onSideChat, onFollowUp, isStreaming, model, isAutoModelSelection, modelNames, modelList, modelError, missingCwd, onForkMissingCwd, modelScopeWarnings, allModelList, onLoadAllModels, onOpenSettings, onModelChange, modelSwitching,
   defaultModel, onSetDefaultModel,
   onCompact, onAbortCompaction, isCompacting, contextUsage, compactError, onDismissCompactError, compactResult,
-  thinkingLevel, isAutoThinkingSelection = false, onThinkingLevelChange, availableThinkingLevels, thinkingLevelMap,
+  thinkingLevel, onThinkingLevelChange, availableThinkingLevels, thinkingLevelMap,
   savedDefaultThinkingLevel, onSetDefaultThinkingLevel,
   retryInfo, queuedMessages, inputHistory = [], onRecallQueue, onPromoteFollowUp,
   slashCommands, slashCommandsLoading, onLoadSlashCommands, onGetArgumentCompletions,
@@ -2128,8 +2126,8 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
   const compactResultText = compactResult
     ? `${compactResult.reason && compactResult.reason !== "manual" ? `${compactResult.reason[0].toUpperCase()}${compactResult.reason.slice(1)} ` : t("chat.compacted")} ${formatCompactCount(compactResult.tokensBefore)} -> ${formatCompactCount(compactResult.estimatedTokensAfter)} tokens (${t("chat.tokensSaved", { saved: formatCompactCount(compactSavedTokens) })})`
     : null;
-  const resolvedThinkingLevel = thinkingLevel && thinkingLevel !== "auto" ? thinkingLevel : null;
-  const thinkingDisplayLabel = thinkingLabel(resolvedThinkingLevel ?? "auto", thinkingLevelMap);
+  const resolvedThinkingLevel = thinkingLevel ?? null;
+  const thinkingDisplayLabel = thinkingLabel(resolvedThinkingLevel ?? "off", thinkingLevelMap);
   // Close dropdowns on outside click
   useEffect(() => {
     const handler = (e: MouseEvent) => {
@@ -3471,16 +3469,14 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
                   }))}
                   onShowAll={onLoadAllModels}
                   thinking={onThinkingLevelChange ? {
-                    levels: THINKING_LEVELS.filter((lvl) => {
-                      if (!availableThinkingLevels) return true;
-                      if (lvl === "auto") return true;
-                      return availableThinkingLevels.includes(lvl);
-                    }).map((lvl) => ({
+                    levels: THINKING_LEVELS.filter((lvl) =>
+                      !availableThinkingLevels || availableThinkingLevels.includes(lvl)
+                    ).map((lvl) => ({
                       value: lvl,
                       label: thinkingLabel(lvl, thinkingLevelMap),
                       isOff: lvl === "off",
                     })),
-                    value: isAutoThinkingSelection ? "auto" : (resolvedThinkingLevel ?? "auto"),
+                    value: resolvedThinkingLevel ?? "off",
                     displayLabel: thinkingDisplayLabel,
                     onChange: (lvl) => {
                       onThinkingLevelChange(lvl as typeof THINKING_LEVELS[number]);

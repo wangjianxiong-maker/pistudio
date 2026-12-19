@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Check, ChevronDown, Languages, LogIn, Monitor, Moon, Palette, RotateCcw, Settings, Sun, UserRound } from "lucide-react";
+import { Check, ChevronDown, ChevronsUpDown, Languages, LogIn, LogOut, Monitor, Moon, Palette, RotateCcw, Settings, Sun, UserRound } from "lucide-react";
 import { useI18n } from "@/hooks/useI18n";
 import { useTheme } from "@/hooks/useTheme";
 import { DEFAULT_COLORS, HEX_COLOR, SURFACES, THEME_OPTIONS } from "@/lib/theme";
@@ -76,12 +76,16 @@ export function AppearanceControls() {
 
 export function QuickSettings({
   onOpen,
+  onOpenUserInfo,
   unitUser,
   onUnitLogin,
+  onUnitLogout,
 }: {
   onOpen: () => void;
-  unitUser?: { username: string; displayName?: string; departmentName?: string };
+  onOpenUserInfo?: () => void;
+  unitUser?: { username: string; displayName?: string; departmentName?: string; avatarUrl?: string; phone?: string; email?: string };
   onUnitLogin?: () => void;
+  onUnitLogout?: () => void;
 }) {
   const { t, locale, setLocale, supportedLocales } = useI18n();
   const [open, setOpen] = useState(false);
@@ -111,20 +115,51 @@ export function QuickSettings({
       if (languages) { setLanguages(false); languageButton.current?.focus(); }
       else { setOpen(false); trigger.current?.focus(); }
     }}>
-      <button ref={trigger} type="button" className="uwork-sidebar-footer-btn" aria-haspopup="dialog" aria-expanded={open}
+      <button ref={trigger} type="button" className={`uwork-sidebar-footer-btn${unitUser ? ` ${styles.userTrigger}` : ""}`}
+        aria-label={unitUser ? (unitUser.displayName || unitUser.username) : t("common.settings")}
+        aria-haspopup="dialog" aria-expanded={open}
         onClick={() => { setLanguages(false); setOpen(!open); }}>
-        <UserRound size={18} strokeWidth={1.5} /><span className="uwork-sidebar-footer-label">{t("common.settings")}</span>
+        {unitUser ? (
+          <>
+            <span className={styles.userAvatar} aria-hidden="true">
+              {unitUser.avatarUrl
+                ? <img src={unitUser.avatarUrl} alt="" />
+                : <UserRound size={20} strokeWidth={1.5} />}
+            </span>
+            <span className={styles.userText}>
+              <span className={styles.userName}>{unitUser.displayName || unitUser.username}</span>
+              <span className={styles.userDept}>{unitUser.departmentName || "未分配部门"}</span>
+            </span>
+            <ChevronsUpDown size={16} aria-hidden="true" className={styles.userChevron} />
+          </>
+        ) : (
+          <>
+            <UserRound size={18} strokeWidth={1.5} /><span className="uwork-sidebar-footer-label">{t("common.settings")}</span>
+          </>
+        )}
       </button>
-      {open && <div role="dialog" aria-label={t("common.settings")} className={styles.popup}>
+      {open && <div role="dialog" aria-label={unitUser ? (unitUser.displayName || unitUser.username) : t("common.settings")} className={styles.popup}>
         {unitUser && (
-          <div className={styles.unitUser}>
-            <span>{unitUser.displayName || unitUser.username}</span>
-            {unitUser.departmentName && <small>{unitUser.departmentName}</small>}
+          <div className={styles.unitProfile}>
+            <span className={styles.userAvatar} aria-hidden="true">
+              {unitUser.avatarUrl
+                ? <img src={unitUser.avatarUrl} alt="" />
+                : <UserRound size={20} strokeWidth={1.5} />}
+            </span>
+            <span className={styles.unitProfileText}>
+              <strong>{unitUser.displayName || unitUser.username}</strong>
+              <small>{unitUser.departmentName || "未分配部门"}</small>
+            </span>
           </div>
         )}
         {onUnitLogin && (
           <button type="button" onClick={() => { setOpen(false); onUnitLogin(); }}>
             <LogIn size={16} />{unitUser ? "切换单位账号" : "登录单位账号"}
+          </button>
+        )}
+        {unitUser && onOpenUserInfo && (
+          <button type="button" onClick={() => { trigger.current?.focus(); setOpen(false); onOpenUserInfo(); }}>
+            <UserRound size={16} />用户信息
           </button>
         )}
         <button ref={settings} type="button" onClick={() => { trigger.current?.focus(); setOpen(false); onOpen(); }}>
@@ -140,6 +175,11 @@ export function QuickSettings({
           </button>)}
         </div>}
         <div className={styles.quickRow}><Palette size={16} />{t("settings.appearance")}<Modes compact /></div>
+        {unitUser && onUnitLogout && (
+          <button type="button" className={styles.logoutButton} onClick={() => { setOpen(false); onUnitLogout(); }}>
+            <LogOut size={16} />退出登录
+          </button>
+        )}
       </div>}
     </footer>
   );

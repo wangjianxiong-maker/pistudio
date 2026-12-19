@@ -14,6 +14,7 @@ import {
 } from "./project-command-env";
 import { cacheSessionPath, catalogFirstMessage, getLatestModelChange, invalidateSessionListCache, invalidateSessionPathCache, resolveSessionPath } from "./session-reader";
 import { realPathOrResolved } from "./paths";
+import { unitManagedDefault } from "./enterprise-identity";
 import { getProjectTrustStatus, projectTrustReloadOptions } from "./project-trust";
 import {
   createClaudePluginResourceOverrides,
@@ -1005,8 +1006,18 @@ export async function startRpcSession(
     )
       ? initialModel
       : undefined;
-    const defaultProvider = services.settingsManager.getDefaultProvider();
-    const defaultModelId = services.settingsManager.getDefaultModel();
+    // A signed-in unit account's first model is the new session default, matching
+    // /api/models' managedDefaultActive answer even when no explicit model is sent.
+    const managedDefault = unitManagedDefault();
+    const managedDefaultAvailable = Boolean(managedDefault && availableModels.some(
+      (model) => model.provider === managedDefault.provider && model.id === managedDefault.modelId,
+    ));
+    const defaultProvider = managedDefaultAvailable && managedDefault
+      ? managedDefault.provider
+      : services.settingsManager.getDefaultProvider();
+    const defaultModelId = managedDefaultAvailable && managedDefault
+      ? managedDefault.modelId
+      : services.settingsManager.getDefaultModel();
     const defaultModel = defaultProvider && defaultModelId
       ? { provider: defaultProvider, modelId: defaultModelId }
       : undefined;

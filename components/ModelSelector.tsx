@@ -393,8 +393,7 @@ export function ModelSelector({
             ? Math.max(0, levels.findIndex((l) => l.value === thinking.value))
             : 0;
           const currentLevel = levels[currentLevelIdx];
-          const effortLabel = thinking?.value === "auto" && currentLevel && currentLevel.label !== thinking.displayLabel
-            ? `${currentLevel.label}（${thinking.displayLabel}）` : thinking?.displayLabel;
+          const effortLabel = thinking?.displayLabel;
           const sliderProgress = levels.length > 1 ? (currentLevelIdx / (levels.length - 1)) * 100 : 100;
           const sliderFilled = Boolean(currentLevel && !currentLevel.isOff && levels.length > 1 && currentLevelIdx > 0);
           const isMaxLevel = Boolean(sliderFilled && currentLevelIdx === levels.length - 1);
