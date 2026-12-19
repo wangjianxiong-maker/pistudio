@@ -180,15 +180,13 @@ export function useSessionModels(options: SessionModelsOptions) {
   const [modelThinkingLevelMaps, setModelThinkingLevelMaps] = useState<Record<string, Record<string, string | null>>>(() => cachedModels?.thinkingLevelMaps ?? {});
   const [rememberedModel] = useState(() => isNew && !initialChoices?.model ? readLastModel() : null);
   const modelPreferenceLoadRef = useRef<Promise<void> | null>(null);
+  const cachedRememberedModel: SelectedModel | null = isNew && rememberedModel && (cachedModels?.modelList ?? []).some(
+    (model) => model.provider === rememberedModel.provider && model.id === rememberedModel.modelId,
+  ) ? rememberedModel : null;
   const [newSessionModel, setNewSessionModel] = useState<SelectedModel | null>(() => {
     if (initialChoices?.model) return initialChoices.model;
     if (!isNew || !cachedModels) return null;
-    if (cachedModels.managedDefaultActive) return null;
-    const list = cachedModels.modelList ?? [];
-    const candidate = rememberedModel;
-    const picked = candidate && list.some((model) =>
-      model.provider === candidate.provider && model.id === candidate.modelId) ? candidate : null;
-    return picked ?? cachedDefaultModel;
+    return cachedRememberedModel ?? cachedDefaultModel;
   });
   const [newSessionDefaultModel, setNewSessionDefaultModel] = useState<SelectedModel | null>(() => cachedDefaultModel);
   const [newSessionThinkingLevel, setNewSessionThinkingLevel] = useState<ConcreteThinkingLevel | null>(() => initialChoices?.thinkingLevel ?? "off");
@@ -212,7 +210,9 @@ export function useSessionModels(options: SessionModelsOptions) {
   const [liveModel, setLiveModel] = useState<{ provider: string; modelId: string } | null>(null);
   const [pendingModel, setPendingModel] = useState<{ provider: string; modelId: string } | null>(null);
   const [modelSwitching, setModelSwitching] = useState(false);
-  const newSessionModelOverrideRef = useRef<SelectedModel | null>(initialChoices?.model ?? null);
+  const newSessionModelOverrideRef = useRef<SelectedModel | null>(
+    initialChoices?.model ?? cachedRememberedModel,
+  );
   const thinkingLevelOverrideRef = useRef<ConcreteThinkingLevel | null>(initialChoices?.thinkingLevel ?? "off");
   const thinkingLevelPinsRef = useRef<Record<string, string>>(cachedModels?.thinkingLevelPins ?? {});
   const defaultThinkingLevelRef = useRef<ConcreteThinkingLevel | null>(asConcreteThinkingLevel(cachedModels?.defaultThinkingLevel));
@@ -439,7 +439,7 @@ export function useSessionModels(options: SessionModelsOptions) {
       // intentionally selected unscoped model.
       // Only a deliberate pick may bypass enabledModels via the "all" list.
       const current = newSessionModelOverrideRef.current;
-      const candidate = current ?? (d.managedDefaultActive ? null : rememberedModel);
+      const candidate = current ?? rememberedModel;
       const picked = candidate && (
         (current && current !== rememberedModel && (nextModelList.length === 0 || d.isScoped))
         || nextModelList.some((m) => m.provider === candidate.provider && m.id === candidate.modelId)

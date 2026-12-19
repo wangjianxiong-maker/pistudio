@@ -6,12 +6,12 @@ import { jiti, refusal, renderHook, renderSession, settle } from "./__fixtures__
 // modelsRefreshKey, retrying a failed load after 2, 5 and 10 seconds. The hook is
 // rendered on the hook shim against a stub `fetch`, with mocked timers for the waits.
 
-const { useSessionModels } = await jiti.import("../useSessionModels.ts");
+const { useSessionModels, prefetchModels } = await jiti.import("../useSessionModels.ts");
 
 // useSessionModels' MODELS_RETRY_DELAYS_MS.
 const RETRY_DELAYS_MS = [2_000, 5_000, 10_000];
 
-async function setup(t, fetchImpl, { initialChoices = null, sessionId = null } = {}) {
+async function setup(t, fetchImpl, { initialChoices = null, sessionId = null, cwd = "/project" } = {}) {
   const savedFetch = globalThis.fetch;
   mock.timers.enable({ apis: ["setTimeout"] });
   let attempts = 0;
@@ -19,7 +19,7 @@ async function setup(t, fetchImpl, { initialChoices = null, sessionId = null } =
   let props = {
     isNew: true,
     session: null,
-    newSessionCwd: "/project",
+    newSessionCwd: cwd,
     context: undefined,
     initialChoices,
     modelsRefreshKey: 0,
@@ -415,6 +415,38 @@ test("a draft pick survives a new chat without changing the star or bypassing pr
   assert.deepEqual(next.result().newSessionDefaultModel, modelCatalog.defaultModel);
   assert.equal(next.result().displayThinkingLevel, "off");
   await next.teardown();
+});
+
+test("a remembered local model wins over the company default, including a prefetched catalog", async (t) => {
+  const companyCatalog = {
+    models: { "new-provider:local": "Local", "unit-1:company": "Company" },
+    modelList: [
+      { provider: "new-provider", id: "local", name: "Local" },
+      { provider: "unit-1", id: "company", name: "Company" },
+    ],
+    defaultModel: { provider: "unit-1", modelId: "company" },
+    managedDefaultActive: true,
+  };
+  withModelStorage(t);
+  globalThis.window.localStorage.setItem("pi-last-model", JSON.stringify({ provider: "new-provider", modelId: "local" }));
+
+  const loaded = await setup(t, async () => Response.json(companyCatalog));
+  assert.equal(loaded.result().newSessionModelOverrideRef.current?.provider, "new-provider");
+  assert.equal(loaded.result().newSessionModelOverrideRef.current?.modelId, "local");
+  assert.deepEqual(loaded.result().displayModel, { provider: "new-provider", modelId: "local" });
+  await loaded.teardown();
+
+  // The home prefetch fills the hook's initial state and skips its first load:
+  // the remembered pick must still be sent to the new session, not the company default.
+  const savedFetch = globalThis.fetch;
+  globalThis.fetch = async () => Response.json(companyCatalog);
+  await prefetchModels("/prefetched-project");
+  globalThis.fetch = savedFetch;
+  const prefetched = await setup(t, async () => Response.json(companyCatalog), { cwd: "/prefetched-project" });
+  assert.deepEqual(prefetched.result().displayModel, { provider: "new-provider", modelId: "local" });
+  assert.equal(prefetched.result().newSessionModelOverrideRef.current?.provider, "new-provider");
+  assert.equal(prefetched.result().newSessionModelOverrideRef.current?.modelId, "local");
+  await prefetched.teardown();
 });
 
 test("a live pick reaches the first session start even when the catalog is slow", async (t) => {
