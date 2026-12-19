@@ -4196,10 +4196,6 @@ html[data-pistudio="macos"] .uwork-sidebar {
   color: var(--text);
 }
 
-.uwork-composer-plus-btn.has-attachments {
-  color: var(--accent);
-}
-
 .uwork-plus-menu {
   position: absolute;
   bottom: calc(100% + 14px);

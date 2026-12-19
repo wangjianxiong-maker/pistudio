@@ -3237,19 +3237,8 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
           gap: 8,
         }}>
 
-          {/* LEFT: attach + menu (attach, compact, sound) */}
+          {/* LEFT: + menu (attach, compact, sound) */}
           <div style={{ flex: "0 1 auto", minWidth: 0, display: "flex", alignItems: "center", gap: 4 }}>
-            <button
-              type="button"
-              className={`uwork-composer-plus-btn${attachedImages.length ? " has-attachments" : ""}`}
-              onClick={() => fileInputRef.current?.click()}
-              title={t("chat.attachFiles")}
-              aria-label={t("chat.attachFiles")}
-            >
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48" />
-              </svg>
-            </button>
             <div ref={plusMenuRef} style={{ position: "relative", flexShrink: 0 }}>
               <button
                 type="button"
