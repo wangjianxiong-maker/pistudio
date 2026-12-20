@@ -41,8 +41,6 @@ export function useScrollbarVisibility(ref: RefObject<HTMLElement | null>, enabl
         attachFrame = requestAnimationFrame(attach);
         return;
       }
-      element.addEventListener("pointerenter", show);
-      element.addEventListener("pointerleave", hideSoon);
       element.addEventListener("scroll", onScroll);
     };
     attach();
@@ -50,8 +48,6 @@ export function useScrollbarVisibility(ref: RefObject<HTMLElement | null>, enabl
     return () => {
       disposed = true;
       if (attachFrame !== null) cancelAnimationFrame(attachFrame);
-      element?.removeEventListener("pointerenter", show);
-      element?.removeEventListener("pointerleave", hideSoon);
       element?.removeEventListener("scroll", onScroll);
       clearHideTimer();
       element?.classList.remove("scrollbar-visible");

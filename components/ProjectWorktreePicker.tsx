@@ -252,7 +252,11 @@ export function ProjectWorktreePicker({
       const pad = 8;
       const aboveSpace = Math.max(0, rect.top - gap - (bounds.top + pad));
       const belowSpace = Math.max(0, (bounds.bottom - pad) - rect.bottom - gap);
-      const naturalHeight = Math.max(140, menu.scrollHeight || 397);
+      // max-height on this border-box element includes the border, while
+      // scrollHeight does not. Without adding that 2px the menu is permanently
+      // 2px short and shows a scrollbar even when every item fits.
+      const borderHeight = Math.max(0, menu.offsetHeight - menu.clientHeight);
+      const naturalHeight = Math.max(140, Math.ceil(menu.scrollHeight + borderHeight) || 397);
       // Open on the side that shows the menu whole (above when the composer sits
       // low, below on the centered home composer), capped to the visible bounds so
       // no search box, project or action can ever be clipped by the chat frame.
@@ -607,9 +611,9 @@ export function ProjectWorktreePicker({
     ([key, { running, unread }]) => key !== project?.key && (running > 0 || unread > 0),
   );
 
-  const isCurrentTemp = project ? isTempProjectPath(project.root) : true;
+  const isCurrentTemp = !project || !project.root || isTempProjectPath(project.root);
   const inlineFormalProjects = inline
-    ? projectChoices(context).filter((choice) => !isTempProjectPath(choice.root))
+    ? projectChoices(context).filter((choice) => context.projects.some((known) => known.key === choice.key) && !isTempProjectPath(choice.root))
     : [];
   const filteredInlineProjects = inline
     ? inlineFormalProjects.filter((choice) => {
@@ -624,23 +628,40 @@ export function ProjectWorktreePicker({
     <div className={`project-picker is-${layout}`} role="group" aria-label={label}>
       {inline ? (
         <div ref={inlineProjectWrapRef} className="uwork-project-menu-wrap">
-          <button
-            ref={projectRef}
-            type="button"
-            className={`uwork-project-pill-btn${inlineProjectMenuOpen ? " is-open" : ""}`}
-            title={isCurrentTemp ? "选择项目" : project?.root}
-            aria-haspopup="menu"
-            aria-expanded={inlineProjectMenuOpen}
-            onClick={() => setInlineProjectMenuOpen((open) => !open)}
-          >
-            <FolderIcon size={16} className="uwork-project-pill-icon" />
-            <span className="uwork-project-pill-label">
-              {project && !isCurrentTemp
-                ? (project.alias ?? projectName?.name ?? projectNameOf(project.root))
-                : "选择项目"}
-            </span>
-            <ChevronIcon size={14} className="uwork-project-pill-chevron sidebar-icon-down" />
-          </button>
+          <div className={`uwork-project-pill${!isCurrentTemp ? " has-project" : ""}`}>
+            {!isCurrentTemp && (
+              <button
+                type="button"
+                className="uwork-project-pill-dismiss"
+                aria-label="退出当前项目"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  setInlineProjectMenuOpen(false);
+                  onUseDefaultDirectory();
+                }}
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                  <path d="M6 6l12 12M18 6 6 18" />
+                </svg>
+              </button>
+            )}
+            <button
+              ref={projectRef}
+              type="button"
+              className={`uwork-project-pill-btn${inlineProjectMenuOpen ? " is-open" : ""}`}
+              aria-haspopup="menu"
+              aria-expanded={inlineProjectMenuOpen}
+              onClick={() => setInlineProjectMenuOpen((open) => !open)}
+            >
+              <FolderIcon size={16} className="uwork-project-pill-icon" />
+              <span className="uwork-project-pill-label">
+                {project && !isCurrentTemp
+                  ? (project.alias ?? projectName?.name ?? projectNameOf(project.root))
+                  : "选择项目"}
+              </span>
+              <ChevronIcon size={14} className="uwork-project-pill-chevron sidebar-icon-down" />
+            </button>
+          </div>
           {inlineProjectMenuOpen && (
             <div
               ref={inlineProjectPopoverRef}
@@ -742,7 +763,7 @@ export function ProjectWorktreePicker({
           )}
         </button>
       )}
-      {worktrees && (
+      {worktrees && !inline && (
         <button
           ref={worktreeRef}
           type="button"

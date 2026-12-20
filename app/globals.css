@@ -3009,6 +3009,46 @@ html[data-pistudio="macos"] .uwork-sidebar {
 
 /* Both desktop panels share the same inset and rounded frame. */
 @media (min-width: 960px) {
+  /* Home desktop layout follows the reference screenshot. The side columns
+     are fixed, so the composer and canvas keep a stable position. */
+  .sidebar-container.sidebar-open {
+    width: 260px !important;
+    min-width: 260px !important;
+    --sidebar-width: 260px !important;
+  }
+  .sidebar-container.sidebar-open > * {
+    width: 260px !important;
+    min-width: 260px !important;
+  }
+  .sidebar-resize-handle,
+  .right-panel-resize-handle {
+    display: none !important;
+    pointer-events: none !important;
+  }
+  .app-shell-root {
+    --sidebar-container-bg: rgb(251, 250, 252);
+    --sidebar-bg: rgb(251, 250, 252);
+    --custom-sidebar: rgb(251, 250, 252);
+    --custom-workspace: #ffffff;
+    --custom-input: #ffffff;
+    --input-bg: #ffffff;
+    --bg: #ffffff;
+  }
+  .sidebar-container,
+  .uwork-sidebar,
+  .uwork-sidebar-footer {
+    background: rgb(251, 250, 252) !important;
+  }
+  .workspace-stage,
+  .workspace-chat-frame,
+  .chat-content,
+  .office-home {
+    background: #ffffff !important;
+  }
+  .uwork-composer-card {
+    background: #ffffff !important;
+  }
+
   .right-panel-container {
     overflow: hidden;
     border-radius: var(--workspace-panel-radius);
@@ -3564,6 +3604,46 @@ html[data-pistudio="macos"] .uwork-sidebar {
   position: relative;
   display: inline-flex;
   align-items: center;
+}
+
+.uwork-project-pill {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+}
+
+.uwork-project-pill-dismiss {
+  position: absolute;
+  left: 5px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-muted);
+  opacity: 0;
+  pointer-events: none;
+  cursor: pointer;
+}
+
+.uwork-project-pill.has-project:hover .uwork-project-pill-dismiss {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.uwork-project-pill.has-project:hover .uwork-project-pill-icon {
+  opacity: 0;
+}
+
+.uwork-project-pill-dismiss:hover {
+  background: var(--bg-hover);
+  color: var(--text);
 }
 
 .uwork-project-pill-btn {
@@ -4381,6 +4461,35 @@ html[data-pistudio="macos"] .uwork-sidebar {
   background: color-mix(in srgb, var(--accent) 24%, transparent);
 }
 
+/* Only real inline plugin tokens are text-selectable. Mode markers such as
+   GoalMarker also use .is-plugin for coloring, but must not join the text
+   selection or they create a mismatched mixed highlight. */
+.uwork-composer-plugin-chip.is-plugin[data-token-id] {
+  padding-right: 0;
+  user-select: text !important;
+  -webkit-user-select: text !important;
+}
+
+.uwork-composer-plugin-chip.is-plugin[data-token-id] .uwork-composer-plugin-chip-icon {
+  user-select: none !important;
+  -webkit-user-select: none !important;
+}
+
+.uwork-composer-plugin-chip.is-plugin[data-token-id] .uwork-composer-plugin-chip-name {
+  cursor: text;
+  pointer-events: auto;
+  user-select: text !important;
+  -webkit-user-select: text !important;
+  -webkit-touch-callout: text;
+}
+
+.uwork-composer-plugin-chip.is-text-selected[data-token-id] .uwork-composer-plugin-chip-name {
+  align-self: stretch;
+  display: inline-flex;
+  align-items: center;
+  background: #b8d4fe;
+}
+
 :root {
   --mention-plugin-fg: #b87a1a;
   --mention-skill-fg: #7453b0;
@@ -4734,8 +4843,15 @@ button.uwork-process-row:hover .uwork-process-label {
   display: inline-flex;
   align-items: center;
   min-width: 0;
+  min-height: 32px;
   border-radius: 8px;
   transition: background-color 0.12s ease;
+}
+
+@media (max-width: 640px), (pointer: coarse) {
+  .uwork-model-thinking-group {
+    min-height: 44px;
+  }
 }
 
 .uwork-model-thinking-group:hover {
@@ -8318,4 +8434,51 @@ button.uwork-process-row:hover .uwork-process-chevron {
   display: flex;
   justify-content: flex-end;
   padding-top: 6px;
+}
+
+/* Final desktop home palette. Keep this after all theme and platform rules. */
+@media (min-width: 960px) {
+  .workspace-top-bar,
+  .uwork-workspace-header {
+    background: transparent !important;
+  }
+  /* The right-pane tab strip shares .workspace-top-bar with the main header.
+     Keep it explicitly visible and opaque after the main-header overrides. */
+  .right-panel-container > .uwork-right-tabbar {
+    display: flex !important;
+    visibility: visible !important;
+    opacity: 1 !important;
+    position: relative;
+    z-index: 2;
+    height: calc(var(--top-bar-height) + env(safe-area-inset-top)) !important;
+    min-height: 36px;
+    flex-shrink: 0;
+    background: rgb(255, 255, 255) !important;
+  }
+
+  .app-shell-root,
+  .sidebar-container,
+  .sidebar-container > *,
+  .uwork-sidebar,
+  .uwork-sidebar-footer {
+    --sidebar-container-bg: rgb(251, 250, 252) !important;
+    --sidebar-bg: rgb(251, 250, 252) !important;
+    --custom-sidebar: rgb(251, 250, 252) !important;
+    background-color: rgb(251, 250, 252) !important;
+  }
+
+  .workspace-stage {
+    --custom-workspace: rgb(255, 255, 255) !important;
+    background-color: rgb(251, 250, 252) !important;
+  }
+  .workspace-chat-frame,
+  .workspace-chat-frame > *,
+  .chat-content,
+  .office-home,
+  .uwork-composer-card {
+    --custom-workspace: rgb(255, 255, 255) !important;
+    --custom-input: rgb(255, 255, 255) !important;
+    --input-bg: rgb(255, 255, 255) !important;
+    background-color: rgb(255, 255, 255) !important;
+  }
 }

@@ -1,5 +1,5 @@
 import {
-  Archive, Blocks, CalendarClock, Ellipsis, Folder, FolderOpen, ListChevronsDownUp, ListChevronsUpDown, ListFilter, ListTree, MessageCirclePlus, Pin, Plus, Search, UserRound,
+  Archive, Blocks, CalendarClock, Ellipsis, Folder, FolderOpen, FolderPlus, ListChevronsDownUp, ListChevronsUpDown, ListFilter, ListTree, MessageCirclePlus, Pin, Plus, Search, UserRound,
   type LucideIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
@@ -184,14 +184,9 @@ export function FileIcon(props: SidebarIconProps) {
   );
 }
 
-export function FolderPlusIcon(props: SidebarIconProps) {
-  return (
-    <SidebarIcon {...props}>
-      <path d="M3 8a2 2 0 0 1 2-2h3.4l1.9 1.9H19a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />
-      <path d="M12 11v5M9.5 13.5h5" />
-    </SidebarIcon>
-  );
-}
+// Use the same Lucide geometry as UWork so the folder body and plus mark keep
+// their proportions when the icon is rendered at 12–16px.
+export const FolderPlusIcon = sidebarGlyph(FolderPlus);
 
 /** The folder with an arrow out of it: in the OS file manager, outside PiStudio. */
 export function FolderOpenIcon(props: SidebarIconProps) {

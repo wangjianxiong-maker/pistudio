@@ -27,6 +27,7 @@ export type SidebarMenuIcon =
   | "trash"
   | "folder"
   | "folder-open"
+  | "list-tree"
   | "file"
   | "chevron"
   | "chevron-up"
@@ -116,6 +117,8 @@ export interface GroupMenuInput {
   archivableCount: number;
   /** The OS file manager item's label; null where the server cannot open one for this browser. */
   fileManagerLabel: string | null;
+  /** Whether this project can open the in-app file explorer. */
+  canViewFiles?: boolean;
 }
 
 /** What a project's menu offers: the project itself, its archive, and removing it from the list. */
@@ -124,6 +127,7 @@ export interface GroupMenuActions {
   setPinned(pinned: boolean): void;
   archive(): void;
   deleteProject(): void;
+  viewFiles(): void;
   openInFileManager(): void;
 }
 
@@ -153,6 +157,13 @@ export function groupMenuItems(input: GroupMenuInput, actions: GroupMenuActions,
       disabled: archivableCount === 0,
       onSelect: () => actions.archive(),
     },
+    ...(input.canViewFiles ? [{
+      type: "item" as const,
+      id: "view-project-files",
+      label: t("sidebar.viewFiles"),
+      icon: "list-tree" as const,
+      onSelect: () => actions.viewFiles(),
+    }] : []),
     ...(fileManagerLabel === null ? [] : [{
       type: "item" as const,
       id: "open-in-file-manager",

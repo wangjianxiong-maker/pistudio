@@ -83,7 +83,6 @@ import {
 import { shortenPath } from "@/lib/display-path";
 import { splitBeforeForkSuffix } from "@/lib/session-fork-name";
 import {
-  mergeProjectChoices,
   newSessionContextKey,
   newSessionCwdIsGone,
   newSessionCwdOf,
@@ -154,6 +153,7 @@ import {
   FolderPlusIcon,
   FileIcon,
   ListFilterIcon,
+  ListTreeIcon,
   MessageCirclePlusIcon,
   MessageIcon,
   MoreIcon,
@@ -400,6 +400,33 @@ const FILES_SECTION_DEFAULT_SHARE = 0.45;
 const SESSIONS_SECTION_MIN_HEIGHT = 120;
 const SIDEBAR_HEADER_HEIGHT = 36;
 
+// Project roots change rarely; cache a single batch existence check for the
+// page lifetime so session/running refreshes do not revalidate every project.
+const projectRootExistsCache = new Map<string, boolean>();
+let projectRootBatchCheck: Promise<void> | null = null;
+async function checkProjectRoots(roots: readonly string[]): Promise<ReadonlyMap<string, boolean>> {
+  const unique = [...new Set(roots)];
+  const missing = unique.filter((root) => !projectRootExistsCache.has(root));
+  if (missing.length > 0) {
+    projectRootBatchCheck ??= fetch("/api/cwd/validate", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ cwds: missing }),
+      cache: "no-store",
+    })
+      .then(async (response) => {
+        if (!response.ok) return;
+        const data = await response.json() as { valid?: string[] };
+        const valid = new Set(data.valid ?? []);
+        for (const root of missing) projectRootExistsCache.set(root, valid.has(root));
+      })
+      .catch(() => {})
+      .finally(() => { projectRootBatchCheck = null; });
+    await projectRootBatchCheck;
+  }
+  return new Map(unique.map((root) => [root, projectRootExistsCache.get(root) ?? true]));
+}
+
 // The menus' icons, by the name lib/sidebar-menus.ts gives each item.
 const MENU_ICONS: Record<SidebarMenuIcon, ReactNode> = {
   "open-new-tab": <OpenInNewTabIcon />,
@@ -415,6 +442,7 @@ const MENU_ICONS: Record<SidebarMenuIcon, ReactNode> = {
   trash: <TrashIcon />,
   folder: <FolderIcon />,
   "folder-open": <FolderOpenIcon />,
+  "list-tree": <ListTreeIcon />,
   file: <FileIcon />,
   chevron: <ChevronIcon />,
   "chevron-up": <ChevronIcon className="sidebar-icon-up" />,
@@ -1382,7 +1410,6 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
   }, [openDefaultDirectoryForNewSession]);
   startNewSessionRef.current = handleNewSession;
 
-  const recentProjects = useMemo(() => getRecentProjects(allSessions), [allSessions]);
 
   const sessionFamilies = useMemo(() => listSessionFamilies(allSessions), [allSessions]);
   const familyByRootId = useMemo(
@@ -1527,14 +1554,39 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     void applyUiStateRequest({ action: "add-projects", keys });
   }, [applyUiStateRequest, loading, projectKeysToRecord, sessionDetailsLoaded, storedOrderLength, uiStateSynced]);
 
-  // Every project in the groups' order, then those with sessions but no
-  // group (all of them archived, or pinned while the project is not): the
-  // project menus of the files tab and of the bar above a fresh composer,
-  // with the names the user gave them.
+  // The project picker follows the live project directory. Historical session
+  // paths are kept in the task list, but they must not resurrect deleted or
+  // otherwise unavailable projects in the home-page selector.
   const projectNames = uiState.projectNames;
   const projectChoiceList = useMemo(
-    () => mergeProjectChoices(model.projects, recentProjects, projectNames),
-    [model.projects, recentProjects, projectNames],
+    () => model.projects
+      .filter((project) => !/(?:^|\/)\.pi\/workspace(?:\/|$)/.test(project.root.replace(/\\/g, "/")) && !hiddenProjectKeys.includes(project.key))
+      .map((project) => withProjectAlias(project, projectNames)),
+    [model.projects, projectNames, hiddenProjectKeys],
+  );
+  const [validatedProjectKeys, setValidatedProjectKeys] = useState<ReadonlySet<string> | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    const candidates = projectChoiceList.filter((project) => project.root.trim());
+    if (candidates.length === 0) {
+      setValidatedProjectKeys((prev) => (prev && prev.size === 0 ? prev : new Set()));
+      return;
+    }
+    void checkProjectRoots(candidates.map((project) => project.root)).then((existsByRoot) => {
+      if (cancelled) return;
+      const keys = candidates.filter((project) => existsByRoot.get(project.root) !== false).map((project) => project.key);
+      setValidatedProjectKeys((prev) => {
+        if (prev && prev.size === keys.length && keys.every((key) => prev.has(key))) return prev;
+        return new Set(keys);
+      });
+    });
+    return () => { cancelled = true; };
+  }, [projectChoiceList]);
+  const validProjectChoiceList = useMemo(
+    () => validatedProjectKeys === null
+      ? projectChoiceList
+      : projectChoiceList.filter((project) => validatedProjectKeys.has(project.key)),
+    [projectChoiceList, validatedProjectKeys],
   );
 
   // What both pickers show for this cwd: the project, its worktrees where the
@@ -1549,9 +1601,9 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
       project: withProjectAlias(selectedProject, projectNames),
       worktrees: listed ? worktreeState.worktrees.map(({ path, branch, isMain }) => ({ path, branch, isMain })) : null,
       currentWorktreePath: listed ? currentWorktreePath : null,
-      projects: projectChoiceList,
+      projects: validProjectChoiceList,
     };
-  }, [selectedCwd, selectedProject, showWorktreeSwitcher, worktreeState, currentWorktreePath, projectChoiceList, projectNames]);
+  }, [selectedCwd, selectedProject, showWorktreeSwitcher, worktreeState, currentWorktreePath, validProjectChoiceList, projectNames]);
   const newSessionContextRef = useRef(newSessionContext);
   newSessionContextRef.current = newSessionContext;
   const newSessionContextSignature = newSessionContextKey(newSessionContext);
@@ -2561,6 +2613,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
       project,
       archivableCount: familiesToArchiveProject(treeSelectionInput, project.key).length,
       fileManagerLabel: fileManagerPlatformName === null ? null : fileManagerLabel,
+      canViewFiles: Boolean(onOpenProjectFiles),
     }, {
       edit: () => {
         setMenu(null);
@@ -2568,6 +2621,12 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
       },
       setPinned: (pinned) => { void applyUiState({ action: "pin-project", projectKey: project.key, root: project.root, pinned }); },
       archive: () => requestArchiveProject(project),
+      viewFiles: () => {
+        setMenu(null);
+        setSelectedCwd(project.root);
+        onCwdChange?.(project.root);
+        onOpenProjectFiles?.(project.root);
+      },
       openInFileManager: () => {
         setMenu(null);
         void openInFileManager({ cwd: project.root }).then((error) => {
@@ -2880,7 +2939,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     <div
       ref={setSidebarRoot}
       className={`session-sidebar uwork-sidebar${stacked ? " is-files-below" : ""}${stacked && filesCollapsed ? " is-files-collapsed" : ""}${stacked && filesFold.moving ? " is-files-folding" : ""}${toast ? " has-toast" : ""}`}
-      style={{ "--sidebar-files-height": `${filesSizer.width}px` } as CSSProperties}
+      style={{ "--sidebar-files-height": `${filesSizer.width}px`, background: "rgb(251, 250, 252)" } as CSSProperties}
       onFocus={(event) => { sidebarFocusRef.current = event.target; }}
       onBlur={(event) => { if (event.relatedTarget === null && !document.hasFocus()) return; if (!event.currentTarget.contains(event.relatedTarget)) sidebarFocusRef.current = null; }}
     >

@@ -662,6 +662,7 @@ export const enMessages = {
   "sidebar.archiveOlderThanWeek": "Archive sessions older than 7 days · {count}",
   "sidebar.archiveAllSessions": "Archive all sessions · {count}",
   "sidebar.openInFilesTab": "Open in Files",
+  "sidebar.viewFiles": "View files",
   "sidebar.viewArchived": "View archived · {count}",
   "sidebar.archiveActions": "Archive actions",
   "sidebar.archivedProjectActions": "Archived sessions of {name}",

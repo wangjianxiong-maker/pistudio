@@ -47,7 +47,6 @@ import {
   ProjectFolderIcon,
   FolderPlusIcon,
   ProjectFolderOpenIcon,
-  ListTreeIcon,
   MessageCirclePlusIcon,
   MoreIcon,
   TaskMoreIcon,
@@ -1056,20 +1055,6 @@ const GroupRowView = memo(function GroupRowView({
         >
           <TaskMoreIcon size={14} />
         </button>
-        {handlers.current.onGroupViewFiles && (
-          <button
-            type="button"
-            className="session-tree-group-action"
-            aria-label={`查看 ${project.name} 文件`}
-            title="查看文件"
-            onClick={(event) => {
-              event.stopPropagation();
-              handlers.current.onGroupViewFiles?.(project);
-            }}
-          >
-            <ListTreeIcon size={14} />
-          </button>
-        )}
         <button
           type="button"
           className="session-tree-group-action"

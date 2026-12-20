@@ -662,6 +662,7 @@ export const zhCNLocale: LocalePlugin = {
     "sidebar.archiveOlderThanWeek": "归档 7 天前的会话 · {count}",
     "sidebar.archiveAllSessions": "归档全部会话 · {count}",
     "sidebar.openInFilesTab": "在文件中打开",
+    "sidebar.viewFiles": "查看文件",
     "sidebar.viewArchived": "查看已归档 · {count}",
     "sidebar.archiveActions": "归档操作",
     "sidebar.archivedProjectActions": "{name} 的已归档会话",

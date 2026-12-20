@@ -19,7 +19,25 @@ function normalizeCwd(cwd: string): string {
 // Validates a candidate workspace before the UI selects it.
 export async function POST(req: Request) {
   try {
-    const body = await req.json() as { cwd?: unknown };
+    const body = await req.json() as { cwd?: unknown; cwds?: unknown; existsOnly?: unknown };
+
+    // Batch existence check for project pickers: one lightweight stat pass,
+    // no git resolution and no per-project request fan-out.
+    if (Array.isArray(body.cwds)) {
+      const roots = [...new Set(body.cwds
+        .filter((item): item is string => typeof item === "string")
+        .map((item) => item.trim())
+        .filter(Boolean))].slice(0, 500);
+      const valid = roots.filter((root) => {
+        try {
+          return statSync(normalizeCwd(root)).isDirectory();
+        } catch {
+          return false;
+        }
+      });
+      return NextResponse.json({ success: true, valid });
+    }
+
     const cwd = typeof body.cwd === "string" ? body.cwd.trim() : "";
 
     if (!cwd) {
@@ -40,6 +58,13 @@ export async function POST(req: Request) {
 
     if (!stat.isDirectory()) {
       return NextResponse.json({ error: `Path is not a directory: ${cwd}` }, { status: 400 });
+    }
+
+    // Lightweight existence check for project pickers. This must not run git
+    // worktree/project resolution or file-root registration for every known
+    // project on page load.
+    if (body.existsOnly === true) {
+      return NextResponse.json({ success: true, cwd: normalizedCwd, exists: true });
     }
 
     allowFileRoot(normalizedCwd);

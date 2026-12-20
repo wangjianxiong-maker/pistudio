@@ -517,7 +517,74 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
   }>>([]);
   const [tokensSelected, setTokensSelected] = useState(false);
   const pluginChipsRef = useRef<HTMLDivElement>(null);
+  const dragSelectionCleanupRef = useRef<(() => void) | null>(null);
+  const [dragSelectedTokenIds, setDragSelectedTokenIds] = useState<ReadonlySet<string>>(() => new Set());
   const [pluginChipsIndent, setPluginChipsIndent] = useState<{ indent: number; topOffset: number }>({ indent: 0, topOffset: 0 });
+  useEffect(() => () => {
+    dragSelectionCleanupRef.current?.();
+    dragSelectionCleanupRef.current = null;
+  }, []);
+
+  // Copying a bridged selection must work even when the drag started on a chip
+  // or in the gap between chips, where focus may not be in the textarea.
+  useEffect(() => {
+    if (dragSelectedTokenIds.size === 0) return;
+    const onCopy = (e: ClipboardEvent) => {
+      const selectedLabels = inlineTokens
+        .filter((tok) => dragSelectedTokenIds.has(tok.id))
+        .map((tok) => tok.label);
+      if (selectedLabels.length === 0) return;
+      const ta = textareaRef.current;
+      const selectedText = ta ? ta.value.slice(ta.selectionStart, ta.selectionEnd) : "";
+      const combined = [...selectedLabels, selectedText].filter(Boolean).join(" ");
+      if (e.clipboardData) {
+        e.preventDefault();
+        e.clipboardData.setData("text/plain", combined);
+      }
+    };
+    document.addEventListener("copy", onCopy);
+    return () => document.removeEventListener("copy", onCopy);
+  }, [dragSelectedTokenIds, inlineTokens]);
+
+  const handleInlineWrapMouseDown = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
+    // The plugin chips sit over the textarea instead of inside its text flow.
+    // Bridge a right-to-left drag from anywhere in the composer (textarea, chip
+    // gap, or a later chip) into the chips it crosses.
+    dragSelectionCleanupRef.current?.();
+    dragSelectionCleanupRef.current = null;
+    if (dragSelectedTokenIds.size > 0) setDragSelectedTokenIds(new Set());
+    const chips = pluginChipsRef.current;
+    if (!chips || inlineTokens.length === 0) return;
+    const startX = e.clientX;
+    let movedLeft = false;
+    const onMove = (moveEvent: MouseEvent) => {
+      if (moveEvent.clientX < startX - 2) movedLeft = true;
+      if (!movedLeft) return;
+      const next = new Set<string>();
+      for (const child of Array.from(chips.children)) {
+        const el = child as HTMLElement;
+        const id = el.dataset.tokenId;
+        if (!id) continue;
+        const rect = el.getBoundingClientRect();
+        if (moveEvent.clientX <= rect.right + 2) next.add(id);
+      }
+      setDragSelectedTokenIds((prev) => {
+        if (prev.size === next.size && [...next].every((id) => prev.has(id))) return prev;
+        return next;
+      });
+    };
+    const cleanup = () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+    const onUp = () => {
+      cleanup();
+      if (dragSelectionCleanupRef.current === cleanup) dragSelectionCleanupRef.current = null;
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+    dragSelectionCleanupRef.current = cleanup;
+  }, [dragSelectedTokenIds, inlineTokens]);
 
   const hasPluginQuery = pluginQuery !== null;
   useEffect(() => {
@@ -2164,17 +2231,17 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
       return;
     }
     const update = () => {
-      const card = composerCardRef.current;
+      const surface = composerCardRef.current;
+      const card = surface?.querySelector<HTMLElement>(".uwork-composer-card") ?? surface;
       const menu = plusMenuElRef.current;
       if (!card || !menu) return;
       const rect = card.getBoundingClientRect();
       const bounds = getVisibleVerticalBounds(card);
-      const gap = 6;
       const pad = 8;
-      const aboveSpace = Math.max(0, rect.top - gap - (bounds.top + pad));
-      const belowSpace = Math.max(0, (bounds.bottom - pad) - rect.bottom - gap);
-      const openAbove = aboveSpace >= 150 || aboveSpace >= belowSpace;
-      const available = Math.max(0, openAbove ? aboveSpace : belowSpace);
+      // Keep the menu entirely above the composer card. Its bottom edge sits
+      // just above the input surface, so opening it never covers the text field.
+      const gap = 6;
+      const available = Math.max(0, rect.top - gap - (bounds.top + pad));
       const width = Math.min(rect.width, Math.max(0, window.innerWidth - pad * 2));
       const left = Math.min(Math.max(pad, rect.left), Math.max(pad, window.innerWidth - pad - width));
       setPlusMenuPlacement({
@@ -2183,13 +2250,12 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
           left,
           width,
           bottom: "auto",
-          top: openAbove ? rect.top - gap : rect.bottom + gap,
-          transform: openAbove ? "translateY(-100%)" : undefined,
-          maxHeight: Math.min(available, 460),
+          top: rect.top - gap,
+          transform: "translateY(-100%)",
+          maxHeight: available,
           visibility: "visible",
         },
-        // iWork: listMaxHeight = min(24rem, max(8rem, available - 6rem))
-        listMaxHeight: Math.max(128, Math.min(384, available - 96)),
+        listMaxHeight: available,
       });
     };
     update();
@@ -2892,7 +2958,7 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
               )}
             </div>
           )}
-          <div className="uwork-composer-inline-wrap">
+          <div className="uwork-composer-inline-wrap" onMouseDown={handleInlineWrapMouseDown}>
             {totalInlineTokenCount > 0 && (
               <div ref={pluginChipsRef} className="uwork-composer-plugin-chips" role="list" aria-label="已选上下文与能力">
                 {attachedReferences.map((reference) => {
@@ -2936,8 +3002,9 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
                   <span
                     key={tok.id}
                     role="listitem"
-                    title={tok.filePath ?? tok.label}
-                    className={`uwork-composer-plugin-chip is-${tok.kind}${tok.kind === "plugin" && !tokensSelected ? ` ${mentionStyles.pluginChip}` : ""}${tokensSelected ? " is-selected" : ""}`}
+                    data-token-id={tok.id}
+                    title={tok.kind === "plugin" ? undefined : (tok.filePath ?? tok.label)}
+                    className={`uwork-composer-plugin-chip is-${tok.kind}${tok.kind === "plugin" && !tokensSelected ? ` ${mentionStyles.pluginChip}` : ""}${tokensSelected || dragSelectedTokenIds.has(tok.id) ? " is-selected" : ""}${dragSelectedTokenIds.has(tok.id) ? " is-text-selected" : ""}`}
                   >
                     <span className="uwork-composer-plugin-chip-icon" aria-hidden="true">
                       {tok.kind === "file" ? (
@@ -2979,19 +3046,21 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
                       )}
                     </span>
                     <span className="uwork-composer-plugin-chip-name">{tok.label}</span>
-                    <button
-                      type="button"
-                      className="uwork-composer-plugin-chip-remove"
-                      title={`移除 ${tok.label}`}
-                      aria-label={`移除 ${tok.label}`}
-                      onClick={() => {
-                        setInlineTokens((prev) => prev.filter((item) => item.id !== tok.id));
-                        setTokensSelected(false);
-                        textareaRef.current?.focus();
-                      }}
-                    >
-                      ×
-                    </button>
+                    {tok.kind !== "plugin" && (
+                      <button
+                        type="button"
+                        className="uwork-composer-plugin-chip-remove"
+                        title={`移除 ${tok.label}`}
+                        aria-label={`移除 ${tok.label}`}
+                        onClick={() => {
+                          setInlineTokens((prev) => prev.filter((item) => item.id !== tok.id));
+                          setTokensSelected(false);
+                          textareaRef.current?.focus();
+                        }}
+                      >
+                        ×
+                      </button>
+                    )}
                   </span>
                 ))}
               </div>
@@ -3030,6 +3099,7 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
             }}
             onBlur={() => {
               if (tokensSelected) setTokensSelected(false);
+              if (dragSelectedTokenIds.size > 0) setDragSelectedTokenIds(new Set());
             }}
             onKeyDown={(e) => {
               // Cmd+A / Ctrl+A selects all inline mention tokens together with textarea text
@@ -3038,6 +3108,15 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
                 if (!e.currentTarget.value) {
                   e.preventDefault();
                 }
+                return;
+              }
+              if (
+                e.key === "ArrowLeft" && e.shiftKey && !tokensSelected
+                && totalInlineTokenCount > 0
+                && e.currentTarget.selectionStart === 0 && e.currentTarget.selectionEnd === 0
+              ) {
+                e.preventDefault();
+                setTokensSelected(true);
                 return;
               }
               if (tokensSelected && totalInlineTokenCount > 0) {
@@ -3227,7 +3306,7 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
               lineHeight: 1.6,
               fontFamily: "inherit",
               paddingTop: pluginChipsIndent.topOffset > 0 ? pluginChipsIndent.topOffset : undefined,
-              textIndent: pluginChipsIndent.indent > 0 ? pluginChipsIndent.indent + 6 : undefined,
+              textIndent: pluginChipsIndent.indent > 0 ? pluginChipsIndent.indent : undefined,
               minHeight: compact ? 96 : centered ? 52 : 28,
               maxHeight: COMPOSER_MAX_HEIGHT,
               overflow: "auto",
@@ -3513,7 +3592,7 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
                 </div>
               );
             })()}
-            <div className="uwork-model-thinking-group">
+            <div className="uwork-model-thinking-group" style={{ minHeight: isMobile ? 44 : 32 }}>
               {(modelOptions.length > 0 || model || modelError) && onModelChange && (
                 <ModelSelector
                   options={modelOptions}

@@ -255,9 +255,12 @@ export function AppShell() {
     if (!next) requestAnimationFrame(() => focusIfLost(document, agentsButtonRef.current));
   }, [agentStripLocked]);
   // The temporary id distinguishes consecutive fresh composers in one cwd.
-  const [newSessionCwd, setNewSessionCwd] = useState<string | null>(null);
-  const [newSessionDraftId, setNewSessionDraftId] = useState("initial");
-  const activeNewSessionDraftKeyRef = useRef<string | null>(null);
+  const initialRequestedCwd = initialNavigation.requestedCwd;
+  const [newSessionCwd, setNewSessionCwd] = useState<string | null>(initialRequestedCwd);
+  const [newSessionDraftId, setNewSessionDraftId] = useState(() => initialRequestedCwd ? `initial:${initialRequestedCwd}` : "initial");
+  const activeNewSessionDraftKeyRef = useRef<string | null>(
+    initialRequestedCwd ? `new:initial:${initialRequestedCwd}:${initialRequestedCwd}` : null,
+  );
   // The bar above a fresh composer (NewSessionContextBar): the sidebar reports
   // what it shows and carries out its moves, which remount the composer. Its
   // model and reasoning picks, as it last reported them, go along with the
@@ -280,19 +283,30 @@ export function AppShell() {
     setCarriedNewSessionChoices(null);
   }, []);
   const [initialCwdStatus, setInitialCwdStatus] = useState<"idle" | "validating" | "ready" | "error">(
-    () => initialNavigation.sessionId ? "idle" : "validating",
+    () => initialNavigation.sessionId ? "idle" : initialNavigation.requestedCwd ? "ready" : "validating",
   );
-  // The home composer waits for its models and plugin bar to be prefetched, so
-  // the first paint never shows an empty model box or popping plugin icons.
-  const [homeDataReady, setHomeDataReady] = useState(() => Boolean(initialNavigation.sessionId));
+  // The home composer is visible immediately; models and plugin icons load
+  // behind it instead of holding the first paint blank.
+  const [homeDataReady, setHomeDataReady] = useState(() => Boolean(initialNavigation.sessionId || initialNavigation.requestedCwd));
   // Every fresh composer waits for its model list and plugin bar to be ready,
   // so entering it never flashes an empty model box or popping plugin icons.
-  const prepareHomeDataFor = useCallback((draftKey: string | null, cwd: string) => {
+  const prepareHomeDataFor = useCallback((draftKey: string | null, cwd: string, options?: { keepVisible?: boolean }) => {
     // The plugin bar loads behind the page; only the model list must be ready so
     // its selector never appears as an empty box first.
     void prefetchNewSessionContext(cwd);
     if (hasPrefetchedModels(cwd)) {
       setHomeDataReady(true);
+      return;
+    }
+    if (options?.keepVisible) {
+      // Moving the already-visible fresh composer (project switch / detach) must
+      // keep ChatWindow mounted. Warm the new directory's data in the
+      // background instead of blanking the page while it loads.
+      void prefetchModels(cwd).then(() => {
+        if (selectedSessionRef.current === null && activeNewSessionDraftKeyRef.current === draftKey) {
+          setHomeDataReady(true);
+        }
+      });
       return;
     }
     setHomeDataReady(false);
@@ -1429,11 +1443,19 @@ export function AppShell() {
 
     const token = workspaceRestoreTokenRef.current;
     const controller = new AbortController();
-    setInitialCwdStatus("validating");
     setInitialCwdError(null);
-    // Warm the model list alongside the folder check, not after it; the plugin
-    // bar is fetched behind the page once it appears.
-    const prefetched = prefetchModels(requestedCwd);
+
+    // Paint the home composer immediately with the requested folder. Directory
+    // validation and model/plugin loading happen behind the visible page so the
+    // first screen never waits on network round trips or git worktree lookups.
+    const draftId = `initial:${requestedCwd}`;
+    setNewSessionDraftId(draftId);
+    activeNewSessionDraftKeyRef.current = `new:${draftId}:${requestedCwd}`;
+    setNewSessionCwd(requestedCwd);
+    setHomeDataReady(true);
+    setInitialCwdStatus("ready");
+    void prefetchNewSessionContext(requestedCwd);
+    void prefetchModels(requestedCwd);
 
     // Only a definite "does not exist" forgets the folder: a server that is
     // restarting or a folder it could not read keeps it for the next reload.
@@ -1451,25 +1473,12 @@ export function AppShell() {
           missing = missingCwdFromBody(data) !== null;
           throw new Error(data.error ?? `HTTP ${response.status}`);
         }
-        // Load the home page's models and plugin bar before it appears, so nothing
-        // pops in or shifts after the first paint.
-        void prefetchNewSessionContext(data.cwd);
-        if (data.cwd === requestedCwd) {
-          await prefetched;
-        } else {
-          await prefetchModels(data.cwd);
+        if (data.cwd !== requestedCwd) {
+          activeNewSessionDraftKeyRef.current = `new:${draftId}:${data.cwd}`;
+          setNewSessionCwd(data.cwd);
+          void prefetchNewSessionContext(data.cwd);
+          void prefetchModels(data.cwd);
         }
-        if (controller.signal.aborted || token !== workspaceRestoreTokenRef.current) return;
-
-        // The sidebar will notify us when it adopts this cwd. Avoid remounting
-        // the just-created empty chat during that initial synchronization.
-        suppressCwdBumpRef.current = true;
-        const draftId = `initial:${requestedCwd}`;
-        setNewSessionDraftId(draftId);
-        activeNewSessionDraftKeyRef.current = `new:${draftId}:${data.cwd}`;
-        setNewSessionCwd(data.cwd);
-        setHomeDataReady(true);
-        setInitialCwdStatus("ready");
         if (!new URLSearchParams(window.location.search).get("cwd")) {
           router.replace(`?cwd=${encodeURIComponent(data.cwd)}`, { scroll: false });
         }
@@ -1479,6 +1488,8 @@ export function AppShell() {
         // The folder is gone: name it once, and forget it.
         if (missing) forgetRequestedCwd(requestedCwd, router);
         setInitialCwdError(errorMessage(error));
+        setNewSessionCwd(null);
+        setHomeDataReady(false);
         setInitialCwdStatus("error");
       });
 
@@ -1592,8 +1603,9 @@ export function AppShell() {
       if (prev && prev !== cwd) return null;
       return prev;
     });
-    prepareHomeDataFor(draftKey, cwd);
-    setSessionKey((k) => k + 1);
+    prepareHomeDataFor(draftKey, cwd, { keepVisible: selectedSession === null });
+    // Moving a fresh composer across cwd/project keeps the mounted chat.
+    if (selectedSession !== null) setSessionKey((k) => k + 1);
     // The debug panel stays open across the switch: it follows whichever session is shown.
     setActiveTopPanel((panel) => panel === "debug" ? panel : null);
     if (currentProject !== newProject) {
@@ -1601,8 +1613,10 @@ export function AppShell() {
       // the default welcome page when none is remembered.
       if (!skipWorkspaceRestore) restoreWorkspaceContext(newProject, cwd);
     }
-    router.replace(typeof window !== "undefined" ? window.location.pathname : "/", { scroll: false });
-  }, [activeCwd, invalidateWorkspaceRestore, newSessionCwd, router, selectedSession, restoreWorkspaceContext]);
+    if (typeof window !== "undefined") {
+      window.history.replaceState(null, "", window.location.pathname);
+    }
+  }, [activeCwd, invalidateWorkspaceRestore, newSessionCwd, selectedSession, restoreWorkspaceContext]);
 
   const handleSelectSession = useCallback((session: SessionInfo, isRestore = false, entryId?: string, blockIndex?: number, options?: SelectSessionOptions) => {
     setAutomationsViewOpen(false);
@@ -1669,7 +1683,8 @@ export function AppShell() {
     // text, as promoteNewSession takes it) and its model picks go along.
     const activeDraftKey = activeNewSessionDraftKeyRef.current;
     const activeDraftCwd = newSessionCwd ?? (selectedSession === null ? activeCwd : null);
-    if (options?.carryComposer && selectedSession === null && activeDraftKey) {
+    const carryingFreshComposer = Boolean(options?.carryComposer && selectedSession === null);
+    if (carryingFreshComposer && activeDraftKey) {
       const input = chatInputRef.current;
       if (input) input.rekeyDraft(activeDraftKey, draftKey);
       else rekeyDraft(activeDraftKey, draftKey);
@@ -1691,11 +1706,18 @@ export function AppShell() {
     if (pendingNew && pendingNew.draftId === null) pendingNew.draftId = sessionId;
     setSelectedSession(null);
     setNewSessionCwd(cwd);
-    prepareHomeDataFor(draftKey, cwd);
-    setSessionKey((k) => k + 1);
+    prepareHomeDataFor(draftKey, cwd, { keepVisible: carryingFreshComposer });
+    // Moving the fresh composer to another project keeps the mounted chat
+    // surface. Remounting it here caused a visible full-page flash on every
+    // project switch.
+    if (!carryingFreshComposer) setSessionKey((k) => k + 1);
     setActiveTopPanel((panel) => panel === "debug" ? panel : null);
     if (isMobile) setSidebarOpen(false);
-    router.replace(`?cwd=${encodeURIComponent(cwd)}`, { scroll: false });
+    if (carryingFreshComposer && typeof window !== "undefined") {
+      window.history.replaceState(null, "", `?cwd=${encodeURIComponent(cwd)}`);
+    } else {
+      router.replace(`?cwd=${encodeURIComponent(cwd)}`, { scroll: false });
+    }
     // The fresh composer takes the caret once it renders (#1313), unless the
     // move came from the new-session bar, whose control keeps focus instead
     // (newSessionBarFocusRef), or a phone would raise the keyboard for it.
@@ -2417,9 +2439,17 @@ export function AppShell() {
   const handleNewSessionBarFocusDone = useCallback(() => {
     newSessionBarFocusRef.current = null;
   }, []);
-  const newSessionContextBar = selectedSession === null && effectiveNewSessionCwd ? (
+  const newSessionContextBar = selectedSession === null ? (
     <NewSessionContextBar
-      context={contextForCwd(sidebarNewSessionContext, effectiveNewSessionCwd, newSessionMoveRef.current)}
+      context={effectiveNewSessionCwd
+        ? contextForCwd(sidebarNewSessionContext, effectiveNewSessionCwd, newSessionMoveRef.current)
+        : {
+            cwd: "",
+            project: { key: "", root: "" },
+            worktrees: null,
+            currentWorktreePath: null,
+            projects: sidebarNewSessionContext?.projects ?? [],
+          }}
       mobile={isMobile}
       initialFocus={newSessionBarFocusRef.current}
       onInitialFocusDone={handleNewSessionBarFocusDone}
@@ -2442,7 +2472,8 @@ export function AppShell() {
     />
   ) : null;
   const showChat = selectedSession !== null || effectiveNewSessionCwd !== null;
-  const showHomeHelp = newSessionDraftKey !== null && !hideRightPanelForView && !settingsSection && !effectiveRightPanelOpen;
+  const showHomePlaceholder = selectedSession === null && !initialSessionId && !initialCwdError;
+  const showHomeHelp = (newSessionDraftKey !== null || showHomePlaceholder) && !hideRightPanelForView && !settingsSection && !effectiveRightPanelOpen;
   const projectTrustCwd = selectedSession?.cwd ?? effectiveNewSessionCwd;
   // The Debug button shows with a chat only: without one, its panel would have nothing to close it.
   useEffect(() => {
@@ -3350,7 +3381,7 @@ export function AppShell() {
   */
 
   const renderMainFileToggle = (mobile: boolean) => {
-    if (!mobile && rightPanelOpen) return null;
+    if (!mobile) return null;
     const covered = mobile && isNarrowMobile && mobileToolbarMoreOpen;
     return (
       <button
@@ -3369,6 +3400,7 @@ export function AppShell() {
           visibility: covered ? "hidden" : "visible",
           pointerEvents: covered ? "none" : "auto",
           flexShrink: 0,
+          ...(mobile ? {} : { position: "absolute", right: 12, top: "50%", transform: "translateY(-50%)" }),
         }}
       >
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -3416,7 +3448,7 @@ export function AppShell() {
         className={`sidebar-container${sidebarOpen ? " sidebar-open" : " sidebar-closed"}${mobileSidebarReady ? "" : " sidebar-mobile-pending"}${sidebarResizer.isResizing ? " sidebar-resizing" : ""}`}
         style={{
           ...(mobileSidebarReady ? { "--sidebar-width": `${sidebarResizer.width}px` } : {}),
-          background: "var(--sidebar-container-bg, var(--bg-panel))",
+          background: "rgb(251, 250, 252)",
           display: "flex",
           flexDirection: "column",
           flexShrink: 0,
@@ -3444,17 +3476,17 @@ export function AppShell() {
       {/* Right workspace stage: chat card + optional right preview card */}
       <div
         className={`workspace-stage${sidebarOpen ? "" : " workspace-stage-sidebar-closed"}`}
-        style={{ flex: 1, display: "flex", minWidth: 0, minHeight: 0, overflow: "hidden" }}
+        style={{ flex: 1, display: "flex", minWidth: 0, minHeight: 0, overflow: "hidden", background: "rgb(255, 255, 255)" }}
       >
       {/* Center: chat */}
       <div
         inert={rightPanelFullWidth}
         className="workspace-chat-frame"
-        style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden", minWidth: 0 }}
+        style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden", minWidth: 0, background: "rgb(255, 255, 255)" }}
       >
         {/* Top bar: UWork-style title + more (...) menu + collapsed sidebar controls */}
-        <div ref={topBarRef} className="workspace-top-bar" style={{ flexShrink: 0 }}>
-        <div className="uwork-workspace-header" style={{ display: "flex", alignItems: "center", position: "relative", borderBottom: "none", height: "calc(var(--top-bar-height) + env(safe-area-inset-top))", paddingTop: "env(safe-area-inset-top)" }}>
+        <div ref={topBarRef} className="workspace-top-bar" style={{ flexShrink: 0, background: "transparent" }}>
+        <div className="uwork-workspace-header" style={{ display: "flex", alignItems: "center", position: "relative", borderBottom: "none", height: "calc(var(--top-bar-height) + env(safe-area-inset-top))", paddingTop: "env(safe-area-inset-top)", background: "transparent" }}>
           {(isMobile || !sidebarOpen) && (
             <div className="uwork-header-collapsed-controls">
               <button
@@ -3526,9 +3558,8 @@ export function AppShell() {
                   )}
                 </button>
               )}
-              {!isNarrowMobile && renderChatToolbarActions(true)}
+              {/* History, tags, agents and tools are intentionally omitted from the web home toolbar. */}
               {/* !isNarrowMobile && renderDebugButton(true) */}
-              {renderMainFileToggle(true)}
               {isNarrowMobile && mobileToolbarMoreOpen && (
                 <div
                   id="mobile-toolbar-actions"
@@ -3554,7 +3585,7 @@ export function AppShell() {
                     backdropFilter: "blur(10px)",
                   }}
                 >
-                  {renderChatToolbarActions(true)}
+                  {/* Web home toolbar actions intentionally omitted. */}
                   {/* renderDebugButton(true) */}
                 </div>
               )}
@@ -3681,7 +3712,7 @@ export function AppShell() {
                               </button>
                             )}
                             {renderProjectTrustWarning(false)}
-                            {renderChatToolbarActions(false)}
+                            {/* Desktop chat toolbar actions are removed from the home layout. */}
                             {/* renderDebugButton(false) */}
                           </div>
                         );
@@ -3802,7 +3833,21 @@ export function AppShell() {
                     setAutomationsViewOpen(true);
                   }}
                 />}
-                {!hideRightPanelForView && renderMainFileToggle(false)}
+                {!rightPanelOpen && (
+                  <button
+                    type="button"
+                    className="uwork-icon-btn uwork-header-icon-btn uwork-web-file-toggle"
+                    onClick={handleRightPanelToggle}
+                    aria-controls="file-panel"
+                    aria-expanded={rightPanelOpen}
+                    title={translate("files.showPanel")}
+                    aria-label={translate("files.showPanel")}
+                  >
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <rect x="3" y="3" width="18" height="18" rx="2" /><line x1="15" y1="3" x2="15" y2="21" />
+                    </svg>
+                  </button>
+                )}
               </div>
             </div>
           )}
@@ -4125,7 +4170,7 @@ export function AppShell() {
                 }
               }}
             />
-          ) : showChat && (selectedSession !== null || homeDataReady) ? (
+          ) : (showChat && (selectedSession !== null || homeDataReady)) || showHomePlaceholder ? (
             <ChatWindow
               key={sessionKey}
               session={selectedSession}
@@ -4134,7 +4179,7 @@ export function AppShell() {
               initialScrollPosition={selectedSession ? sessionScrollPositionsRef.current.get(selectedSession.id) ?? null : null}
               onScrollPositionChange={handleSessionScrollPositionChange}
               sessionRunning={Boolean(selectedSession && runningSessionIds.has(selectedSession.id))}
-              newSessionCwd={effectiveNewSessionCwd}
+              newSessionCwd={effectiveNewSessionCwd ?? (showHomePlaceholder ? "" : null)}
               newSessionDraftKey={newSessionDraftKey}
               newSessionContextBar={newSessionContextBar}
               agentStrip={agentStripMembers && activeSessionFamily && selectedSession && activeTopPanel !== "agents" && (

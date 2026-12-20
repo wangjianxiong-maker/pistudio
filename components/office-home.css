@@ -24,7 +24,7 @@
 .office-suggestion-icon img { border-radius: 4px; object-fit: contain; }
 .office-suggestion-label { min-width: 0; overflow-wrap: anywhere; }
 .chat-content:has(.office-home) { overflow-y: auto; }
-.chat-content .office-home { flex: none; padding-top: 12px; }
+.chat-content .office-home { flex: none; padding-top: 72px; }
 .transcript-rows > [data-index] { display: flow-root; }
 @media (max-height: 550px) {
   .office-home .uwork-draft-empty-state { margin-bottom: 12px; }
