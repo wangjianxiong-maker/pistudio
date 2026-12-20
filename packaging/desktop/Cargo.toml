@@ -4,7 +4,8 @@ version = "0.21.0"
 edition = "2021"
 
 [dependencies]
-tauri = { version = "2", default-features = false, features = ["wry", "compression", "custom-protocol"] }
+tauri = { version = "2", default-features = false, features = ["wry", "compression", "custom-protocol", "tray-icon", "image-png"] }
+tauri-plugin-global-shortcut = "2"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

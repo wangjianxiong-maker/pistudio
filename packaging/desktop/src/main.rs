@@ -6,7 +6,13 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use tauri::{webview::NewWindowResponse, WebviewUrl, WebviewWindowBuilder};
+use tauri::{
+    menu::{Menu, MenuItem},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    webview::NewWindowResponse,
+    AppHandle, Manager, WebviewUrl, WebviewWindowBuilder,
+};
+use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
 fn fail(message: &str) -> ! {
     eprintln!("PiStudio: {message}");
@@ -71,6 +77,66 @@ fn open_link(url: &tauri::Url) {
         .status();
 }
 
+#[derive(Clone)]
+struct QuickConfig {
+    url: tauri::Url,
+    origin: String,
+}
+
+fn show_main(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = app.show();
+    }
+}
+
+fn show_quick(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("quick") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+        #[cfg(target_os = "macos")]
+        {
+            let _ = app.show();
+        }
+        return;
+    }
+    let config = app.state::<QuickConfig>().inner().clone();
+    let allowed_origin = config.origin.clone();
+    let builder = WebviewWindowBuilder::new(app, "quick", WebviewUrl::External(config.url))
+        .title("PiStudio")
+        .inner_size(560., 680.)
+        .min_inner_size(420., 420.)
+        .center()
+        .disable_drag_drop_handler()
+        .on_navigation(move |url| {
+            url.origin().ascii_serialization() == allowed_origin
+                || matches!(url.scheme(), "about" | "blob" | "data")
+        })
+        .on_new_window(|url, _| {
+            if matches!(url.scheme(), "https" | "http" | "mailto") {
+                open_link(&url);
+            }
+            NewWindowResponse::Deny
+        });
+    match builder.build() {
+        Ok(window) => {
+            let _ = window.show();
+            let _ = window.set_focus();
+            #[cfg(target_os = "macos")]
+            {
+                let _ = app.show();
+            }
+        }
+        Err(error) => eprintln!("PiStudio: failed to open quick window: {error}"),
+    }
+}
+
 fn main() {
     let started = Instant::now();
     let resources = resources_dir().unwrap_or_else(|| fail("应用包不完整，请重新安装 PiStudio。"));
@@ -100,13 +166,24 @@ fn main() {
         .recv_timeout(Duration::from_secs(60))
         .unwrap_or_else(|_| fail("本地服务启动失败。请检查磁盘空间，再重新打开 PiStudio。"));
     let url = tauri::Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap();
+    let quick_url = tauri::Url::parse(&format!("http://127.0.0.1:{port}/?sidebar=collapsed&quick=1")).unwrap();
     let origin = url.origin();
+    let origin_string = origin.ascii_serialization();
     eprintln!("PiStudio service {port} ready in {:?}", started.elapsed());
     thread::spawn(move || {
         let _ = server.wait();
         fail("本地服务已停止，请重新打开 PiStudio。");
     });
     tauri::Builder::default()
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, shortcut, event| {
+                    if event.state() == ShortcutState::Pressed && shortcut.matches(Modifiers::ALT, Code::Space) {
+                        show_quick(app);
+                    }
+                })
+                .build(),
+        )
         // macOS puts the traffic lights back to their default place whenever it
         // lays the title bar out again (a move to another display, a change of
         // scale, a zoom). Setting the title makes it apply ours once more.
@@ -131,6 +208,42 @@ fn main() {
             }
         })
         .setup(move |app| {
+            app.manage(QuickConfig {
+                url: quick_url,
+                origin: origin_string,
+            });
+            let shortcut = Shortcut::new(Some(Modifiers::ALT), Code::Space);
+            if let Err(error) = app.global_shortcut().register(shortcut) {
+                eprintln!("PiStudio: failed to register Option+Space: {error}");
+            }
+            let quick_item = MenuItem::with_id(app, "show-quick", "打开快捷窗口", true, None::<&str>)?;
+            let main_item = MenuItem::with_id(app, "show-main", "打开主窗口", true, None::<&str>)?;
+            let quit_item = MenuItem::with_id(app, "quit", "退出 PiStudio", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&quick_item, &main_item, &quit_item])?;
+            if let Some(icon) = app.default_window_icon().cloned() {
+                TrayIconBuilder::new()
+                    .icon(icon)
+                    .tooltip("PiStudio")
+                    .menu(&menu)
+                    .show_menu_on_left_click(false)
+                    .on_menu_event(|app, event| match event.id().as_ref() {
+                        "show-quick" => show_quick(app),
+                        "show-main" => show_main(app),
+                        "quit" => app.exit(0),
+                        _ => {}
+                    })
+                    .on_tray_icon_event(|tray, event| {
+                        if let TrayIconEvent::Click {
+                            button: MouseButton::Left,
+                            button_state: MouseButtonState::Up,
+                            ..
+                        } = event
+                        {
+                            show_quick(tray.app_handle());
+                        }
+                    })
+                    .build(app)?;
+            }
             let mut builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
                 .title("PiStudio")
                 .inner_size(1320., 860.)
