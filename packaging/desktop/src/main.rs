@@ -12,7 +12,7 @@ use tauri::{
     webview::NewWindowResponse,
     AppHandle, Manager, WebviewUrl, WebviewWindowBuilder,
 };
-use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
+use tauri_plugin_global_shortcut::{Code, Modifiers, ShortcutState};
 
 fn fail(message: &str) -> ! {
     eprintln!("PiStudio: {message}");
@@ -174,16 +174,17 @@ fn main() {
         let _ = server.wait();
         fail("本地服务已停止，请重新打开 PiStudio。");
     });
+    let shortcut_plugin = tauri_plugin_global_shortcut::Builder::new()
+        .with_shortcuts(["alt+space"])
+        .unwrap_or_else(|error| fail(&format!("无法注册快捷键 Alt+Space：{error}")))
+        .with_handler(|app, shortcut, event| {
+            if event.state() == ShortcutState::Pressed && shortcut.matches(Modifiers::ALT, Code::Space) {
+                show_quick(app);
+            }
+        })
+        .build();
     tauri::Builder::default()
-        .plugin(
-            tauri_plugin_global_shortcut::Builder::new()
-                .with_handler(|app, shortcut, event| {
-                    if event.state() == ShortcutState::Pressed && shortcut.matches(Modifiers::ALT, Code::Space) {
-                        show_quick(app);
-                    }
-                })
-                .build(),
-        )
+        .plugin(shortcut_plugin)
         // macOS puts the traffic lights back to their default place whenever it
         // lays the title bar out again (a move to another display, a change of
         // scale, a zoom). Setting the title makes it apply ours once more.
@@ -212,38 +213,33 @@ fn main() {
                 url: quick_url,
                 origin: origin_string,
             });
-            let shortcut = Shortcut::new(Some(Modifiers::ALT), Code::Space);
-            if let Err(error) = app.global_shortcut().register(shortcut) {
-                eprintln!("PiStudio: failed to register Option+Space: {error}");
-            }
             let quick_item = MenuItem::with_id(app, "show-quick", "打开快捷窗口", true, None::<&str>)?;
             let main_item = MenuItem::with_id(app, "show-main", "打开主窗口", true, None::<&str>)?;
             let quit_item = MenuItem::with_id(app, "quit", "退出 PiStudio", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&quick_item, &main_item, &quit_item])?;
-            if let Some(icon) = app.default_window_icon().cloned() {
-                TrayIconBuilder::new()
-                    .icon(icon)
-                    .tooltip("PiStudio")
-                    .menu(&menu)
-                    .show_menu_on_left_click(false)
-                    .on_menu_event(|app, event| match event.id().as_ref() {
-                        "show-quick" => show_quick(app),
-                        "show-main" => show_main(app),
-                        "quit" => app.exit(0),
-                        _ => {}
-                    })
-                    .on_tray_icon_event(|tray, event| {
-                        if let TrayIconEvent::Click {
-                            button: MouseButton::Left,
-                            button_state: MouseButtonState::Up,
-                            ..
-                        } = event
-                        {
-                            show_quick(tray.app_handle());
-                        }
-                    })
-                    .build(app)?;
-            }
+            let tray_icon = tauri::image::Image::from_bytes(include_bytes!("../icons/tray-icon.png"))?;
+            TrayIconBuilder::new()
+                .icon(tray_icon)
+                .tooltip("PiStudio")
+                .menu(&menu)
+                .show_menu_on_left_click(false)
+                .on_menu_event(|app, event| match event.id().as_ref() {
+                    "show-quick" => show_quick(app),
+                    "show-main" => show_main(app),
+                    "quit" => app.exit(0),
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        show_quick(tray.app_handle());
+                    }
+                })
+                .build(app)?;
             let mut builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
                 .title("PiStudio")
                 .inner_size(1320., 860.)
