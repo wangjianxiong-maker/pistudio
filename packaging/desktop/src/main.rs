@@ -110,9 +110,13 @@ fn show_quick(app: &AppHandle) {
     let allowed_origin = config.origin.clone();
     let builder = WebviewWindowBuilder::new(app, "quick", WebviewUrl::External(config.url))
         .title("PiStudio")
-        .inner_size(560., 680.)
-        .min_inner_size(420., 420.)
-        .center()
+        .inner_size(700., 178.)
+        .min_inner_size(420., 130.)
+        .transparent(true)
+        .decorations(false)
+        .shadow(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
         .disable_drag_drop_handler()
         .on_navigation(move |url| {
             url.origin().ascii_serialization() == allowed_origin
@@ -126,6 +130,14 @@ fn show_quick(app: &AppHandle) {
         });
     match builder.build() {
         Ok(window) => {
+            if let Ok(Some(monitor)) = window.current_monitor() {
+                let scale = monitor.scale_factor();
+                let logical_width = monitor.size().width as f64 / scale;
+                let logical_height = monitor.size().height as f64 / scale;
+                let x = ((logical_width - 700.) / 2.).max(0.);
+                let y = (logical_height - 178. - 110.).max(0.);
+                let _ = window.set_position(tauri::LogicalPosition::new(x, y));
+            }
             let _ = window.show();
             let _ = window.set_focus();
             #[cfg(target_os = "macos")]
@@ -166,7 +178,7 @@ fn main() {
         .recv_timeout(Duration::from_secs(60))
         .unwrap_or_else(|_| fail("本地服务启动失败。请检查磁盘空间，再重新打开 PiStudio。"));
     let url = tauri::Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap();
-    let quick_url = tauri::Url::parse(&format!("http://127.0.0.1:{port}/?sidebar=collapsed&quick=1")).unwrap();
+    let quick_url = tauri::Url::parse(&format!("http://127.0.0.1:{port}/?quick=1")).unwrap();
     let origin = url.origin();
     let origin_string = origin.ascii_serialization();
     eprintln!("PiStudio service {port} ready in {:?}", started.elapsed());

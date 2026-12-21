@@ -8482,3 +8482,63 @@ button.uwork-process-row:hover .uwork-process-chevron {
     background-color: rgb(255, 255, 255) !important;
   }
 }
+
+/* Desktop quick window: only the composer, floating over a transparent window. */
+html:has(.app-shell-root.quick-mode),
+html:has(.app-shell-root.quick-mode) body {
+  background: transparent !important;
+  overflow: hidden !important;
+}
+
+.app-shell-root.quick-mode {
+  background: transparent !important;
+}
+
+.app-shell-root.quick-mode .sidebar-container,
+.app-shell-root.quick-mode .sidebar-overlay-backdrop,
+.app-shell-root.quick-mode .workspace-top-bar,
+.app-shell-root.quick-mode .right-panel-container,
+.app-shell-root.quick-mode .right-panel-overlay-backdrop,
+.app-shell-root.quick-mode .office-suggestions,
+.app-shell-root.quick-mode .uwork-draft-empty-state,
+.app-shell-root.quick-mode .uwork-composer-context-header,
+.app-shell-root.quick-mode .extension-status-shelf {
+  display: none !important;
+}
+
+.app-shell-root.quick-mode .workspace-stage {
+  padding: 0 !important;
+  background: transparent !important;
+}
+
+.app-shell-root.quick-mode .workspace-chat-frame {
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+}
+
+.app-shell-root.quick-mode .chat-content,
+.app-shell-root.quick-mode .chat-content .office-home {
+  padding: 0 !important;
+  background: transparent !important;
+}
+
+.app-shell-root.quick-mode .chat-input-shell {
+  padding: 8px 10px !important;
+  background: transparent !important;
+}
+
+.app-shell-root.quick-mode .uwork-composer-surface {
+  border-radius: 18px;
+  background: color-mix(in srgb, var(--text) 4%, var(--input-bg, var(--bg)));
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.16), 0 1px 4px rgba(0, 0, 0, 0.08);
+}
+
+.app-shell-root.quick-mode .uwork-composer-card {
+  border-radius: 16px;
+  background: var(--input-bg, var(--bg)) !important;
+}
+
+.app-shell-root.quick-mode .uwork-composer-card .chat-input-textarea {
+  min-height: 44px !important;
+}

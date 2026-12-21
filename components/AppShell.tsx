@@ -145,6 +145,7 @@ const subscribeToNothing = () => () => {};
 export function AppShell() {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const quickMode = searchParams.get("quick") === "1";
   const [initialNavigation, setInitialNavigation] = useState(() => getInitialNavigation(searchParams));
   // Keep the system-theme subscription mounted for the lifetime of the app.
   useTheme();
@@ -3413,7 +3414,7 @@ export function AppShell() {
   return (
     <OpenSessionContext.Provider value={openSessionInPage}>
     <div
-      className="app-shell-root"
+      className={`app-shell-root${quickMode ? " quick-mode" : ""}`}
       style={{
         display: "flex",
         width: "100%",
