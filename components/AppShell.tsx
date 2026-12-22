@@ -1678,21 +1678,6 @@ function Workspace() {
     }
   }, [activeCwd, invalidateWorkspaceRestore, isMobile, newSessionCwd, selectedSession]);
 
-  const openQuickSession = useCallback((session: SessionInfo) => {
-    handleSelectSession(session);
-    setRefreshKey(key => key + 1);
-    setQuickSessionVisible(current => current === null ? null : false);
-  }, [handleSelectSession]);
-
-  useEffect(() => {
-    if (!document.documentElement.hasAttribute("data-pistudio")) return;
-    const channel = new BroadcastChannel("pistudio.quick.open");
-    channel.onmessage = ({ data }) => {
-      if (typeof data?.id === "string" && typeof data.cwd === "string") openQuickSession(data);
-    };
-    return () => channel.close();
-  }, [openQuickSession]);
-
   const handleNewSession = useCallback((sessionId: string, cwd: string, projectKey?: string | null, options?: NewSessionOptions) => {
     setAutomationsViewOpen(false);
     setPluginMarketViewOpen(false);
@@ -2496,6 +2481,21 @@ function Workspace() {
   const showChat = selectedSession !== null || effectiveNewSessionCwd !== null;
   const showHomePlaceholder = selectedSession === null && !initialSessionId && !initialCwdError;
   const showHomeHelp = (newSessionDraftKey !== null || showHomePlaceholder) && !hideRightPanelForView && !settingsSection && !effectiveRightPanelOpen;
+  const openQuickSession = useCallback((session: SessionInfo) => {
+    handleSelectSession(session);
+    setRefreshKey(key => key + 1);
+    setQuickSessionVisible(current => current === null ? null : false);
+  }, [handleSelectSession]);
+
+  useEffect(() => {
+    if (!document.documentElement.hasAttribute("data-pistudio")) return;
+    const channel = new BroadcastChannel("pistudio.quick.open");
+    channel.onmessage = ({ data }) => {
+      if (typeof data?.id === "string" && typeof data.cwd === "string") openQuickSession(data);
+    };
+    return () => channel.close();
+  }, [openQuickSession]);
+
   const projectTrustCwd = selectedSession?.cwd ?? effectiveNewSessionCwd;
   useEffect(() => {
     if (!document.documentElement.hasAttribute("data-pistudio")) return;
