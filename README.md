@@ -32,6 +32,14 @@ pi 编程智能体的本地浏览器工作台。PiStudio 与 pi 共用 `~/.pi/ag
 node --version
 ```
 
+macOS（Apple Silicon）桌面应用也可以用 Homebrew 安装：
+
+```bash
+brew install --cask wangjianxiong-maker/pistudio/pistudio
+```
+
+新版 Homebrew 如果提示 tap 未受信任，先执行 `brew trust wangjianxiong-maker/pistudio`。升级用 `brew upgrade --cask pistudio`。其他平台可以从 [Releases](https://github.com/wangjianxiong-maker/pistudio/releases) 下载安装包。
+
 然后直接运行：
 
 ```bash
