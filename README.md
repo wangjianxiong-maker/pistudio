@@ -38,7 +38,7 @@ macOS（Apple Silicon）桌面应用也可以用 Homebrew 安装：
 brew install --cask wangjianxiong-maker/pistudio/pistudio
 ```
 
-新版 Homebrew 如果提示 tap 未受信任，先执行 `brew trust wangjianxiong-maker/pistudio`。升级用 `brew upgrade --cask pistudio`。其他平台可以从 [Releases](https://github.com/wangjianxiong-maker/pistudio/releases) 下载安装包。
+新版 Homebrew 如果提示 tap 未受信任，先执行 `brew trust wangjianxiong-maker/pistudio`。之前从 DMG 手动装过旧版时，首次改用 Homebrew 需要加 `--force` 覆盖；之后升级用 `brew upgrade --cask pistudio`。其他平台可以从 [Releases](https://github.com/wangjianxiong-maker/pistudio/releases) 下载安装包。
 
 然后直接运行：
 
