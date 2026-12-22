@@ -13,3 +13,7 @@ tauri-build = { version = "2", features = [] }
 [profile.release]
 strip = true
 opt-level = "s"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSOpenPanel", "NSSavePanel", "NSWindow", "NSPanel", "NSResponder", "NSScreen", "NSView", "NSColor", "NSGraphics", "NSEvent"] }

@@ -226,3 +226,23 @@ test("a pick that names its project is remembered as the cwd's identity; one wit
   hook.flush();
   assert.deepEqual(hook.result.validatedProject, { cwd: "/work/alpha-wt", root: "/work/alpha", key: "key:alpha" });
 });
+
+test("desktop selects a folder directly, validates it once and leaves a cancelled draft alone", async t => {
+  const { hook, focused } = render();
+  const opener = element("project");
+  const picks = [];
+  t.after(() => { delete window.piChooseProject; });
+  window.piChooseProject = async () => null;
+  hook.result.openForNewSession(target => picks.push(target), opener);
+  await settle(hook);
+  assert.deepEqual(focused, [opener]);
+  assert.equal(requests.length, 0);
+  assert.equal(hook.result.open, false);
+  window.piChooseProject = async () => "/work/新 项目";
+  answers.push(validated("/work/新 项目", "/work", "repo"));
+  hook.result.openForNewSession(target => picks.push(target), opener);
+  await settle(hook);
+  assert.equal(hook.result.open, false);
+  assert.deepEqual(picks, [{ cwd: "/work/新 项目", projectRoot: "/work", projectKey: "repo" }]);
+  assert.equal(requests.length, 1);
+});

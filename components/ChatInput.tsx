@@ -115,6 +115,7 @@ interface Props {
   planContinuation?: boolean;
   onPlanSelection?: (selected: boolean) => void;
   /** Text-only composer without the session controls or outer spacing. */
+  quick?: boolean;
   compact?: boolean;
   /** Centered empty-state draft layout (UWork max-w-2xl). */
   centered?: boolean;
@@ -476,6 +477,7 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
   onAttachFiles,
   editingMessageLabel,
   onCancelEdit,
+  quick = false,
   compact = false,
   centered = false,
   contextHeader,
@@ -484,7 +486,7 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
   const { fontSize } = useChatAppearance();
   const { ui: uiFontFamily, uiWeight } = useFontPreferences();
   const isMobile = useIsMobile();
-  const enterSendMode = useEnterSendMode();
+  const enterSendMode = useEnterSendMode(quick && typeof window !== "undefined" && "__PI_QUICK__" in window);
   const [value, setValue] = useState(() => (draftKey ? getDraft(draftKey)?.value ?? "" : ""));
   const [goalMode, setGoalMode] = useState<GoalMode | undefined>(() => draftKey ? getDraft(draftKey)?.goalMode : undefined);
   useEffect(() => { onPlanSelection?.(goalMode === "plan"); }, [goalMode, onPlanSelection]);
@@ -587,12 +589,13 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
   }, [dragSelectedTokenIds, inlineTokens]);
 
   const hasPluginQuery = pluginQuery !== null;
+  const loadMenuPlugins = quick || plusMenuOpen || hasPluginQuery;
   useEffect(() => {
     setPlusPlugins([]);
   }, [cwd]);
 
   useEffect(() => {
-    if (!plusMenuOpen && !hasPluginQuery) return;
+    if (!loadMenuPlugins) return;
     let cancelled = false;
     setPlusPluginsLoading(true);
     const url = cwd ? `/api/claude-plugins?chat=1&cwd=${encodeURIComponent(cwd)}` : "/api/claude-plugins?chat=1";
@@ -638,7 +641,7 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
         if (!cancelled) setPlusPluginsLoading(false);
       });
     return () => { cancelled = true; };
-  }, [plusMenuOpen, hasPluginQuery, cwd]);
+  }, [loadMenuPlugins, cwd]);
   const [controlsMenuOpen, setControlsMenuOpen] = useState(false);
   const [attachedImages, setAttachedImages] = useState<AttachedImage[]>(() => (
     draftKey ? draftImagesToAttachedImages(getDraft(draftKey)?.images) : []
@@ -2214,9 +2217,11 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
         setHistoryMenuOpen(false);
       }
     };
-    document.addEventListener("mousedown", handler);
-    return () => document.removeEventListener("mousedown", handler);
-  }, []);
+    // A neighbouring trigger opens on click. Close the old menu in that same event.
+    const event = quick ? "click" : "mousedown";
+    document.addEventListener(event, handler);
+    return () => document.removeEventListener(event, handler);
+  }, [quick]);
 
   useEffect(() => {
     if (!isMobile) setControlsMenuOpen(false);
@@ -3289,7 +3294,7 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
                 ? t("chat.steerPlaceholder")
                 : isStreaming ? t("chat.agentPlaceholder")
                 : goalMode ? goalModes[goalMode].placeholder
-                : t("chat.messagePlaceholder")
+                : quick ? "向 PiStudio 提问" : t("chat.messagePlaceholder")
             }
             rows={1}
             style={{

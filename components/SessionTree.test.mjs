@@ -193,13 +193,13 @@ test("a group's ⋯ shows its open menu; its + starts a session at once", () => 
 
 test("an idle session row shows its short time, branch and both actions", () => {
   const root = session("idle", { isWorktree: true, branch: "feat/rows" });
-  const html = rowMarkup(render({ rows: [sessionRow(root)] }), "session:group:idle");
+  const html = rowMarkup(render({ rows: [sessionRow(root)], onTogglePinFamily: noop }), "session:group:idle");
   assert.match(html, /^<div class="session-tree-row session-tree-session" style="top:0;height:32px" data-row-key="session:group:idle" draggable="true">/);
   // Nothing before the title: it gets the room; the time sits at the right.
   // A saved session's title is a real link to it (middle-click, Ctrl/Cmd-click).
   assert.match(html, /<a class="session-tree-main" href="\?session=idle"><span class="session-tree-title">first idle<\/span><span class="session-tree-branch"><svg width="10" height="10"[^>]*class="session-tree-branch-icon" aria-hidden="true">[\s\S]*?<\/svg>feat\/rows<\/span><span class="session-tree-meta">5m<\/span><\/a>/);
   assert.doesNotMatch(html, /data-hover-card|class="session-tree-main"[^>]* title=/);
-  assert.match(html, /class="session-tree-action session-tree-quick-action" aria-label="Archive" title="Archive"/);
+  assert.match(html, /<\/a><span class="session-tree-actions"><button[^>]*class="session-tree-pin-action"[\s\S]*?<\/button><button[^>]*class="session-tree-action session-tree-quick-action" aria-label="Archive" title="Archive"/);
   assert.doesNotMatch(html, /aria-current/);
 });
 

@@ -1,0 +1,132 @@
+/* Quick chat shares the composer and transcript, but owns its viewport. */
+html:has(.quick-session.standalone), html:has(.quick-session.standalone) body {
+  background: transparent !important;
+}
+html[data-pistudio] .quick-launch, .quick-session[hidden] { display: none !important; }
+.app-shell-root.quick-session {
+  position: fixed;
+  z-index: 900;
+  inset: auto 0 min(10vh, 88px);
+  margin: auto;
+  width: min(460px, 100vw - 24px);
+  max-height: 86dvh;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid color-mix(in srgb, var(--text) 18%, transparent);
+  border-radius: 24px;
+  color: var(--text);
+  background: color-mix(in srgb, var(--bg-panel) 60%, var(--bg));
+  box-shadow: 0 8px 32px #0002, 0 2px 6px #0001;
+}
+.app-shell-root.quick-session.standalone { bottom: 18px; max-height: calc(100dvh - 32px); }
+.quick-session > header {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 10px 12px 8px 20px;
+}
+.quick-session .quick-actions { display: flex; align-items: center; gap: 4px; }
+.quick-session > header .quick-actions button {
+  margin: 0;
+  width: 32px;
+  height: 32px;
+  background: transparent;
+  color: var(--text);
+}
+.quick-session > header .quick-actions button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.quick-session > header strong {
+  display: flex;
+  align-items: center;
+  margin-right: auto;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -.3px;
+}
+.quick-session > header strong::before {
+  content: "";
+  width: 20px;
+  height: 20px;
+  margin-right: 7px;
+  background: url("/icons/icon.svg") center / 34px 34px no-repeat;
+  pointer-events: none;
+}
+.quick-session > header button {
+  display: grid; place-items: center; width: 32px; height: 32px; flex: none;
+  position: relative; border-radius: 9px; color: var(--text); cursor: pointer;
+}
+.quick-session > header button::after {
+  content: attr(aria-label);
+  pointer-events: none;
+  position: absolute;
+  z-index: 5;
+  top: calc(100% + 5px);
+  padding: 6px 9px;
+  background: var(--text);
+  color: var(--bg);
+  border-radius: 8px;
+  font-size: 12px;
+  white-space: nowrap;
+  opacity: 0;
+}
+.quick-session > header button[data-tip]::after { content: attr(data-tip); }
+.quick-session > header button:last-child::after { right: 0; }
+.quick-session > header button:is(:hover,:focus-visible)::after { opacity: 1; transition: opacity 100ms 300ms; }
+.quick-session .quick-no-project { padding: 28px 42px 28px 20px; font-size: 14px; }
+.quick-session .chat-content { min-height: 0; height: auto; overflow: visible; background: transparent !important; }
+.quick-session .office-home { padding: 0 !important; background: transparent !important; }
+.quick-session .chat-input-shell { padding: 0 !important; }
+.quick-session .uwork-composer-card { padding: 16px 14px 12px; border: 0; box-shadow: none; border-radius: 23px; background: transparent !important; }
+.quick-session .chat-input-textarea { min-height: 48px !important; max-height: min(160px, 32dvh) !important; padding-right: 6px !important; font-size: 16px !important; }
+.quick-session .chat-input-controls { gap: 6px !important; }
+.quick-session .chat-input-controls > div:last-child { flex: 1 !important; }
+.quick-session .uwork-model-thinking-group {
+  margin-left: auto;
+  min-height: 32px !important;
+  max-width: min(230px, 46vw);
+  border-radius: 16px;
+}
+.quick-session .model-selector > button {
+  display: flex !important;
+  align-items: center !important;
+  gap: 6px !important;
+  padding: 0 9px !important;
+  height: 32px !important;
+  min-height: 32px !important;
+  font-size: 13px !important;
+  line-height: 18px !important;
+  color: var(--text) !important;
+  border-radius: 16px !important;
+}
+.quick-session .model-selector > button .uwork-model-trigger-thinking { display: none; }
+.quick-session .model-selector > button > svg { display: block; flex: none; }
+.quick-session .uwork-composer-plus-btn { width: 32px; height: 32px; }
+.quick-session .uwork-model-popover { max-width: min(330px, calc(100vw - 24px)) !important; }
+.quick-session .uwork-context-ring-wrap { display: none; }
+.quick-session:is(.expanded,:has(.chat-transcript-scroll)) { height: 610px; }
+.quick-session:is(.expanded,:has(.chat-transcript-scroll)) .chat-content { flex: 1; }
+.quick-session:is(.expanded,:has(.chat-transcript-scroll)) .chat-input-shell { padding: 0 8px 8px !important; }
+.quick-session:is(.expanded,:has(.chat-transcript-scroll)) .uwork-composer-card { border: 1px solid var(--border); border-radius: 19px; background: var(--input-bg, var(--bg)) !important; }
+.quick-session .chat-transcript-scroll { padding-top: 4px; }
+.quick-session .chat-transcript-scroll > div { padding-inline: 20px !important; }
+/* The development badge otherwise intercepts clicks on Send. */
+body:has(.quick-session.standalone) nextjs-portal { display: none; }
+.quick-session .uwork-send-btn, .quick-session .uwork-stop-btn { border-radius: 50%; width: 32px; height: 32px; }
+.quick-session .uwork-composer-plus-btn svg { width: 20px; height: 20px; }
+.quick-session .uwork-composer-card .chat-input-textarea { padding-left: 6px !important; }
+
+.quick-session.standalone > header { cursor: grab; user-select: none; -webkit-user-select: none; }
+.quick-session.standalone > header:active { cursor: grabbing; }
+.quick-session .uwork-plus-menu { height: min(340px, 54dvh); }
+.quick-session .uwork-model-popover { left: auto !important; right: max(16px, (100vw - 460px) / 2 + 12px) !important; width: min(330px, 100vw - 32px) !important; }
+@media (prefers-reduced-motion: no-preference) {
+  .quick-session, .quick-session :is(.uwork-plus-menu, .uwork-model-popover, .uwork-trigger-menu) {
+    animation: quick-menu-in 165ms ease-out both;
+  }
+}
+@keyframes quick-menu-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}

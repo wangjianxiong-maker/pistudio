@@ -1,0 +1,4 @@
+[[permission]]
+identifier = "allow-choose-project"
+description = "Choose one project directory in the system folder panel."
+commands.allow = ["choose_project"]

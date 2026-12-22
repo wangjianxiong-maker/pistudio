@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { handleGlobalEscape, isNewSessionShortcut, registerAbortHandler } from "./useKeyboardShortcuts.ts";
+import { handleGlobalEscape, isNewSessionShortcut, isQuickSessionShortcut, registerAbortHandler } from "./useKeyboardShortcuts.ts";
 
 function keydown(key, { tagName = "BUTTON", defaultPrevented = false } = {}) {
   return {
@@ -90,4 +90,14 @@ test("a KeyboardEvent without a code still matches by key", () => {
   assert.equal(isNewSessionShortcut({ key: "Dead", code: null, ctrlKey: true, altKey: true }), false);
   assert.equal(shortcut({ key: "n", code: "" }), true);
   assert.equal(shortcut({ key: "Dead", code: "" }), false);
+});
+
+test("Option+Space toggles once per press even when macOS sends a non-breaking space", () => {
+  const press = { key: "\u00a0", code: "Space", ctrlKey: false, altKey: true };
+  assert.equal(isQuickSessionShortcut(press), true);
+  assert.equal(isQuickSessionShortcut({ ...press, code: "", key: " " }), true);
+  for (const change of [
+    { repeat: true }, { isComposing: true }, { shiftKey: true }, { metaKey: true },
+    { ctrlKey: true }, { altKey: false }, { code: "KeyN", key: "n" },
+  ]) assert.equal(isQuickSessionShortcut({ ...press, ...change }), false);
 });

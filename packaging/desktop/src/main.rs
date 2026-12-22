@@ -95,23 +95,99 @@ fn show_main(app: &AppHandle) {
     }
 }
 
+#[cfg(target_os = "macos")]
+#[tauri::command]
+fn choose_project(window: tauri::WebviewWindow, config: tauri::State<'_, QuickConfig>) -> Result<Option<String>, String> {
+    use objc2_app_kit::{NSModalResponseOK, NSOpenPanel};
+    let url = window.url().map_err(|error| error.to_string())?;
+    if window.label() != "main" || url.origin().ascii_serialization() != config.origin {
+        return Err("Invalid project picker origin".into());
+    }
+    let main = objc2::MainThreadMarker::new().ok_or("Project picker requires main thread")?;
+    let panel = NSOpenPanel::openPanel(main);
+    panel.setCanChooseFiles(false);
+    panel.setCanChooseDirectories(true);
+    panel.setAllowsMultipleSelection(false);
+    panel.setCanCreateDirectories(true);
+    if panel.runModal() != NSModalResponseOK {
+        return Ok(None);
+    }
+    Ok(panel.URL().and_then(|url| url.path()).map(|path| path.to_string()))
+}
+
+#[cfg(target_os = "macos")]
+mod quick_panel;
+
+#[cfg(not(target_os = "macos"))]
+fn position_quick(window: &tauri::WebviewWindow, height: f64) {
+    if let Ok(Some(monitor)) = window.current_monitor() {
+        let scale = monitor.scale_factor();
+        let area = monitor.work_area();
+        let width = 500_f64.min(area.size.width as f64 / scale);
+        let height = height.min(area.size.height as f64 / scale);
+        let x = area.position.x as f64 / scale + (area.size.width as f64 / scale - width) / 2.;
+        let y = area.position.y as f64 / scale + (area.size.height as f64 / scale - height - 64.).max(0.);
+        let _ = window.set_size(tauri::LogicalSize::new(width, height));
+        let _ = window.set_position(tauri::LogicalPosition::new(x, y));
+    }
+}
+
+fn toggle_quick(app: &AppHandle) {
+    request_quick(app, true);
+}
+
 fn show_quick(app: &AppHandle) {
+    request_quick(app, false);
+}
+
+fn request_quick(app: &AppHandle, toggle: bool) {
     if let Some(window) = app.get_webview_window("quick") {
-        let _ = window.show();
-        let _ = window.unminimize();
-        let _ = window.set_focus();
         #[cfg(target_os = "macos")]
-        {
-            let _ = app.show();
+        quick_panel::present(&window, toggle);
+        #[cfg(not(target_os = "macos"))]
+        if toggle && window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(false) {
+            let _ = window.hide();
+        } else {
+            let _ = window.show();
+            let _ = window.unminimize();
+            let _ = window.set_focus();
         }
         return;
     }
     let config = app.state::<QuickConfig>().inner().clone();
     let allowed_origin = config.origin.clone();
+    // Keep the webview hidden through the first empty page and theme paint.
+    let first_draft = std::sync::atomic::AtomicBool::new(true);
     let builder = WebviewWindowBuilder::new(app, "quick", WebviewUrl::External(config.url))
         .title("PiStudio")
-        .inner_size(700., 178.)
-        .min_inner_size(420., 130.)
+        .inner_size(500., 654.)
+        .visible(false)
+        .focused(false)
+        .resizable(false)
+        .initialization_script("window.__PI_QUICK__ = true;")
+        // Only the quick webview can request these local window operations.
+        .on_document_title_changed(move |window, title| match title.as_str() {
+            "PiStudio Quick Hide" | "PiStudio Quick Main" => {
+                #[cfg(target_os = "macos")]
+                quick_panel::hide(&window);
+                #[cfg(not(target_os = "macos"))]
+                let _ = window.hide();
+                if title == "PiStudio Quick Main" {
+                    show_main(window.app_handle());
+                }
+            }
+            "PiStudio Quick Chat" | "PiStudio Quick Draft"
+                if first_draft.swap(false, std::sync::atomic::Ordering::Relaxed) => {
+                #[cfg(target_os = "macos")]
+                quick_panel::present(&window, false);
+                #[cfg(not(target_os = "macos"))]
+                {
+                    let _ = window.show();
+                    let _ = window.set_focus();
+                }
+            }
+            _ => {}
+        })
         .transparent(true)
         .decorations(false)
         .shadow(false)
@@ -128,22 +204,12 @@ fn show_quick(app: &AppHandle) {
             }
             NewWindowResponse::Deny
         });
+    #[cfg(target_os = "macos")]
+    let builder = builder.initialization_script(include_str!("quick-panel.js"));
     match builder.build() {
-        Ok(window) => {
-            if let Ok(Some(monitor)) = window.current_monitor() {
-                let scale = monitor.scale_factor();
-                let logical_width = monitor.size().width as f64 / scale;
-                let logical_height = monitor.size().height as f64 / scale;
-                let x = ((logical_width - 700.) / 2.).max(0.);
-                let y = (logical_height - 178. - 110.).max(0.);
-                let _ = window.set_position(tauri::LogicalPosition::new(x, y));
-            }
-            let _ = window.show();
-            let _ = window.set_focus();
-            #[cfg(target_os = "macos")]
-            {
-                let _ = app.show();
-            }
+        Ok(_window) => {
+            #[cfg(not(target_os = "macos"))]
+            position_quick(&_window, 654.);
         }
         Err(error) => eprintln!("PiStudio: failed to open quick window: {error}"),
     }
@@ -190,17 +256,25 @@ fn main() {
         .with_shortcuts(["alt+space"])
         .unwrap_or_else(|error| fail(&format!("无法注册快捷键 Alt+Space：{error}")))
         .with_handler(|app, shortcut, event| {
-            if event.state() == ShortcutState::Pressed && shortcut.matches(Modifiers::ALT, Code::Space) {
-                show_quick(app);
+            use std::sync::atomic::{AtomicBool, Ordering};
+            static HELD: AtomicBool = AtomicBool::new(false);
+            if shortcut.matches(Modifiers::ALT, Code::Space) {
+                let pressed = event.state() == ShortcutState::Pressed;
+                if !HELD.swap(pressed, Ordering::Relaxed) && pressed {
+                    toggle_quick(app);
+                }
             }
         })
         .build();
-    tauri::Builder::default()
-        .plugin(shortcut_plugin)
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder.invoke_handler(tauri::generate_handler![choose_project, quick_panel::drag_quick]);
+    builder.plugin(shortcut_plugin)
         // macOS puts the traffic lights back to their default place whenever it
         // lays the title bar out again (a move to another display, a change of
         // scale, a zoom). Setting the title makes it apply ours once more.
         .on_window_event(|window, event| {
+            if window.label() != "main" { return; }
             #[cfg(not(target_os = "macos"))]
             {
                 let _ = (window, event);
@@ -287,9 +361,10 @@ fn main() {
                     .title_bar_style(tauri::TitleBarStyle::Overlay)
                     .traffic_light_position(tauri::LogicalPosition::new(7., EXTRA_HEIGHT));
             }
-            #[allow(unused_mut)]
             let mut builder = builder.initialization_script(
                 include_str!("desktop.js").replace("__OS__", std::env::consts::OS),
+            ).initialization_script(
+                include_str!("project-picker.js").replace("__OS__", std::env::consts::OS),
             );
             if env::var_os("PISTUDIO_SMOKE").is_some() {
                 builder = builder

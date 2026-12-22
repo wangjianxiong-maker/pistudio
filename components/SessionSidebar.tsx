@@ -3302,7 +3302,16 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
                             className={`uwork-task-row${isSelected ? " is-selected" : ""}${isPinned ? " is-pinned" : ""}${isArchiveConfirming ? " is-archive-confirming" : ""}`}
                             data-archive-confirming={isArchiveConfirming ? "true" : undefined}
                           >
-                            {!root.transient && (
+                            <button
+                              type="button"
+                              className="uwork-task-main"
+                              onClick={() => handleSelectSessionFromList(root)}
+                            >
+                              <SessionActivityDot running={isRunning} awaiting={isAwaiting} unread={isUnread} />
+                              <span className="uwork-task-title">{title}</span>
+                              <span className="uwork-task-time">{formatShortRelativeTime(family.latestModified, locale, nowDate)}</span>
+                            </button>
+                            {!root.transient && !isArchiveConfirming && (
                               <button
                                 type="button"
                                 className={`uwork-task-pin-action${isPinned ? " is-pinned" : ""}`}
@@ -3316,15 +3325,6 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
                                 <PinIcon size={16} />
                               </button>
                             )}
-                            <button
-                              type="button"
-                              className="uwork-task-main"
-                              onClick={() => handleSelectSessionFromList(root)}
-                            >
-                              <SessionActivityDot running={isRunning} awaiting={isAwaiting} unread={isUnread} />
-                              <span className="uwork-task-title">{title}</span>
-                              <span className="uwork-task-time">{formatShortRelativeTime(family.latestModified, locale, nowDate)}</span>
-                            </button>
                             {!isRunning && !root.transient && (isArchiveConfirming ? (
                               <button
                                 type="button"

@@ -2,6 +2,12 @@ import { useCallback, useRef, useState } from "react";
 import { errorMessage } from "@/lib/errors";
 import type { NewSessionTarget } from "@/lib/new-session-context";
 
+declare global {
+  interface Window {
+    piChooseProject?: () => Promise<string | null>;
+  }
+}
+
 // The sidebar's folder picker ("Custom path…", "Open another project…") and
 // "Use default directory": a folder goes through /api/cwd/validate, which
 // answers its project identity and adds it to the file allow-list. For the
@@ -81,6 +87,7 @@ export function useCustomProjectPath({ onSelectCwd, focusAfterCommit }: CustomPr
         error?: string;
       };
       if (!res.ok || data.error || !data.cwd || !data.projectRoot || !data.projectKey) {
+        setOpen(purpose);
         setError(data.error ?? `HTTP ${res.status}`);
         return;
       }
@@ -108,28 +115,48 @@ export function useCustomProjectPath({ onSelectCwd, focusAfterCommit }: CustomPr
       });
       onSelectCwd(data.cwd);
     } catch (e) {
+      setOpen(purpose);
       setError(errorMessage(e));
     } finally {
       setValidating(false);
     }
   }, [open, value, validating, focusAfterCommit, onSelectCwd]);
 
-  /** The files' "Custom path…" / "Open another project…". */
-  const openForFiles = useCallback(() => {
-    setOpen("files");
+  const commitRef = useRef(commit);
+  commitRef.current = commit;
+  const choosing = useRef(false);
+  const openPicker = useCallback(async (purpose: CustomPathPurpose) => {
     setError(null);
-  }, []);
+    if (!window.piChooseProject) {
+      setOpen(purpose);
+      return;
+    }
+    if (choosing.current) return;
+    choosing.current = true;
+    try {
+      const path = await window.piChooseProject();
+      if (path) await commitRef.current(path, { purpose });
+      else if (purpose === "new-session") {
+        const opener = folderReturnFocusRef.current;
+        folderPickRef.current = null;
+        folderReturnFocusRef.current = null;
+        if (opener) focusAfterCommit(() => opener.isConnected ? opener : null);
+      }
+    } catch (error) {
+      setOpen(purpose);
+      setError(errorMessage(error));
+    } finally {
+      choosing.current = false;
+    }
+  }, [focusAfterCommit]);
 
-  /**
-   * The composer bar's "Open another project…": the validated folder goes to
-   * `onPicked`; focus goes back to `returnFocusTo` when the composer does not move.
-   */
+  const openForFiles = useCallback(() => void openPicker("files"), [openPicker]);
   const openForNewSession = useCallback((onPicked: (target: NewSessionTarget) => void, returnFocusTo: HTMLElement | null) => {
+    if (choosing.current) return;
     folderPickRef.current = onPicked;
     folderReturnFocusRef.current = returnFocusTo;
-    setError(null);
-    setOpen("new-session");
-  }, []);
+    void openPicker("new-session");
+  }, [openPicker]);
 
   /** "Use default directory": today's ~/pi-cwd folder, validated as a picked one. */
   const openDefaultDirectory = useCallback(async (purpose: CustomPathPurpose = "files") => {

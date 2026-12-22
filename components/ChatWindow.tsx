@@ -120,6 +120,7 @@ interface Props {
   onSessionForked?: (newSessionId: string, session?: SessionInfo) => void;
   /** A subagent's or side chat's tab beside the main chat: the page's global shortcuts stay with the main chat. */
   panel?: boolean;
+  quick?: boolean;
   /** `/side`: a side chat was forked from this session; open its tab. */
   onSideSession?: (session: SessionInfo, prompt: string | null) => void;
   modelsRefreshKey?: number;
@@ -425,7 +426,7 @@ function ProcessDetailsGroup({
 /** Whether this page has already put the caret in the main composer once (#1973). */
 let composerFocusedOnPageLoad = false;
 
-export function ChatWindow({ agentStrip, onLaunchPlugin, onOutputFiles, session, searchTarget, onSearchTargetHandled, initialScrollPosition, onScrollPositionChange, sessionRunning, newSessionCwd, newSessionDraftKey, newSessionContextBar, initialNewSessionChoices, onNewSessionChoicesChange, onAgentEnd, onSessionEnded, onToolEnd, onMcpAppOpen, getActivePanel, getActiveDiagram, onAttentionNeeded, onSessionCreated, onSessionForked, panel = false, onSideSession, modelsRefreshKey, chatInputRef, onToolbarFeed, onLongLivedUiFeed, onSessionStatsPanelOpen, onOpenSettings, onOpenPlanDetail, onOpenFile, onFilesUploaded, onOpenSubagent, onOpenPluginByServer, quoteSelectionEnabled = false, initialPrompt, onInitialPromptConsumed, soundEnabled = true, onSoundToggle, playDoneSound = () => {}, unlockAudio, holdAudio, onComposerReady }: Props) {
+export function ChatWindow({ agentStrip, onLaunchPlugin, onOutputFiles, session, searchTarget, onSearchTargetHandled, initialScrollPosition, onScrollPositionChange, sessionRunning, newSessionCwd, newSessionDraftKey, newSessionContextBar, initialNewSessionChoices, onNewSessionChoicesChange, onAgentEnd, onSessionEnded, onToolEnd, onMcpAppOpen, getActivePanel, getActiveDiagram, onAttentionNeeded, onSessionCreated, onSessionForked, panel = false, quick = false, onSideSession, modelsRefreshKey, chatInputRef, onToolbarFeed, onLongLivedUiFeed, onSessionStatsPanelOpen, onOpenSettings, onOpenPlanDetail, onOpenFile, onFilesUploaded, onOpenSubagent, onOpenPluginByServer, quoteSelectionEnabled = false, initialPrompt, onInitialPromptConsumed, soundEnabled = true, onSoundToggle, playDoneSound = () => {}, unlockAudio, holdAudio, onComposerReady }: Props) {
   const { t } = useI18n();
   const isMobile = useIsMobile();
   const completionNotificationsEnabled = !isHiddenRelation(session?.relation);
@@ -1192,6 +1193,7 @@ export function ChatWindow({ agentStrip, onLaunchPlugin, onOutputFiles, session,
   const chatInputElement = (
     <ChatInput
       ref={chatInputRef}
+      quick={quick}
       onPlanSelection={setPlanSelected}
       planActive={planning}
       planContinuation={!!planFile && !planning && plans.current?.state !== "planning" && plans.current?.state !== "review"}
@@ -1240,7 +1242,7 @@ export function ChatWindow({ agentStrip, onLaunchPlugin, onOutputFiles, session,
       onPromoteFollowUp={handlePromoteFollowUp}
       slashCommands={slashCommands}
       slashCommandsLoading={slashCommandsLoading}
-      onLoadSlashCommands={loadSlashCommands}
+      onLoadSlashCommands={quick && isNew ? undefined : loadSlashCommands}
       onGetArgumentCompletions={requestArgumentCompletions}
       extensionUiOpen={Boolean(extensionDialog || extensionCustomUi)}
       extensionUiWaiting={extensionUiWaiting}
@@ -1726,7 +1728,7 @@ export function ChatWindow({ agentStrip, onLaunchPlugin, onOutputFiles, session,
           </div>
         </div>
         {/* UWork-style left turn navigator rail */}
-        {!isMobile && !pendingScrollRestore && (
+        {!quick && !isMobile && !pendingScrollRestore && (
           <div className="uwork-turn-navigator-host">
             <ChatMinimap
               messages={messages}
@@ -1784,7 +1786,7 @@ export function ChatWindow({ agentStrip, onLaunchPlugin, onOutputFiles, session,
             composer's left edge (.new-session-brand, .new-session-meta and
             .new-session-context in app/globals.css; the side padding and
             width are inline here). */}
-        {isEmptyNew && <UWorkDraftEmptyState />}
+        {isEmptyNew && !quick && <UWorkDraftEmptyState />}
         {!planning && progressView}
         {chatInputElement}
         {isEmptyNew && !panel && <OfficeSuggestions mobile={isMobile} onPick={prompt => {

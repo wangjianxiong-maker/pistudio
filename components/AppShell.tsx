@@ -41,6 +41,7 @@ import { AgentMiniStrip } from "./AgentMiniStrip";
 import { AgentSessionPanel } from "./AgentSessionPanel";
 import { DebugPanel, DebugPanelBoundary } from "./DebugPanel";
 import { SessionChatPanel } from "./SessionChatPanel";
+import { QuickSessionOverlay, QuickSessionPage, QUICK_CWD } from "./QuickSessionOverlay";
 import { TerminalPanel } from "./TerminalPanel";
 import { newTerminalTab, nextTerminalNumber, restoreTerminalTabs, terminalTabLabel, TERMINAL_TABS_KEY, type TerminalTab } from "./terminal-tab-state";
 import { appendSideTab, restoreSideTabs, sideTabsKey } from "./side-tab-state";
@@ -143,9 +144,13 @@ const subscribeNowhere = () => () => {};
 const subscribeToNothing = () => () => {};
 
 export function AppShell() {
+  const searchParams = useSearchParams();
+  return searchParams.get("quick") === "1" ? <QuickSessionPage /> : <Workspace />;
+}
+
+function Workspace() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const quickMode = searchParams.get("quick") === "1";
   const [initialNavigation, setInitialNavigation] = useState(() => getInitialNavigation(searchParams));
   // Keep the system-theme subscription mounted for the lifetime of the app.
   useTheme();
@@ -837,6 +842,7 @@ export function AppShell() {
   const sideTabsReadyRef = useRef(false);
   const sideTabsSavedOnWorkspaceSwitchRef = useRef(false);
   const [activeCwd, setActiveCwd] = useState<string | null>(null);
+  const [quickSessionVisible, setQuickSessionVisible] = useState<boolean | null>(null);
   const [rightFilesTabOpen, setRightFilesTabOpen] = useState(false);
   const [pluginTabs, setPluginTabs] = useState<SidePaneOpenedPlugin[]>([]);
   // Keep the live iframe in a stable DOM position even while its chat is parked.
@@ -1672,6 +1678,21 @@ export function AppShell() {
     }
   }, [activeCwd, invalidateWorkspaceRestore, isMobile, newSessionCwd, selectedSession]);
 
+  const openQuickSession = useCallback((session: SessionInfo) => {
+    handleSelectSession(session);
+    setRefreshKey(key => key + 1);
+    setQuickSessionVisible(current => current === null ? null : false);
+  }, [handleSelectSession]);
+
+  useEffect(() => {
+    if (!document.documentElement.hasAttribute("data-pistudio")) return;
+    const channel = new BroadcastChannel("pistudio.quick.open");
+    channel.onmessage = ({ data }) => {
+      if (typeof data?.id === "string" && typeof data.cwd === "string") openQuickSession(data);
+    };
+    return () => channel.close();
+  }, [openQuickSession]);
+
   const handleNewSession = useCallback((sessionId: string, cwd: string, projectKey?: string | null, options?: NewSessionOptions) => {
     setAutomationsViewOpen(false);
     setPluginMarketViewOpen(false);
@@ -1731,10 +1752,10 @@ export function AppShell() {
     }
   }, [activeCwd, invalidateWorkspaceRestore, isMobile, newSessionCwd, router, selectedSession]);
 
-  // Global keyboard shortcuts (handles Esc, Ctrl+Alt+N etc.)
-  // The global shortcut follows the standalone task button.
+  // Global keyboard shortcuts (handles Esc, Ctrl+Alt+N and Option+Space).
   useGlobalKeyboardShortcuts({
     onNewSession: () => { sidebarControlRef.current?.startNewSession(); },
+    onToggleQuickSession: () => setQuickSessionVisible((visible) => !visible),
     activeCwd,
   });
 
@@ -2476,6 +2497,11 @@ export function AppShell() {
   const showHomePlaceholder = selectedSession === null && !initialSessionId && !initialCwdError;
   const showHomeHelp = (newSessionDraftKey !== null || showHomePlaceholder) && !hideRightPanelForView && !settingsSection && !effectiveRightPanelOpen;
   const projectTrustCwd = selectedSession?.cwd ?? effectiveNewSessionCwd;
+  useEffect(() => {
+    if (!document.documentElement.hasAttribute("data-pistudio")) return;
+    if (projectTrustCwd) localStorage.setItem(QUICK_CWD, projectTrustCwd);
+    else localStorage.removeItem(QUICK_CWD);
+  }, [projectTrustCwd]);
   // The Debug button shows with a chat only: without one, its panel would have nothing to close it.
   useEffect(() => {
     if (!showChat) setActiveTopPanel((panel) => panel === "debug" ? null : panel);
@@ -3414,7 +3440,7 @@ export function AppShell() {
   return (
     <OpenSessionContext.Provider value={openSessionInPage}>
     <div
-      className={`app-shell-root${quickMode ? " quick-mode" : ""}`}
+      className="app-shell-root"
       style={{
         display: "flex",
         width: "100%",
@@ -3723,6 +3749,9 @@ export function AppShell() {
                 )}
               </div>
               <div className="uwork-header-right">
+                <button type="button" className="uwork-icon-btn uwork-header-icon-btn quick-launch" title="临时会话 (⌥ Space)" aria-label="临时会话" onClick={() => setQuickSessionVisible(v => !v)}>
+                  <MessageCirclePlusIcon />
+                </button>
                 {!automationsViewOpen && !pluginMarketViewOpen && selectedSession && activeCwd && (() => {
                   const effectiveTarget = selectedOpenTarget === "explorer" && !explorerAvailable ? "terminal" : selectedOpenTarget;
                   const osShortName = clientOs === "mac" ? "Finder" : clientOs === "windows" ? "资源管理器" : "文件管理器";
@@ -4726,6 +4755,28 @@ export function AppShell() {
       </div>
       </div>
     </div>
+    {quickSessionVisible !== null && <QuickSessionOverlay
+      visible={quickSessionVisible}
+      onOpenMain={openQuickSession}
+      onDismiss={() => setQuickSessionVisible(false)}
+      cwd={projectTrustCwd}
+      runningIds={runningSessionIds}
+      modelsRefreshKey={modelsRefreshKey}
+      quoteSelectionEnabled={quoteSelectionEnabled}
+      onOpenPlanDetail={handleOpenPlanDetail}
+      onOpenFile={handleOpenLinkedFile}
+      onOpenSubagent={handleOpenSubagentTab}
+      onOpenSettings={openSettingsSection}
+      onToolEnd={handleToolEnd}
+      onFilesUploaded={handleExplorerRefresh}
+      onMcpAppOpen={handleMcpAppOpen}
+      onAttentionNeeded={handleAttentionNeeded}
+      soundEnabled={soundEnabled}
+      onSoundToggle={onSoundToggle}
+      playDoneSound={playDoneSound}
+      unlockAudio={unlockAudio}
+      holdAudio={holdAudio}
+    />}
     {settingsSection && (
       <SettingsPanel
         cwd={projectTrustCwd}

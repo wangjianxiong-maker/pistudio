@@ -28,7 +28,9 @@ export function registerAbortHandler(handler: (() => void) | null): void {
 export function handleGlobalEscape(event: KeyboardEvent): boolean {
   if (event.key !== "Escape" || event.defaultPrevented || !globalAbortHandler) return false;
 
-  const tag = (event.target as HTMLElement | null)?.tagName;
+  const target = event.target as HTMLElement | null;
+  if (target?.closest?.(".quick-session")) return false;
+  const tag = target?.tagName;
   // Let textarea/input handle Esc internally (ChatInput menus / stop).
   if (tag === "TEXTAREA" || tag === "INPUT") return false;
 
@@ -61,6 +63,21 @@ export function isNewSessionShortcut(event: {
   return event.key === "Dead" && event.code === "KeyN";
 }
 
+/** Whether the macOS Option+Space quick-session toggle was pressed. */
+export function isQuickSessionShortcut(event: {
+  key: string;
+  code?: string | null;
+  altKey: boolean;
+  ctrlKey: boolean;
+  metaKey?: boolean;
+  repeat?: boolean;
+  shiftKey?: boolean;
+  isComposing?: boolean;
+}): boolean {
+  if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing || event.repeat) return false;
+  return event.code === "Space" || event.key === " " || event.key === "Spacebar";
+}
+
 // ---------------------------------------------------------------------------
 // Hook: global keyboard shortcuts
 // ---------------------------------------------------------------------------
@@ -68,6 +85,8 @@ export function isNewSessionShortcut(event: {
 interface UseGlobalKeyboardShortcutsOptions {
   /** Called when Ctrl+Alt+N is pressed. Receives current cwd. */
   onNewSession?: (cwd: string) => void;
+  /** Called when Option+Space toggles the quick session overlay. */
+  onToggleQuickSession?: () => void;
   /** The currently selected project directory (sidebar cwd). */
   activeCwd?: string | null;
 }
@@ -89,10 +108,18 @@ interface UseGlobalKeyboardShortcutsOptions {
 export function useGlobalKeyboardShortcuts(
   options: UseGlobalKeyboardShortcutsOptions,
 ): void {
-  const { onNewSession, activeCwd } = options;
+  const { onNewSession, onToggleQuickSession, activeCwd } = options;
 
   useEffect(() => {
     const handler = (e: KeyboardEvent): void => {
+      // ---- Option+Space: toggle the quick session overlay ----
+      if (!e.defaultPrevented && isQuickSessionShortcut(e)) {
+        if (!onToggleQuickSession || document.documentElement.hasAttribute("data-pistudio")) return;
+        e.preventDefault();
+        onToggleQuickSession();
+        return;
+      }
+
       // ---- Esc: stop agent ----
       if (e.key === "Escape") {
         handleGlobalEscape(e);
@@ -109,5 +136,5 @@ export function useGlobalKeyboardShortcuts(
 
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [activeCwd, onNewSession]);
+  }, [activeCwd, onNewSession, onToggleQuickSession]);
 }

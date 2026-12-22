@@ -1,0 +1,7 @@
+{
+  "identifier": "project",
+  "platforms": ["macOS"],
+  "windows": ["main"],
+  "remote": { "urls": ["http://127.0.0.1:*"] },
+  "permissions": ["allow-choose-project"]
+}

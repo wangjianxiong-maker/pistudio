@@ -270,15 +270,9 @@ a.session-tree-main {
   cursor: pointer;
 }
 
-/* The activity dot and pin share one slot, including on pinned rows. */
-.session-tree-session,
-.uwork-task-row {
-  --pin-center: 18px;
-}
-
 .session-activity-dot {
   position: absolute;
-  left: var(--pin-center);
+  left: 18px;
   top: 50%;
   transform: translate(-50%, -50%);
   width: 6px;
@@ -504,13 +498,8 @@ a.session-tree-main {
   background-color: var(--bg-hover);
 }
 
-/* Desktop: pin on left + archive on right on hover (matching iWork). */
 .session-tree-pin-action {
-  position: absolute;
-  left: calc(var(--pin-center) - 10px);
-  top: 50%;
-  transform: translateY(-50%);
-  z-index: 2;
+  flex: none;
   display: none;
   align-items: center;
   justify-content: center;
@@ -2209,7 +2198,7 @@ a.session-tree-main {
   align-items: center;
   width: 100%;
   height: 32px;
-  padding: 0 6px 0 34px;
+  padding: 0 6px 0 10px;
   border-radius: 8px;
   background: transparent;
   color: var(--text);
@@ -2229,6 +2218,10 @@ a.session-tree-main {
 .uwork-task-row.is-selected {
   background: var(--bg-selected);
   font-weight: 500;
+}
+
+.uwork-task-row .session-activity-dot {
+  left: 2px;
 }
 
 .uwork-task-main {
@@ -2290,39 +2283,15 @@ a.session-tree-main {
   color: var(--text);
 }
 
-.uwork-task-archive-action {
-  position: absolute;
-  right: 6px;
-  top: 50%;
-  transform: translateY(-50%);
+.uwork-task-row:not(:hover, :focus-within) :is(.uwork-task-pin-action:not(.is-pinned), .uwork-task-archive-action),
+.uwork-task-row:is(:hover, :focus-within) .uwork-task-time {
+  display: none;
 }
 
 .uwork-task-row:hover .uwork-task-archive-action,
 .uwork-task-row:focus-within .uwork-task-archive-action {
   opacity: 0.85;
   pointer-events: auto;
-}
-
-.uwork-task-row:hover .uwork-task-time,
-.uwork-task-row:focus-within .uwork-task-time {
-  opacity: 0;
-}
-
-.uwork-task-pin-action {
-  position: absolute;
-  left: calc(var(--pin-center) - 11px);
-  top: calc(50% - 11px);
-}
-
-:is(.session-tree-session, .uwork-task-row):has(.session-activity-dot):not(:hover, :has(:focus-visible))
-  :is(.session-tree-pin-action, .uwork-task-pin-action) {
-  opacity: 0;
-  transition: none;
-}
-
-:is(.session-tree-session, .uwork-task-row):is(:hover, :has(:focus-visible))
-  :is(.session-tree-pin-action, .uwork-task-pin-action) ~ * .session-activity-dot {
-  visibility: hidden;
 }
 
 .uwork-task-title {
@@ -2365,7 +2334,7 @@ a.session-tree-main {
   color: var(--text-dim);
 }
 
-/* All three lists share the conversation text column (8px gutter + 34px). */
+/* Paging follows the text column of its own list. */
 .uwork-section-clip > .uwork-list-paging,
 .uwork-sidebar .session-tree-more {
   margin-inline: 8px max(2px, calc(8px - var(--session-tree-scrollbar, 0px)));
@@ -2395,6 +2364,7 @@ a.session-tree-main {
   cursor: pointer;
 }
 
+.uwork-tasks-list .uwork-tasks-more,
 .uwork-tasks-more + .uwork-tasks-more,
 .uwork-sidebar .session-tree-more .session-tree-more-toggle + .session-tree-more-toggle {
   padding-left: 10px;

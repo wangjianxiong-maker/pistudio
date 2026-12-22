@@ -1,0 +1,4 @@
+[[permission]]
+identifier = "allow-drag-quick"
+description = "Drag the native quick chat panel from its title bar."
+commands.allow = ["drag_quick"]

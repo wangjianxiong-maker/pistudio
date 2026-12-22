@@ -705,23 +705,6 @@ const SessionRowView = memo(function SessionRowView({
       onPointerLeave={status.transient ? undefined : () => handlers.current.onPrefetchCancel()}
       onPointerDown={status.transient ? undefined : (event) => { if (event.pointerType !== "touch") handlers.current.onPrefetchFamily(family, true); }}
     >
-      {!status.transient && context !== "archive" && handlers.current.onTogglePinFamily && (() => {
-        const isPinned = context === "pinned";
-        return (
-          <button
-            type="button"
-            className={`session-tree-pin-action${isPinned ? " is-pinned" : ""}`}
-            aria-label={t(isPinned ? "sidebar.unpin" : "sidebar.pin")}
-            title={t(isPinned ? "sidebar.unpin" : "sidebar.pin")}
-            onClick={(event) => {
-              event.stopPropagation();
-              handlers.current.onTogglePinFamily?.(family, !isPinned);
-            }}
-          >
-            <PinIcon size={16} />
-          </button>
-        );
-      })()}
       {status.transient ? (
         // No file yet: a link would open a session no other tab can load.
         <button type="button" className="session-tree-main" aria-current={status.selected ? "true" : undefined}>
@@ -749,6 +732,20 @@ const SessionRowView = memo(function SessionRowView({
       )}
       {!status.transient && (
         <span className="session-tree-actions">
+          {!archiveConfirming && context !== "archive" && handlers.current.onTogglePinFamily && (
+            <button
+              type="button"
+              className={`session-tree-pin-action${context === "pinned" ? " is-pinned" : ""}`}
+              aria-label={t(context === "pinned" ? "sidebar.unpin" : "sidebar.pin")}
+              title={t(context === "pinned" ? "sidebar.unpin" : "sidebar.pin")}
+              onClick={(event) => {
+                event.stopPropagation();
+                handlers.current.onTogglePinFamily?.(family, context !== "pinned");
+              }}
+            >
+              <PinIcon size={16} />
+            </button>
+          )}
           {archiveConfirming ? (
             <button
               type="button"

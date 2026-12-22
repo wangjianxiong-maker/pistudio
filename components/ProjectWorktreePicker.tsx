@@ -225,6 +225,8 @@ export function ProjectWorktreePicker({
 }: Props) {
   const { t } = useI18n();
   const [menu, setMenu] = useState<MenuState | null>(null);
+  const [nativeProjectPicker, setNativeProjectPicker] = useState(false);
+  useEffect(() => { setNativeProjectPicker(Boolean(window.piChooseProject)); }, []);
   const [inlineProjectMenuOpen, setInlineProjectMenuOpen] = useState(false);
   const [inlineProjectQuery, setInlineProjectQuery] = useState("");
   const inlineProjectWrapRef = useRef<HTMLDivElement>(null);
@@ -649,9 +651,13 @@ export function ProjectWorktreePicker({
               ref={projectRef}
               type="button"
               className={`uwork-project-pill-btn${inlineProjectMenuOpen ? " is-open" : ""}`}
-              aria-haspopup="menu"
-              aria-expanded={inlineProjectMenuOpen}
-              onClick={() => setInlineProjectMenuOpen((open) => !open)}
+              title={isCurrentTemp ? undefined : project?.root}
+              aria-haspopup={nativeProjectPicker ? "dialog" : "menu"}
+              aria-expanded={nativeProjectPicker ? undefined : inlineProjectMenuOpen}
+              onClick={() => {
+                if (window.piChooseProject) onOpenFolder(projectRef.current);
+                else setInlineProjectMenuOpen((open) => !open);
+              }}
             >
               <FolderIcon size={16} className="uwork-project-pill-icon" />
               <span className="uwork-project-pill-label">
@@ -659,7 +665,7 @@ export function ProjectWorktreePicker({
                   ? (project.alias ?? projectName?.name ?? projectNameOf(project.root))
                   : "选择项目"}
               </span>
-              <ChevronIcon size={14} className="uwork-project-pill-chevron sidebar-icon-down" />
+              {!nativeProjectPicker && <ChevronIcon size={14} className="uwork-project-pill-chevron sidebar-icon-down" />}
             </button>
           </div>
           {inlineProjectMenuOpen && (

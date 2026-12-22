@@ -29,8 +29,8 @@ export function setEnterSendMode(next: EnterSendMode): void {
 }
 
 /** The send shortcut in effect, which the composer uses and Settings shows as selected. */
-export function useEnterSendMode(): EnterSendMode {
+export function useEnterSendMode(desktopKeyboard = false): EnterSendMode {
   const stored = choice.use();
   const isMobile = useIsMobile();
-  return effectiveEnterSendMode(stored, isMobile);
+  return effectiveEnterSendMode(stored, isMobile && !desktopKeyboard);
 }

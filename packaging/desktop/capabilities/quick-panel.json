@@ -1,0 +1,7 @@
+{
+  "identifier": "quick-panel",
+  "platforms": ["macOS"],
+  "windows": ["quick"],
+  "remote": { "urls": ["http://127.0.0.1:*"] },
+  "permissions": ["allow-drag-quick"]
+}

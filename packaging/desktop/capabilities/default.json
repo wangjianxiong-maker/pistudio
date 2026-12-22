@@ -1,7 +1,7 @@
 {
   "identifier": "default",
   "description": "The page is served from the app's own local server, so the window's drag commands are granted to that origin.",
-  "windows": ["main"],
+  "windows": ["main", "quick"],
   "remote": { "urls": ["http://127.0.0.1:*"] },
   "permissions": ["core:window:allow-start-dragging", "core:window:allow-internal-toggle-maximize"]
 }

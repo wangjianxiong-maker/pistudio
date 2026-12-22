@@ -188,8 +188,9 @@ export function ModelSelector({
         setBrowsedProvider(null);
       }
     };
-    document.addEventListener("mousedown", handleOutsideClick);
-    return () => document.removeEventListener("mousedown", handleOutsideClick);
+    const event = rootRef.current?.closest(".quick-session") ? "click" : "mousedown";
+    document.addEventListener(event, handleOutsideClick);
+    return () => document.removeEventListener(event, handleOutsideClick);
   }, []);
 
   // While the picker is open, a phone keyboard shrinks the app height
@@ -374,7 +375,8 @@ export function ModelSelector({
         const visibleBottom = Math.min(viewportTop + viewportHeight, bounds.bottom);
         // A trigger the keyboard covers (a Settings field) still gets a
         // panel ending above the keyboard.
-        const aboveEnd = Math.min(anchorRect.top - 6, visibleBottom - 8);
+        const quickCard = rootRef.current?.closest(".quick-session .uwork-composer-card");
+        const aboveEnd = Math.min((quickCard?.getBoundingClientRect().top ?? anchorRect.top) - 6, visibleBottom - 8);
         const spaceAbove = Math.max(0, aboveEnd - visibleTop - 8);
         const spaceBelow = Math.max(0, visibleBottom - anchorRect.bottom - 6 - 8);
         const openAbove = placement === "up" || spaceAbove > spaceBelow;
