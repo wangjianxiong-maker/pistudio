@@ -122,7 +122,7 @@ export function McpAppTab({
   visible: boolean;
   onOpenInPlugin: (path: string, server: string) => void;
   onRestore: (old: McpAppTabData, next: McpAppTabData) => void;
-  onReference: (path: string, selection: string) => void;
+  onReference?: (path: string, selection: string) => void;
   onActiveDiagram: (tabId: string, id: string | null) => void;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -215,7 +215,11 @@ export function McpAppTab({
     }, 400);
     return () => { clearTimeout(timer); controller.abort(); };
   }, [bust, visible, documentViewer, server, sessionId, onRestore, tab]);
-  const displayMode = documentViewer || server === "jupyter-notebook" || server === "typst" ? "fullscreen" : "inline";
+  const fullPanelOnly = documentViewer || server === "jupyter-notebook" || server === "typst";
+  // Keep the mode across resize/theme notifications without restarting the RPC
+  // listener (its cleanup aborts requests and detaches active editors).
+  const displayMode = useRef<"fullscreen" | "inline">(fullPanelOnly ? "fullscreen" : "inline");
+  const [pendingLink, setPendingLink] = useState<string | null>(null);
   const iframeSrc = `/api/agent/${encodeURIComponent(tab.sessionId)}/mcp-app?server=${encodeURIComponent(tab.server)}&uri=${encodeURIComponent(tab.resourceUri)}${documentViewer ? "&hostToolbar=1" : ""}`;
 
   const postToIframe = useCallback((payload: unknown) => {
@@ -228,8 +232,8 @@ export function McpAppTab({
     const rect = containerRef.current?.getBoundingClientRect();
     return {
       theme: detectHostTheme(),
-      displayMode,
-      availableDisplayModes: [displayMode],
+      displayMode: displayMode.current,
+      availableDisplayModes: fullPanelOnly ? ["fullscreen"] : ["inline", "fullscreen"],
       containerDimensions: {
         width: Math.max(320, Math.round(rect?.width ?? 720)),
         height: Math.max(240, Math.round(rect?.height ?? 600)),
@@ -237,7 +241,7 @@ export function McpAppTab({
       locale: typeof navigator !== "undefined" ? navigator.language || "zh-CN" : "zh-CN",
       platform: "web",
     };
-  }, [displayMode]);
+  }, [fullPanelOnly]);
 
   const flushToolNotifications = useCallback(() => {
     if (!initializedRef.current) return;
@@ -318,6 +322,7 @@ export function McpAppTab({
             hostInfo: { name: "PiStudio", version: process.env.NEXT_PUBLIC_APP_VERSION || "dev" },
             hostCapabilities: {
               downloadFile: {},
+              openLinks: {},
               updateModelContext: { text: {} },
               experimental: { "zcode/widgetState": {} },
               serverTools: { listChanged: false },
@@ -420,8 +425,33 @@ export function McpAppTab({
       }
 
       if (method === "ui/request-display-mode") {
-        const mode = displayMode;
-        if (hasId) replyResult(id, { mode });
+        const requested = params.mode;
+        const previous = displayMode.current;
+        if (requested === "fullscreen" || (requested === "inline" && !fullPanelOnly)) {
+          displayMode.current = requested;
+        }
+        if (hasId) replyResult(id, { mode: displayMode.current });
+        // The app renders from hostContext, not the response to its request.
+        if (previous !== displayMode.current) {
+          postToIframe({ jsonrpc: "2.0", method: "ui/notifications/host-context-changed", params: buildHostContext() });
+        }
+        return;
+      }
+
+      if (method === "ui/open-link") {
+        let url: URL | undefined;
+        try { if (typeof params.url === "string") url = new URL(params.url); } catch { /* invalid link */ }
+        if (!url || !["http:", "https:"].includes(url.protocol) || !containerRef.current?.getClientRects().length) {
+          if (hasId) replyResult(id, { isError: true });
+          return;
+        }
+        // A sandboxed iframe's postMessage may arrive without user activation.
+        if (navigator.userActivation?.isActive && document.activeElement === iframeRef.current) {
+          window.open(url.href, "_blank", "noopener,noreferrer");
+        } else {
+          setPendingLink(url.href);
+        }
+        if (hasId) replyResult(id, {});
         return;
       }
 
@@ -463,7 +493,7 @@ export function McpAppTab({
       lifecycleController.abort();
       detachEditor();
     };
-  }, [sessionId, server, resourceUri, widgetKey, displayMode, buildHostContext, flushToolNotifications, postToIframe, onActiveDiagram, restore]);
+  }, [sessionId, server, resourceUri, widgetKey, fullPanelOnly, buildHostContext, flushToolNotifications, postToIframe, onActiveDiagram, restore]);
 
   // Keep host theme & container dimensions synced with the mounted MCP App.
   useEffect(() => {
@@ -514,10 +544,10 @@ export function McpAppTab({
     >
       {tab.filePath && <FileToolbar key={tab.filePath} filePath={tab.filePath} cwd={tab.cwd} sourceSessionId={sessionId}
         activeServer={server} onOpenInPlugin={onOpenInPlugin}
-        onMention={() => {
+        onMention={onReference ? () => {
           const selection = contextRef.current;
           if (tab.filePath) onReference(tab.filePath, selection?.path === tab.filePath ? selection.text : "");
-        }}
+        } : undefined}
         extra={<>
           <span>{kind?.toUpperCase()}</span>
           {units && typeof doc?.units === "number" && <span>{doc.units} {units}</span>}
@@ -529,6 +559,11 @@ export function McpAppTab({
           if (connected && !window.confirm("重新连接会重新加载插件，未保存的修改可能丢失。继续吗？")) return;
           setFailure(""); setConnected(false); retryConnection(n => n + 1);
         }}>重新连接</button>
+      </div>}
+      {pendingLink && <div role="status" className="flex items-center gap-2 px-3 py-2 text-sm">
+        <a className="min-w-0 flex-1 truncate text-accent underline" href={pendingLink} target="_blank" rel="noopener noreferrer"
+          onClick={() => setPendingLink(null)}>打开 {pendingLink}</a>
+        <button type="button" onClick={() => setPendingLink(null)}>关闭</button>
       </div>}
       {listening && !restore && <iframe
         ref={iframeRef}

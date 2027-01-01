@@ -525,7 +525,8 @@ test("the attach button takes any file when the chat handles them, and images on
   const fileInput = (html) => html.match(/<input[^>]*type="file"[^>]*>/)?.[0] ?? "";
 
   const html = render({ onAttachFiles() {} });
-  assert.match(html, /title="Attach files"/);
+  assert.match(html, /aria-label="Attach files"/);
+  assert.doesNotMatch(html, /title="Attach files"/);
   assert.match(fileInput(html), /multiple=""/);
   // No accept list and no capture: phones offer files, the photo library and the camera.
   assert.doesNotMatch(fileInput(html), /accept=|capture=/);

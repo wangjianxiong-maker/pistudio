@@ -25,9 +25,13 @@ const React = await jiti.import("react");
 const { renderToStaticMarkup } = await jiti.import("react-dom/server");
 const {
   CompactionSummaryDetails,
+  CommandStatus,
+  LiveProcessGroup,
+  canGroupTool,
   MessageView,
   PatchDiffFiles,
   ThinkingBlock,
+  getThinkingPreview,
   formatToolDuration,
   getModelDisplayName,
   getTokenEstimateText,
@@ -91,11 +95,11 @@ test("edits and patch destinations open as individual file links", (t) => {
     { type: "toolCall", toolCallId: "patch", toolName: "apply_patch", input: { input: "*** Begin Patch\n*** Update File: old.ts\n*** Move to: b.ts\n@@\n-x\n+y\n*** Add File: c.ts\n+z\n*** Delete File: gone.ts\n*** End Patch" } },
   ];
   const toolResults = new Map(content.map(({ toolName, toolCallId }) => [toolCallId, { role: "toolResult", toolName, toolCallId, content: [], details: { firstChangedLine: 12 } }]));
-  for (const block of content) setToolCallExpanded(block.toolCallId, true);
+  clearExpandedToolCalls();
   t.after(clearExpandedToolCalls);
   const html = renderMessage({ role: "assistant", content }, { toolResults, cwd: "/project", onOpenFile() {} });
   assert.equal(html.match(/uwork-process-file/g)?.length, 3);
-  for (const path of ["lib/a.ts", "b.ts", "c.ts"]) assert.ok(html.includes(`title="/project/${path}"`));
+  for (const path of ["lib/a.ts", "b.ts", "c.ts"]) assert.ok(html.includes(`aria-description="/project/${path}"`));
   assert.doesNotMatch(html, /hidden old|hidden new|gone.ts|old.ts|aria-expanded|uwork-process-chevron/);
 });
 
@@ -137,7 +141,7 @@ test("matches response model aliases and otherwise includes the provider", () =>
   assert.equal(getModelDisplayName("gateway", "unknown-model", names), "gateway/unknown-model");
 });
 
-test("previews the first thinking line and reveals the full text with the saved default", () => {
+test("shows thinking content only when expanded", () => {
   const previousWindow = globalThis.window;
   try {
     for (const expanded of [false, true]) {
@@ -152,10 +156,9 @@ test("previews the first thinking line and reveals the full text with the saved 
         }),
       ));
       assert.match(html, new RegExp(`aria-expanded="${expanded}"`));
-      // The collapsed row names the first line in its aria-label, not in text.
-      assert.match(html, /aria-label="Thinking: \*\*Independent reasoning\*\*"/);
+      assert.equal(html.includes("Independent reasoning"), expanded);
       assert.equal(html.includes("Detailed second line."), expanded);
-      assert.match(html, /aria-label="Thinking: /);
+      assert.match(html, />Thinking</);
     }
   } finally {
     if (previousWindow === undefined) delete globalThis.window;
@@ -177,7 +180,7 @@ test("a reply's terminal escape sequences are not shown as text (#1753)", () => 
         }),
       ));
       assert.doesNotMatch(html, /\x1b|\[\d+(?:;\d+)*m/);
-      assert.match(html, /Thinking: Interesting: a plan/);
+      assert.equal(html.includes("Thinking: Interesting: a plan"), expanded);
       assert.equal(html.includes("Second line"), expanded);
     }
   } finally {
@@ -198,7 +201,7 @@ test("renders long expanded thinking in pieces and short thinking as one text no
       null,
       React.createElement(ThinkingBlock, { block: { type: "thinking", thinking }, blockIndex: 0 }),
     ));
-    return html.match(/class="uwork-process-expanded-body"[^>]*>([\s\S]*)<\/div><\/div>$/)[1];
+    return html.match(/class="uwork-process-expanded-body"[^>]*>([\s\S]*)<\/div><\/div><\/div><\/div>$/)[1];
   };
   const piecesOf = (thinking) => {
     const content = contentOf(thinking);
@@ -208,7 +211,7 @@ test("renders long expanded thinking in pieces and short thinking as one text no
     return pieces;
   };
   try {
-    assert.equal(contentOf("First <b>line</b>\n\nSecond line."), "First &lt;b&gt;line&lt;/b&gt;\n\nSecond line.");
+    assert.equal(contentOf("First <b>line</b>\n\nSecond line."), "First &lt;b&gt;line&lt;/b&gt;\nSecond line.");
 
     // The block boundary stands in for the line break at a cut; a line with
     // no break is cut with nothing left out.
@@ -222,12 +225,12 @@ test("renders long expanded thinking in pieces and short thinking as one text no
   }
 });
 
-test("shows deferred thinking previews without loading the full content", () => {
+test("keeps deferred thinking hidden until expanded", () => {
   const html = renderMessage({
     role: "assistant",
     content: [{ type: "thinking", thinking: "Historical first line", deferred: true }],
   });
-  assert.match(html, /aria-label="Thinking: Historical first line"/);
+  assert.doesNotMatch(html, /Historical first line/);
   assert.match(html, /aria-expanded="false"/);
 });
 
@@ -325,7 +328,7 @@ test("writes open their file directly even with a remembered expansion and adjac
   assert.equal(html.match(/uwork-process-file/g)?.length, 3);
   assert.equal(html.match(/>写入</g)?.length, 2);
   assert.doesNotMatch(html, /catppuccin-file-icon|fill="#|stroke="#/);
-  assert.match(html, /title="\/project\/src\/b.ts"/);
+  assert.match(html, /aria-description="\/project\/src\/b.ts"/);
   assert.match(html, />b.ts<\/span>/);
   assert.doesNotMatch(html, /hidden write|hidden result|aria-expanded|uwork-process-chevron/);
 });
@@ -596,7 +599,7 @@ test("file reads stay directly clickable without inline arguments or file conten
   }]));
   const html = renderMessage({ role: "assistant", content }, { cwd: "/project", onOpenFile() {}, toolResults });
   assert.equal(html.match(/uwork-process-file/g)?.length, 2);
-  assert.match(html, /title="\/project\/src\/demo.ts"/);
+  assert.match(html, /aria-description="\/project\/src\/demo.ts"/);
   assert.match(html, />demo.ts<\/span>/);
   assert.doesNotMatch(html, /file body|>offset<|>limit<|uwork-process-chevron/);
   toolResults.get("file-0").isError = true;
@@ -605,7 +608,7 @@ test("file reads stay directly clickable without inline arguments or file conten
   assert.doesNotMatch(failed, /uwork-process-file/);
 });
 
-test("a command stays static even when its id was previously expanded", (t) => {
+test("a command restores its expanded input only for an explicitly opened call", (t) => {
   const block = { type: "toolCall", toolCallId: "call-duration-1", toolName: "bash", input: { command: "make" } };
   const message = { role: "assistant", provider: "anthropic", model: "claude-test", content: [block], timestamp: 1_000_000, durationMs: 4_000 };
   const row = (result) => renderMessage(message, { toolResults: new Map([[block.toolCallId, result]]) });
@@ -615,7 +618,8 @@ test("a command stays static even when its id was previously expanded", (t) => {
   assert.doesNotMatch(finished, /make/);
   setToolCallExpanded(block.toolCallId, true);
   t.after(() => setToolCallExpanded(block.toolCallId, false));
-  assert.doesNotMatch(row(result), /make|aria-expanded|uwork-process-chevron|<button/);
+  assert.match(row(result), /aria-expanded="true".*<pre>make<\/pre>/);
+  assert.match(finished, /aria-expanded="false"/);
   assert.doesNotMatch(finished, /\d+\.\ds/);
 });
 
@@ -894,7 +898,7 @@ test("keeps attached images when restoring a compact command for editing", () =>
   ]);
 });
 
-test("renders user-message images as buttons that open a larger preview", () => {
+test("renders user-message images as fixed sent attachment buttons that open a larger preview", () => {
   const html = renderMessage({
     role: "user",
     content: [
@@ -904,8 +908,37 @@ test("renders user-message images as buttons that open a larger preview", () => 
     timestamp: Date.now(),
   });
 
-  assert.match(html, /<button[^>]+aria-label="Preview image"[^>]*>/);
+  assert.match(html, /class="sent-attachments"/);
+  assert.match(html, /<button[^>]+class="sent-attachment-image-button"[^>]*aria-label="Preview image"[^>]*>/);
   assert.match(html, /<img[^>]+src="data:image\/png;base64,YWJj"/);
+  assert.match(html, /inspect this/);
+});
+
+test("renders leading uploaded files as inline blue document links in the bubble", () => {
+  const html = renderMessage({
+    role: "user",
+    content: "@大模型技术原理.pdf @处罚规定.docx 请查收这两份文件",
+    timestamp: Date.now(),
+  }, { cwd: "/project", onOpenFile() {} });
+
+  assert.doesNotMatch(html, /class="sent-attachments"/);
+  assert.equal(html.match(/class="uwork-user-file-link"/g)?.length, 2);
+  assert.match(html, /大模型技术原理\.pdf/);
+  assert.match(html, /处罚规定\.docx/);
+  assert.match(html, /请查收这两份文件/);
+  assert.doesNotMatch(html, /class="uwork-user-file-link"[^>]*title=/);
+  assert.doesNotMatch(html, /uwork-user-mention-chips/);
+});
+
+test("hides pi's image-coordinate hints from the sent message", () => {
+  const html = renderMessage({
+    role: "user",
+    content: "帮我看看这两张图\n\n[Image: original 1179x2556, displayed at 923x2000. Multiply coordinates by 1.28 to map to original image.]\n[Image: original 1179x2556, displayed at 923x2000. Multiply coordinates by 1.28 to map to original image.]",
+    timestamp: Date.now(),
+  });
+
+  assert.match(html, /帮我看看这两张图/);
+  assert.doesNotMatch(html, /Multiply coordinates|displayed at|Image: original/);
 });
 
 test("marks apply_patch returned failures as errors even when isError is unset", () => {
@@ -1042,12 +1075,12 @@ function renderCodemode(block, result) {
 
 const CODEMODE_SCRIPT = "// @options: {\"timeoutMs\": 5000}\nconst files = await tools.ls({ path: \".\" });\nreturn files.length;";
 
-test("commands have no disclosure while streaming, grouped, failed or manually run", (t) => {
+test("commands default to collapsed while streaming, grouped, failed or manually run", (t) => {
   const content = ["bash", "powershell", "shell"].map((toolName) => ({
     type: "toolCall", toolName, toolCallId: toolName, input: { command: "private-command", displaySummary: "检查文件" },
   }));
   content[0].rawInput = '{"command":"private-command';
-  for (const block of content) setToolCallExpanded(block.toolCallId, true);
+  clearExpandedToolCalls();
   t.after(clearExpandedToolCalls);
   const toolResults = new Map(content.slice(1).map(({ toolCallId }, index) => [toolCallId, {
     role: "toolResult", toolCallId, toolName: toolCallId, isError: index === 0,
@@ -1055,26 +1088,41 @@ test("commands have no disclosure while streaming, grouped, failed or manually r
   }]));
   const html = renderMessage({ role: "assistant", content }, { toolResults });
   assert.equal(html.match(/uwork-command-status/g)?.length, 3);
-  assert.match(html, /正在检查文件/);
+  assert.match(html, /正在执行命令/);
+  assert.match(html, />执行<.*>检查文件</);
+  assert.doesNotMatch(html, /正在检查文件/);
   assert.match(html, /失败/);
   const manual = renderMessage({ role: "bashExecution", command: "private-command", output: "private-output",
     truncated: true, fullOutputPath: "/tmp/output", exitCode: 0 }, { sessionId: "s" });
-  assert.match(manual, /执行命令/);
-  assert.doesNotMatch(html + manual, /<button|<a |aria-expanded|tabindex|uwork-process-chevron|private-command|private-output/i);
+  assert.match(manual, />执行<.*>命令</);
+  assert.equal((html + manual).match(/aria-expanded="false"/g)?.length, 4);
+  assert.doesNotMatch(html + manual, /<pre|private-command|private-output/i);
 });
 
-test("codemode shows only activity even for failed and previously expanded scripts", (t) => {
+test("a nested shell call uses the code label after completion", () => {
+  const html = renderCodemode(codemodeCall("script", "await tools.bash({})"), {
+    role: "toolResult", content: [{ type: "text", text: "done" }],
+    details: { calls: [{ id: "script/1", name: "bash", args: "{}", status: "ok" }] },
+  });
+  assert.match(html, />代码<.*>运行代码</);
+  assert.doesNotMatch(html, /执行命令|运行命令/);
+});
+
+test("expanded codemode shows the script and failure output under its activity", (t) => {
   const block = codemodeCall("script", CODEMODE_SCRIPT);
   setToolCallExpanded(block.toolCallId, true);
   t.after(clearExpandedToolCalls);
   const details = { calls: [{ id: "script/1", name: "ls", args: "{}", status: "ok" }] };
   const running = renderCodemode(block, { role: "toolResult", content: [], details });
-  assert.match(running, /正在查看目录/);
+  assert.match(running, /正在运行代码/);
+  assert.doesNotMatch(running, /正在查看目录/);
   const failed = renderCodemode(block, { role: "toolResult", isError: true, details,
     content: [{ type: "text", text: "private-output" }] });
-  assert.match(failed, /失败/);
+  assert.match(failed, /m6\.5 7-5.*>代码<.*失败/);
   const streaming = renderCodemode({ ...block, input: {}, rawInput: '{"code":"private-script' });
-  assert.doesNotMatch(running + failed + streaming, /<button|aria-expanded|<pre|<table|private-script|private-output|@options|Tool calls/);
+  assert.match(running, /aria-expanded="true".*<pre>.*@options/);
+  assert.match(failed, /private-output/);
+  assert.match(streaming, /private-script/);
 });
 
 test("labels an MCP call server/tool and indents a JSON result", (t) => {
@@ -1127,7 +1175,7 @@ test("keeps the registered name where no result names the server and tool", (t) 
     details: { calls: [{ id: "call-codemode-mcp/1", name: "mcp__docs_v2__search_pages", args: "{}", status: "ok" }] },
   });
   assert.match(textOf(html), /使用 docs_v2/);
-  assert.doesNotMatch(html, /mcp__docs_v2__search_pages|aria-expanded/);
+  assert.match(html, /aria-expanded="true".*<pre>await tools.mcp__docs_v2__search_pages/);
 });
 
 test("collapses the compaction summary to its title and token count, as pi's TUI does (#1026)", () => {
@@ -1143,6 +1191,9 @@ test("collapses the compaction summary to its title and token count, as pi's TUI
 
   assert.match(html, /<button type="button" aria-expanded="false" title="Expand"/);
   assert.match(html, /Conversation compacted/);
+  assert.doesNotMatch(html, />\s*compaction\s*</);
+  assert.match(html, /class="compaction-toggle"/);
+  assert.match(renderMessage({ ...message, timestamp: 1700000000000 }), /class="compaction-time"/);
   assert.ok(html.includes(`Compacted from ${(123456).toLocaleString()} tokens`));
   assert.doesNotMatch(html, /Ship the parser fix|following summary|File context|lib\/read\.ts|lib\/changed\.ts/);
   assert.doesNotMatch(renderMessage({ ...message, details: undefined }), /Compacted from/);
@@ -1363,7 +1414,7 @@ test("a live explanation followed by a tool has no invisible reply controls betw
   ] };
   const live = renderMessage(message, { processMode: "live" });
   assert.match(live, /Drawing the diagram/);
-  assert.match(live, /margin-bottom:6px/);
+  assert.match(live, /margin-bottom:2px/);
   assert.doesNotMatch(live, /min-height:26px|uwork-process-step-msg/);
   const final = renderMessage({ ...message, content: message.content.slice(0, 1) }, { isLastAssistant: true });
   assert.match(final, /min-height:26px/);
@@ -1381,6 +1432,169 @@ test("plan process rows use readable actions without temporary paths or redundan
       processMode: "folded", toolResults: new Map([["step", result]]),
     });
     assert.ok(html.includes(label));
-    assert.doesNotMatch(html, /untitled\/plan.md|>执行<|>更新计划</);
+    assert.doesNotMatch(html, /untitled\/plan.md|>更新计划</);
+    assert.equal(html.includes(">执行<"), toolName === "bash");
   }
+});
+
+
+test("thinking row previews live reasoning and shows its duration once done", () => {
+  const block = { type: "thinking", thinking: "示例进度\n第二行" };
+  const render = b => renderMessage({ role: "assistant", content: [b] }, { isStreaming: true });
+  const live = render(block);
+  assert.match(live, />Thinking</);
+  assert.match(live, /uwork-thinking-preview/);
+  assert.match(live, /示例进度 第二行/);
+  assert.doesNotMatch(live, /uwork-thinking-duration/);
+  const finished = render({ ...block, finished: true });
+  assert.doesNotMatch(finished, /正在思考|示例进度|uwork-thinking-preview/);
+  assert.match(finished, />Thinking</);
+  const dated = renderToStaticMarkup(React.createElement(I18nProvider, null,
+    React.createElement(ThinkingBlock, { block: { ...block, finished: true }, duration: 7, blockIndex: 0 })));
+  assert.match(dated, /uwork-thinking-duration/);
+  assert.match(dated, /for 7s/);
+  assert.doesNotMatch(dated, /示例进度/);
+  const guessed = renderToStaticMarkup(React.createElement(I18nProvider, null,
+    React.createElement(ThinkingBlock, { block: { ...block, finished: true }, duration: 65, durationEstimated: true, blockIndex: 0 })));
+  assert.match(guessed, /about 1m 5s/);
+  assert.equal(getThinkingPreview("first line\n" + "第四步".repeat(60)), "…" + "第四步".repeat(40));
+});
+
+test("running shell status stays fixed when output arrives", () => {
+  const block = { type: "toolCall", toolName: "bash", toolCallId: "s", input: { command: "private-command" } };
+  const toolResults = new Map([["s", { role: "toolResult", content: [{ type: "text", text: "a\n\x1b[32mb\x1b[0m" }] }]]);
+  const render = clock => renderMessage({ role: "assistant", content: [block] }, { toolResults, toolClocks: new Map([["s", clock]]) });
+  assert.match(render({ startedAt: 0 }), /正在执行命令/);
+  assert.doesNotMatch(render({ startedAt: 0 }), /uwork-live-process-text|private-command|a b/);
+  assert.doesNotMatch(render({ durationMs: 100 }), /uwork-live-process-text|a b|private-command/);
+});
+
+test("visible thoughts, prose, changes and failed calls break a tool run", () => {
+  const results = new Map([["bad", { isError: true }]]);
+  for (const toolName of ["edit", "write", "apply_patch"]) {
+    assert.equal(canGroupTool({ type: "toolCall", toolName }, results), false);
+  }
+  for (const type of ["thinking", "text"]) assert.equal(canGroupTool({ type }, results), false);
+  assert.equal(canGroupTool({ type: "toolCall", toolName: "bash", toolCallId: "bad" }, results), false);
+  assert.equal(canGroupTool({ type: "toolCall", toolName: "read" }, results), true);
+});
+
+test("finished history folds progress, while interrupted turns and search hits show it", () => {
+  const source = readFileSync(new URL("./ChatWindow.tsx", import.meta.url), "utf8");
+  const group = source.slice(source.indexOf("function formatProcessTime("), source.indexOf("function getFallbackTurnDurationMs")) +
+    source.slice(source.indexOf("function ProcessDetailsGroup("), source.indexOf("/** Whether this page"));
+  const js = ts.transpileModule(group, {
+    fileName: "group.tsx", compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const Details = new Function("React", "ProcessDisclosure",
+    "const { useState, useLayoutEffect, useRef } = React; const formatTurnDuration = String;" +
+    js + "\nreturn ProcessDetailsGroup;")(React, ({ open, children }) => open ? children : null);
+  const render = props => renderToStaticMarkup(React.createElement(Details, {
+    t: key => key, messageCount: 18, toolCallCount: 30, durationMs: 383000, ...props,
+  }, () => "生成预览，检查排版"));
+  assert.match(render({ hasThinking: true }), /aria-expanded="false".*uwork-turn-worked-icon.*思考了 6m 23s/);
+  assert.match(render({}), /uwork-turn-worked-icon.*用时 6m 23s/);
+  assert.doesNotMatch(render({}), /思考了/);
+  assert.doesNotMatch(render({}), /生成预览/);
+  assert.match(render({ defaultExpanded: true }), /生成预览/);
+  assert.match(render({ reveal: true }), /生成预览/);
+  assert.equal(render({ live: "正在检查排版" }), "正在检查排版");
+});
+
+test("live and expanded history keep prose between independent collapsed groups", async () => {
+  const source = readFileSync(new URL("./ChatWindow.tsx", import.meta.url), "utf8");
+  const steps = await jiti.import("@/lib/process-steps");
+  const { getFinalAnswerViews } = await jiti.import("@/lib/turn-views");
+  const helpers = source.slice(source.indexOf("function appendProcessRows("), source.indexOf("const StreamingReply =")) +
+    source.slice(source.indexOf("function renderProcessRows("), source.indexOf("const NOTICE_MIN_HEIGHT_PX"));
+  const js = ts.transpileModule(helpers, {
+    fileName: "process.tsx", compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const { appendProcessRows, renderProcessRows } = new Function("React", "Fragment", "LiveProcessGroup", "steps",
+    "const { canGroupTool, splitAssistantBlockMessage, processRuns, recoveredReads } = steps;\n" + js +
+    "\nreturn { appendProcessRows, renderProcessRows };")(React, React.Fragment, LiveProcessGroup, steps);
+  const text = text => ({ type: "text", text });
+  const thought = { type: "thinking", thinking: "hidden detail" };
+  const progress = [{ thought: true, render: () => "old reasoning" }];
+  const liveHtml = () => renderToStaticMarkup(React.createElement(React.Fragment, null,
+    ...renderProcessRows(progress, new Map(), undefined, true)));
+  assert.match(liveHtml(), /正在思考/);
+  for (const caption of ["设置太阳和月球", "验证小测验"]) {
+    progress.push({ tool: { toolCallId: caption, toolName: "bash", input: { displaySummary: caption } }, render: () => "raw command" });
+  }
+  assert.match(liveHtml(), /验证小测验/);
+  assert.doesNotMatch(liveHtml(), /正在思考|old reasoning|raw command|设置太阳和月球/);
+  progress.push({ render: () => "下一段进度" });
+  assert.match(liveHtml(), /已执行 2 条命令.*下一段进度/);
+  const read = id => ({ type: "toolCall", toolCallId: id, toolName: "read", input: { path: id } });
+  const message = { role: "assistant", content: [
+    text("先检查模板"), thought, read("a"), thought, read("b"),
+    text("已核对格式"), thought, read("c"), text("报告已完成"),
+  ] };
+  const { answer, process } = getFinalAnswerViews(new WeakMap(), message);
+  const results = new Map(["a", "b", "c"].map(id => [id, { content: [] }]));
+  assert.deepEqual(answer.content, [text("报告已完成")]);
+  for (const live of [true, false]) {
+    const rows = [];
+    const render = (part, offset) => React.createElement(MessageView, {
+      message: part, blockOffset: offset, processMode: "live", toolResults: results,
+    });
+    appendProcessRows(rows, live ? message : process, results, render, live);
+    const html = renderToStaticMarkup(React.createElement(I18nProvider, null,
+      ...renderProcessRows(rows, results, undefined, live), live ? null : render(answer, 0)));
+    assert.match(html, /先检查模板.*2 个文件.*已核对格式.*1 个文件.*报告已完成/s);
+    assert.equal(html.match(/报告已完成/g)?.length, 1);
+    assert.equal(html.match(/uwork-live-process-group/g)?.length, 2);
+    assert.doesNotMatch(html, /hidden detail|uwork-process-timeline/);
+  }
+});
+
+test("a folded step keeps its useful command description while the next thought streams", () => {
+  const tool = { type: "toolCall", toolName: "bash", toolCallId: "cmd-a", input: { displaySummary: "查看模板源码" } };
+  const html = renderToStaticMarkup(React.createElement(LiveProcessGroup,
+    { tools: [tool], results: new Map([["cmd-a", {}]]), active: true, current: true },
+    () => assert.fail("details should remain collapsed")));
+  assert.match(html, /aria-expanded="false".*uwork-shimmer-text.*查看模板源码/);
+});
+
+test("consecutive commands keep a fixed running label and count Codemode separately in first-use order", () => {
+  const tools = ["bash", "read", "codemode", "codemode"].map((toolName, i) => ({
+    type: "toolCall", toolName, toolCallId: String(i), input: { command: "raw-command" },
+  }));
+  const results = new Map(tools.map(tool => [tool.toolCallId, { content: [{ type: "text", text: "最新输出" }] }]));
+  const render = clocks => renderToStaticMarkup(React.createElement(LiveProcessGroup,
+    { tools, results, active: true, current: Boolean(clocks), clocks }, () => assert.fail("details mounted while closed")));
+  const running = render(new Map([["3", { startedAt: 10 }]]));
+  assert.match(running, /aria-expanded="false".*正在运行代码/);
+  assert.doesNotMatch(running, /raw-command|最新输出|uwork-live-process-text/);
+  assert.match(render(), />已执行 1 条命令，读取 1 个文件，运行代码 2 次/);
+  const onlyCode = renderToStaticMarkup(React.createElement(LiveProcessGroup, { tools: tools.slice(2), results }, () => null));
+  assert.match(onlyCode, />代码<.*>调用 2 次</);
+  assert.doesNotMatch(onlyCode, /Codemode|×2/);
+});
+
+test("a generated local image waits for file verification without a duplicate inline preview", () => {
+  const html = renderMessage({ role: "assistant", content: [{ type: "text", text: "![chart](chart.png)" }] }, {
+    cwd: "/work", writtenFiles: [{ filePath: "/work/chart.png" }], onOpenFile() {},
+  });
+  assert.match(html, /uwork-file-cards/);
+  assert.doesNotMatch(html, /<img |chart\.png\?type=read|>预览</);
+});
+
+test("running commands show a live clock and huge output starts bounded with a Show all control", (t) => {
+  const id = "call-command-process-opt";
+  const running = renderToStaticMarkup(React.createElement(I18nProvider, null,
+    React.createElement(CommandStatus, { label: "make", running: true, codemode: false, id, clock: { startedAt: performance.now() - 1500 } })));
+  assert.match(running, /正在执行命令/);
+  assert.match(running, /uwork-shimmer-text/);
+  assert.match(running, /\d+\.\ds/);
+  setToolCallExpanded(id, true);
+  t.after(() => setToolCallExpanded(id, false));
+  const huge = "x".repeat(25_000);
+  const finished = renderToStaticMarkup(React.createElement(I18nProvider, null,
+    React.createElement(CommandStatus, { label: "make", running: false, id, output: huge })));
+  assert.match(finished, /uwork-detail-more/);
+  assert.match(finished, /Show all/);
+  assert.ok(!finished.includes("x".repeat(20_001)));
+  assert.ok(finished.length < 22_000);
 });

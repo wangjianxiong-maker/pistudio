@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { SessionInfo } from "@/lib/types";
-import { sessionRowTitle } from "./SessionTree";
+import { sessionDisplayTitle } from "@/lib/session-display-title";
 import { BlocksIcon, FolderPlusIcon, MessageCirclePlusIcon, MessageIcon, SearchIcon } from "./SidebarIcons";
 import { formatShortRelativeTime } from "@/lib/i18n/format";
 import { useI18n } from "@/hooks/useI18n";
@@ -35,7 +35,7 @@ export function UWorkSearchDialog({
   onAddProject,
   onOpenPlugins,
 }: Props) {
-  const { locale } = useI18n();
+  const { locale, t } = useI18n();
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -61,7 +61,7 @@ export function UWorkSearchDialog({
     const matchedSessions: ResultItem[] = sessions
       .filter((s) => !s.parentSessionId && !archivedSessionIds.has(s.id))
       .map((s) => {
-        const title = sessionRowTitle(s);
+        const title = sessionDisplayTitle(s, t);
         const project = projectNames?.[s.cwd] || s.cwd.split(/[\\/]/).filter(Boolean).pop() || "";
         return {
           id: `session:${s.id}`,
@@ -83,7 +83,7 @@ export function UWorkSearchDialog({
       .slice(0, 30);
 
     return [...actions, ...matchedSessions];
-  }, [query, sessions, archivedSessionIds, projectNames, locale, onClose, onNewTask, onAddProject, onOpenPlugins]);
+  }, [query, sessions, archivedSessionIds, projectNames, locale, t, onClose, onNewTask, onAddProject, onOpenPlugins]);
 
   useEffect(() => {
     setActiveIndex(0);

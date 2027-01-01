@@ -83,6 +83,7 @@ function applyDelta(
         ...(current?.type === "thinking" ? current : {}),
         type: "thinking",
         thinking: event.content,
+        finished: true,
       }));
     case "toolcall_start":
       return updateContentBlock(state, event.contentIndex, (current) => {

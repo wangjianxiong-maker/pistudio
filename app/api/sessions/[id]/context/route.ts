@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { resolveSessionPath, openSessionForBrowsing, buildSessionContext } from "@/lib/session-reader";
+import { resolveSessionPath, openSessionForBrowsing, buildSessionContext, buildSessionContextAround } from "@/lib/session-reader";
 import { getLiveRpcSession } from "@/lib/rpc-manager";
 import { attachTranscriptNotices, readSessionTranscriptNotices } from "@/lib/transcript-notices-server";
 
@@ -18,6 +18,7 @@ export async function GET(
   const rawTail = Number(url.searchParams.get("tail"));
   const tail = Number.isFinite(rawTail) && rawTail > 0 ? Math.min(rawTail, 1000) : 50;
   const before = url.searchParams.get("before") ?? undefined;
+  const anchor = url.searchParams.get("anchor") ?? undefined;
 
   try {
     const liveRpc = getLiveRpcSession(id);
@@ -38,15 +39,23 @@ export async function GET(
       leafId: branchLeafId,
       models: liveRpc?.inner.modelRuntime,
     });
-    const context = attachTranscriptNotices(buildSessionContext(entries, before ?? branchLeafId, {
-      deferThinking,
-      deferToolResultImages,
-      tail,
-      excludeLeaf: Boolean(before),
-      sessionId: id,
-    }), transcriptNotices);
-
-    return NextResponse.json({ context, tail, before: before ?? null, leafId: branchLeafId });
+    const rawContext = anchor
+      ? buildSessionContextAround(entries, branchLeafId, anchor, {
+          deferThinking,
+          deferToolResultImages,
+          tail,
+          sessionId: id,
+        })
+      : buildSessionContext(entries, before ?? branchLeafId, {
+          deferThinking,
+          deferToolResultImages,
+          tail,
+          excludeLeaf: Boolean(before),
+          sessionId: id,
+        });
+    if (!rawContext) return NextResponse.json({ error: "Anchor not found on this branch", code: "anchor_not_found" }, { status: 404 });
+    const context = attachTranscriptNotices(rawContext, transcriptNotices);
+    return NextResponse.json({ context, tail, before: before ?? null, anchor: anchor ?? null, leafId: branchLeafId });
   } catch (error) {
     return NextResponse.json({ error: String(error) }, { status: 500 });
   }

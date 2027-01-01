@@ -1,0 +1,10 @@
+{
+  "name": "pistudio-cua-market",
+  "version": "0.1.48",
+  "type": "module",
+  "pi": {
+    "extensions": [
+      "./cua-turn.js"
+    ]
+  }
+}

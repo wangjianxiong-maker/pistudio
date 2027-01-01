@@ -14,6 +14,7 @@ import { QuickSettings } from "./AppearanceControls";
 import { UnitLoginOverlay } from "./UnitLoginOverlay";
 import type { UnitAccountStatus } from "./EnterpriseAccount";
 import { ChatWindow } from "./ChatWindow";
+import { MaterialsPanel } from "./MaterialsPanel";
 import { AutomationsPanel } from "./AutomationsPanel";
 import { PluginMarketPanel } from "./PluginMarketPanel";
 import { HeaderHelpMenu } from "./HeaderHelpMenu";
@@ -22,6 +23,9 @@ import { EMPTY_CHAT_TOOLBAR_STATE, type ChatToolbarFeed } from "@/lib/chat-toolb
 import { NewSessionContextBar, prefetchNewSessionContext, type NewSessionContextControl } from "./NewSessionContextBar";
 import { hasPrefetchedModels, prefetchModels } from "@/hooks/useSessionModels";
 import type { ChatScrollPosition } from "@/lib/chat-scroll-position";
+import { SessionOutput, SessionOutputButton } from "./SessionOutput";
+import { outputAutoOpen, type OutputSeen, type SessionOutputData } from "./session-output";
+import summaryStyles from "./SessionOutput.module.css";
 import { PlanDetail } from "./PlanPreview";
 import { FileViewer } from "./FileViewer";
 import { TabBar, type Tab } from "./TabBar";
@@ -36,11 +40,16 @@ import { ProjectTrustDialog, type ProjectTrustFailure } from "./ProjectTrustDial
 import { BranchNavigator, hasSessionBranches } from "./BranchNavigator";
 import { SystemPromptPanel } from "./SystemPromptPanel";
 import { ToolDefinitionsPanel } from "./ToolDefinitionsPanel";
+import { ContextInspector } from "./ContextInspector";
+import { PanelErrorBoundary } from "./PanelErrorBoundary";
+import { installClientDiagnostics } from "@/lib/client-diagnostics";
 import { HoverTooltip } from "./HoverTooltip";
 import { AgentMiniStrip } from "./AgentMiniStrip";
 import { AgentSessionPanel } from "./AgentSessionPanel";
 import { DebugPanel, DebugPanelBoundary } from "./DebugPanel";
 import { SessionChatPanel } from "./SessionChatPanel";
+import { BrowserPanel } from "./BrowserPanel";
+import { closeBrowser, openBrowserManually, useBrowserPanels } from "@/lib/browser-panel-client";
 import { QuickSessionOverlay, QuickSessionPage, QUICK_CWD } from "./QuickSessionOverlay";
 import { TerminalPanel } from "./TerminalPanel";
 import { newTerminalTab, nextTerminalNumber, restoreTerminalTabs, terminalTabLabel, TERMINAL_TABS_KEY, type TerminalTab } from "./terminal-tab-state";
@@ -112,6 +121,7 @@ import type { FileLinkTarget } from "@/lib/file-links";
 import { PRESET_READ_ONLY } from "@/lib/tool-presets";
 import { createSideChat, deleteFamilyMember } from "@/lib/side-chat-client";
 import { sideChatHit } from "@/lib/session-search-hit";
+import { sessionDisplayTitle } from "@/lib/session-display-title";
 import { getAgentStripMembers, getAgentsBadge, getSessionFamily, isHiddenRelation, sideChatTitle } from "@/lib/session-family";
 import { getLastSettingsSection, settingsSectionRequiresProject, type SettingsSection } from "@/lib/settings-navigation";
 import { focusIfLost } from "@/lib/stacked-dialog";
@@ -144,6 +154,7 @@ const subscribeNowhere = () => () => {};
 const subscribeToNothing = () => () => {};
 
 export function AppShell() {
+  useEffect(() => installClientDiagnostics(), []);
   const searchParams = useSearchParams();
   return searchParams.get("quick") === "1" ? <QuickSessionPage /> : <Workspace />;
 }
@@ -335,8 +346,10 @@ function Workspace() {
   }, []);
   const [explorerRefreshKey, setExplorerRefreshKey] = useState(0);
   const [settingsSection, setSettingsSection] = useState<SettingsSection | null>(null);
-  const [automationsViewOpen, setAutomationsViewOpen] = useState(false);
-  const [pluginMarketViewOpen, setPluginMarketViewOpen] = useState(false);
+  const [workspaceView, setWorkspaceView] = useState<"materials" | "automations" | "plugins" | null>(null);
+  const automationsViewOpen = workspaceView === "automations";
+  const pluginMarketViewOpen = workspaceView === "plugins";
+  const materialsOpen = workspaceView === "materials";
   const [unitAccountStatus, setUnitAccountStatus] = useState<UnitAccountStatus | null>(null);
   const [unitLoginOpen, setUnitLoginOpen] = useState(false);
   const refreshUnitAccount = useCallback(async () => {
@@ -381,7 +394,7 @@ function Workspace() {
     if (!rightPanelOpen) setSidebarAlongside(false);
   }, [rightPanelOpen]);
   const [rightPanelExpanded, setRightPanelExpanded] = useState(false);
-  const hideRightPanelForView = automationsViewOpen || pluginMarketViewOpen;
+  const hideRightPanelForView = workspaceView !== null;
   const effectiveRightPanelOpen = rightPanelOpen && !hideRightPanelForView;
   const rightPanelFullWidth = effectiveRightPanelOpen && rightPanelExpanded && !isMobile;
   useEffect(() => {
@@ -473,10 +486,37 @@ function Workspace() {
   }, [drawerRef, lastDrawer, effectiveRightPanelOpen, rightPanelFullWidth]);
   const reclampSidebarWidth = sidebarResizer.reclampWidth;
   const reclampRightPanelWidth = rightPanelResizer.reclampWidth;
+  // A viewport resize can turn an already closed split into an offscreen
+  // drawer. Apply its new geometry before paint without animating a close.
+  const workspaceRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const workspace = workspaceRef.current;
+    if (!workspace) return;
+    let width = window.innerWidth;
+    let frame = 0;
+    const restoreMotion = () => workspace.style.removeProperty("--panel-motion");
+    const onResize = () => {
+      if (width === window.innerWidth) return;
+      width = window.innerWidth;
+      workspace.style.setProperty("--panel-motion", "0s");
+      cancelAnimationFrame(frame);
+      // Keep transitions off through the paint that applies the breakpoint.
+      frame = requestAnimationFrame(() => {
+        frame = requestAnimationFrame(restoreMotion);
+      });
+    };
+    window.addEventListener("resize", onResize, true);
+    return () => {
+      window.removeEventListener("resize", onResize, true);
+      cancelAnimationFrame(frame);
+      restoreMotion();
+    };
+  }, []);
+
   // On mobile the sidebar is an overlay drawer; hide it by default so the chat
   // is visible on load. Runs once the breakpoint resolves after hydration.
   // Mobile drawer actions must not change the remembered desktop preference.
-  useEffect(() => {
+  useLayoutEffect(() => {
     setSidebarOpen(sidebarOpenAtBreakpoint(isMobile, desktopSidebarOpenRef.current));
   }, [isMobile]);
   useEffect(() => {
@@ -557,28 +597,21 @@ function Workspace() {
   }, []);
 
   // Single active panel — only one dropdown open at a time
-  const [activeTopPanel, setActiveTopPanel] = useState<"agents" | "branches" | "system" | "tools" | "session" | "debug" | null>(null);
+  const [activeTopPanel, setActiveTopPanel] = useState<"agents" | "branches" | "system" | "tools" | "session" | "context" | "debug" | null>(null);
   const [topPanelPos, setTopPanelPos] = useState<{ top: number; left: number; width: number } | null>(null);
+  const [outputSessionId, setOutputSessionId] = useState<string | null>(null);
+  // Opening the file pane starts with the full chat width available. The
+  // summary can still be toggled manually while the pane stays open.
+  useLayoutEffect(() => {
+    if (effectiveRightPanelOpen) setOutputSessionId(null);
+  }, [effectiveRightPanelOpen, selectedSession?.id]);
+  const outputSeenRef = useRef<{ sessionId: string; seen: OutputSeen; lastRunningAt: number } | null>(null);
+  const outputVisible = !isMobile && !hideRightPanelForView &&
+    !!selectedSession && outputSessionId === selectedSession.id;
   const [headerMoreMenuOpen, setHeaderMoreMenuOpen] = useState(false);
   const headerMoreMenuRef = useRef<HTMLDivElement>(null);
-  const [openTargetMenuOpen, setOpenTargetMenuOpen] = useState(false);
-  const openTargetMenuRef = useRef<HTMLDivElement>(null);
-  const [selectedOpenTarget, setSelectedOpenTarget] = useState<"explorer" | "terminal">(() => {
-    if (typeof window === "undefined") return "explorer";
-    return window.localStorage.getItem("pistudio-open-target") === "terminal" ? "terminal" : "explorer";
-  });
   const [explorerAvailable, setExplorerAvailable] = useState(false);
   const [clientOs, setClientOs] = useState<"mac" | "windows" | "linux">("mac");
-
-  useEffect(() => {
-    const onDocDown = (e: MouseEvent) => {
-      if (openTargetMenuRef.current && !openTargetMenuRef.current.contains(e.target as Node)) {
-        setOpenTargetMenuOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", onDocDown);
-    return () => document.removeEventListener("mousedown", onDocDown);
-  }, []);
 
   useEffect(() => {
     const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
@@ -609,6 +642,13 @@ function Workspace() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ cwd }),
     }).catch(() => {});
+  }, []);
+
+  const askAgentFromDiagnostic = useCallback((diagnostic: string) => {
+    const input = chatInputRef.current;
+    if (!input) return;
+    input.setText(diagnostic);
+    input.focus();
   }, []);
 
   useEffect(() => {
@@ -649,7 +689,7 @@ function Workspace() {
   }, [rightPanelFullWidth]);
 
   const toggleTopPanel = useCallback((
-    panel: "agents" | "branches" | "system" | "tools" | "session" | "debug",
+    panel: "agents" | "branches" | "system" | "tools" | "session" | "context" | "debug",
     keepMobileToolbarOpen = false,
   ) => {
     if (isMobile) setSidebarOpen(false);
@@ -729,6 +769,22 @@ function Workspace() {
       setPanelError(current => current?.controller === controller ? null : current);
     }, { once: true });
   }, []);
+  const openBuiltinBrowser = useCallback(async () => {
+    const session = selectedSessionRef.current;
+    if (!session) return;
+    const controller = new AbortController();
+    try {
+      await openBrowserManually(session.id);
+      setActiveFileTabId(`browser:${session.id}`);
+      setRightPanelOpen(true);
+      setSidebarAlongside(false);
+      setRightPanelExpanded(false);
+      if (isMobile) setSidebarOpen(false);
+    } catch (error) {
+      reportPanelError(controller, error, () => void openBuiltinBrowser());
+    }
+  }, [isMobile, reportPanelError]);
+
   const hidePanel = useCallback(() => {
     pendingPanelConnect.current?.abort();
     pendingFileOpen.current?.abort();
@@ -833,6 +889,19 @@ function Workspace() {
   const fileWorkspaceGenerationRef = useRef(0);
   const [terminalTabs, setTerminalTabs] = useState<TerminalTab[]>([]);
   const rightPanelOwner = selectedSession?.id ?? `new:${newSessionDraftId}`;
+  const browserPanels = useBrowserPanels();
+  const browserPanel = browserPanels.find(panel => panel.session === selectedSession?.id);
+  const browserTabId = browserPanel && "browser:" + browserPanel.session;
+  const lastBrowser = useRef(new WeakSet<object>());
+  useEffect(() => {
+    if (!browserPanel || !browserTabId || lastBrowser.current.has(browserPanel)) return;
+    lastBrowser.current.add(browserPanel);
+    setActiveFileTabId(browserTabId);
+    setRightPanelOpen(true);
+    setSidebarAlongside(false);
+    setRightPanelExpanded(false);
+    if (isMobile) setSidebarOpen(false);
+  }, [browserPanel, browserTabId, isMobile]);
   const [pendingProjectFiles, setPendingProjectFiles] = useState<string | null>(null);
   const deletedPanel = useRef<string | null>(null);
 
@@ -943,7 +1012,8 @@ function Workspace() {
       && activeNewSessionDraftKeyRef.current?.startsWith(`new:${pendingNew.draftId}:`)
     ) {
       pendingNewSessionPlugin.current = null;
-      openSidePanePluginRef.current?.(pendingNew.plugin);
+      if (pendingNew.plugin.hasUi) openSidePanePluginRef.current?.(pendingNew.plugin);
+      else input.addPluginToken(pendingNew.plugin);
     }
   }, [connectPanel]);
   const selectComposerApp = useCallback((server: string) => {
@@ -1095,6 +1165,7 @@ function Workspace() {
         kind: file ? undefined : "extension" as const,
       };
     }),
+    ...(browserTabId ? [{ id: browserTabId, label: "浏览器", filePath: "浏览器", kind: "extension" as const }] : []),
     ...pluginTabs.map((plugin) => ({
       id: `${RIGHT_PANEL_PLUGIN_TAB_PREFIX}${plugin.id}`,
       label: plugin.displayName,
@@ -1322,12 +1393,12 @@ function Workspace() {
   const handleInsertSessionReference = useCallback((session: SessionInfo) => {
     chatInputRef.current?.addSessionReference({
       id: session.id,
-      title: session.name || session.firstMessage || session.id,
+      title: sessionDisplayTitle(session, translate),
       cwd: session.cwd,
       modified: session.modified,
     });
     if (isMobile) setSidebarOpen(false);
-  }, [isMobile]);
+  }, [isMobile, translate]);
 
   // A quoted session's title in the transcript opens it here, as its sidebar
   // row does: the sidebar holds the list and the pick rules (side chats).
@@ -1626,8 +1697,7 @@ function Workspace() {
   }, [activeCwd, invalidateWorkspaceRestore, newSessionCwd, selectedSession, restoreWorkspaceContext]);
 
   const handleSelectSession = useCallback((session: SessionInfo, isRestore = false, entryId?: string, blockIndex?: number, options?: SelectSessionOptions) => {
-    setAutomationsViewOpen(false);
-    setPluginMarketViewOpen(false);
+    setWorkspaceView(null);
     pendingNewSessionPlugin.current = null;
     // A sidebar pick still waiting for its view yields to this one.
     noteSessionNavigation(session.id);
@@ -1679,8 +1749,7 @@ function Workspace() {
   }, [activeCwd, invalidateWorkspaceRestore, isMobile, newSessionCwd, selectedSession]);
 
   const handleNewSession = useCallback((sessionId: string, cwd: string, projectKey?: string | null, options?: NewSessionOptions) => {
-    setAutomationsViewOpen(false);
-    setPluginMarketViewOpen(false);
+    setWorkspaceView(null);
     noteSessionNavigation();
     invalidateWorkspaceRestore();
     const draftKey = `new:${sessionId}:${cwd}`;
@@ -1961,6 +2030,7 @@ function Workspace() {
     // and only fall back to the empty composer when the user is still on
     // the deleted session at the moment removal completes.
     deletedPanel.current = sessionId;
+    closeBrowser(sessionId);
     parkedPanels.current.delete(sessionId);
     fileWorkspaceStatesRef.current.delete(sessionId);
     for (const index of [activeDiagrams.current, lastPanelOpen.current]) {
@@ -2080,6 +2150,7 @@ function Workspace() {
     if (isMobile) setSidebarOpen(false);
   }, [isMobile, requestPluginOpen]);
 
+
   // The explorer moved, renamed or deleted an entry: open tabs of it (or of
   // anything below a folder) follow it or close, parked workspaces included.
   const handleFileEntryMoved = useCallback((from: string, to: string) => {
@@ -2132,6 +2203,26 @@ function Workspace() {
   const handleOpenLinkedFile = useCallback((filePath: string, target?: FileLinkTarget) => {
     handleOpenFile(filePath, getFileName(filePath), { sourceSessionId: selectedSession?.id ?? null, target });
   }, [handleOpenFile, selectedSession?.id]);
+
+  // A new plan or answer document can open beside the conversation.
+  // Summary visibility belongs exclusively to the toolbar toggle.
+  // The first read of a session is its baseline: old history never pops open.
+  const handleSessionOutput = useCallback((id: string, data: SessionOutputData) => {
+    if (id !== selectedSessionRef.current?.id) return;
+    const entry = outputSeenRef.current?.sessionId === id ? outputSeenRef.current : null;
+    const previous = entry?.seen ?? null;
+    const next = outputAutoOpen(previous, data);
+    const running = runningSessionIds.has(id);
+    const lastRunningAt = running ? Date.now() : (entry?.lastRunningAt ?? 0);
+    outputSeenRef.current = { sessionId: id, seen: next.seen, lastRunningAt };
+    // Only a conversation that is running (or just finished: its last messages
+    // land a moment after the stop) pops the panel and document open; browsing
+    // an idle session or switching branches must not.
+    const active = running || Date.now() - lastRunningAt < 60_000;
+    if (!previous || !active || isMobile) return;
+    if (next.plan) handleOpenPlanDetail(next.plan);
+    else if (next.file) handleOpenLinkedFile(next.file);
+  }, [handleOpenLinkedFile, handleOpenPlanDetail, isMobile, runningSessionIds]);
 
   const handleOpenTerminal = useCallback((cwd: string) => {
     const existing = terminalTabs.find((tab) => tab.cwd === cwd);
@@ -2197,8 +2288,7 @@ function Workspace() {
   // parent opens with the side chat's tab, as the Agents switcher's tab button
   // shows it.
   const handleSelectSideChat = useCallback((session: SessionInfo) => {
-    setAutomationsViewOpen(false);
-    setPluginMarketViewOpen(false);
+    setWorkspaceView(null);
     const target = sideChatHit(session, sessionCatalog, translate("agentSwitcher.sideChat"));
     const parent = target ? sessionCatalog.find((item) => item.id === target.parentSessionId) : undefined;
     // The search can read a list newer than this page's, which the running poll
@@ -2291,10 +2381,8 @@ function Workspace() {
       setActiveFileTabId((current) => current === tabId ? next : current);
       if (!next && activeFileTabId !== RIGHT_PANEL_NEW_TAB_ID) hidePanel();
     };
-    if (tabId === OPENING_PANEL_TAB_ID) {
-      pendingPanelConnect.current?.abort();
-      pendingFileOpen.current?.abort();
-      setOpeningPanel(null);
+    if (tabId.startsWith("browser:")) {
+      closeBrowser(tabId.slice("browser:".length));
       finishClose();
       return;
     }
@@ -2473,8 +2561,7 @@ function Workspace() {
       }}
       onBrowsePluginMarket={() => {
         setRightPanelExpanded(false);
-        setAutomationsViewOpen(false);
-        setPluginMarketViewOpen(true);
+        setWorkspaceView("plugins");
       }}
     />
   ) : null;
@@ -2729,12 +2816,23 @@ function Workspace() {
       }
       const commands = plugin.resources?.commands ?? [];
       const skills = plugin.resources?.skills ?? [];
+      if (plugin.id === "computer-use" || plugin.id === "browser-use") {
+        // Creating the default directory is asynchronous. Deliver the selection
+        // only when the composer for that new draft has mounted.
+        pendingNewSessionPlugin.current = {
+          plugin: { ...plugin, displayName: plugin.displayName || plugin.name,
+            description: plugin.description || "", hasUi: false, skills, commands, mcpServers: [] },
+          draftId: null,
+        };
+        if (!sidebarControlRef.current?.startNewSession()) pendingNewSessionPlugin.current = null;
+        return;
+      }
       const prompt = commands.length > 0
         ? `/${commands[0]} `
         : skills.length > 0
           ? `/skill:${skills[0]} `
           : `请使用插件「${plugin.displayName || plugin.name}」协助我完成任务，先介绍可用能力并询问我的需求。`;
-      setPluginMarketViewOpen(false);
+      setWorkspaceView(null);
       sidebarControlRef.current?.startNewSession();
       window.setTimeout(() => {
         chatInputRef.current?.setText(prompt);
@@ -2745,15 +2843,15 @@ function Workspace() {
     }
   }, [projectTrustCwd, handleOpenSidePanePlugin]);
   const activeCwdName = activeCwd ? getFileName(activeCwd) || activeCwd : null;
+  const selectedTitle = selectedSession ? sessionDisplayTitle(selectedSession, translate) : null;
   const pageTitleSuffix = settingsSection
     ? "设置"
+    : materialsOpen ? "资料空间"
     : pluginMarketViewOpen
       ? "插件市场"
       : automationsViewOpen
         ? "定时任务"
-        : selectedSession
-          ? (selectedSession.name?.trim() || selectedSession.firstMessage || activeCwdName)
-          : null;
+        : selectedTitle;
   const windowTitle = pageTitleSuffix ? `PiStudio - ${pageTitleSuffix}` : "PiStudio";
 
   useEffect(() => {
@@ -2799,15 +2897,18 @@ function Workspace() {
         hiddenFinishedSessionIds={hiddenFinishedSessionIds}
         onRunningSessionIdsChange={handleRunningSessionIdsChange}
         onSessionsChange={handleSessionsChange}
+        materialsActive={materialsOpen}
+        onOpenMaterials={() => {
+          setWorkspaceView("materials");
+          if (isMobile) setSidebarOpen(false);
+        }}
         onOpenPlugins={() => {
-          setAutomationsViewOpen(false);
-          setPluginMarketViewOpen(true);
+          setWorkspaceView("plugins");
           if (isMobile) setSidebarOpen(false);
         }}
         pluginsActive={pluginMarketViewOpen}
         onOpenAutomations={() => {
-          setPluginMarketViewOpen(false);
-          setAutomationsViewOpen(true);
+          setWorkspaceView("automations");
           if (isMobile) setSidebarOpen(false);
         }}
         automationsActive={automationsViewOpen}
@@ -3408,7 +3509,7 @@ function Workspace() {
   */
 
   const renderMainFileToggle = (mobile: boolean) => {
-    if (!mobile) return null;
+    if (!mobile || hideRightPanelForView) return null;
     const covered = mobile && isNarrowMobile && mobileToolbarMoreOpen;
     return (
       <button
@@ -3440,6 +3541,7 @@ function Workspace() {
   return (
     <OpenSessionContext.Provider value={openSessionInPage}>
     <div
+      ref={workspaceRef}
       className="app-shell-root"
       style={{
         display: "flex",
@@ -3475,7 +3577,7 @@ function Workspace() {
         className={`sidebar-container${sidebarOpen ? " sidebar-open" : " sidebar-closed"}${mobileSidebarReady ? "" : " sidebar-mobile-pending"}${sidebarResizer.isResizing ? " sidebar-resizing" : ""}`}
         style={{
           ...(mobileSidebarReady ? { "--sidebar-width": `${sidebarResizer.width}px` } : {}),
-          background: "rgb(251, 250, 252)",
+          background: "var(--workspace-shell-bg)",
           display: "flex",
           flexDirection: "column",
           flexShrink: 0,
@@ -3503,13 +3605,13 @@ function Workspace() {
       {/* Right workspace stage: chat card + optional right preview card */}
       <div
         className={`workspace-stage${sidebarOpen ? "" : " workspace-stage-sidebar-closed"}`}
-        style={{ flex: 1, display: "flex", minWidth: 0, minHeight: 0, overflow: "hidden", background: "rgb(255, 255, 255)" }}
+        style={{ flex: 1, display: "flex", minWidth: 0, minHeight: 0, overflow: "hidden" }}
       >
       {/* Center: chat */}
       <div
         inert={rightPanelFullWidth}
         className="workspace-chat-frame"
-        style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden", minWidth: 0, background: "rgb(255, 255, 255)" }}
+        style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden", minWidth: 0 }}
       >
         {/* Top bar: UWork-style title + more (...) menu + collapsed sidebar controls */}
         <div ref={topBarRef} className="workspace-top-bar" style={{ flexShrink: 0, background: "transparent" }}>
@@ -3621,7 +3723,7 @@ function Workspace() {
           {!isMobile && (
             <div className="uwork-header-main">
               <div className="uwork-header-title-wrap">
-                {!automationsViewOpen && !pluginMarketViewOpen && selectedSession && (
+                {!hideRightPanelForView && selectedSession && (
                   <>
                     {activeCwd && (
                       <button
@@ -3647,13 +3749,13 @@ function Workspace() {
                       </button>
                     )}
                     <span className="uwork-header-title">
-                      {selectedSession.name || selectedSession.firstMessage || ""}
+                      {selectedTitle}
                     </span>
                     <div ref={headerMoreMenuRef} className="uwork-header-more-wrap">
                       <button
                         type="button"
                         className={`uwork-icon-btn uwork-header-icon-btn${headerMoreMenuOpen ? " is-active" : ""}`}
-                        onClick={() => setHeaderMoreMenuOpen((open) => !open)}
+                        onClick={() => { setActiveTopPanel(null); setHeaderMoreMenuOpen((open) => !open); }}
                         title={moreControlsLabel}
                         aria-label={moreControlsLabel}
                         aria-haspopup="menu"
@@ -3738,6 +3840,56 @@ function Workspace() {
                                 <span>打开终端</span>
                               </button>
                             )}
+                            {activeCwd && (
+                              <>
+                                {selectedSession && (
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    className="uwork-header-more-item"
+                                    onClick={() => {
+                                      setHeaderMoreMenuOpen(false);
+                                      void openBuiltinBrowser();
+                                    }}
+                                  >
+                                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                      <circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3c2.5 2.5 3.8 5.5 3.8 9S14.5 19.5 12 21M12 3c-2.5 2.5-3.8 5.5-3.8 9S9.5 19.5 12 21" />
+                                    </svg>
+                                    <span>内置浏览器</span>
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  className="uwork-header-more-item"
+                                  onClick={() => {
+                                    setHeaderMoreMenuOpen(false);
+                                    setActiveTopPanel("context");
+                                  }}
+                                >
+                                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                    <path d="M4 6h16M4 12h16M4 18h16" /><circle cx="8" cy="6" r="2" fill="var(--bg-panel)" /><circle cx="15" cy="12" r="2" fill="var(--bg-panel)" /><circle cx="10" cy="18" r="2" fill="var(--bg-panel)" />
+                                  </svg>
+                                  <span>检查生效配置</span>
+                                </button>
+                                {showChat && (
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    className="uwork-header-more-item"
+                                    onClick={() => {
+                                      setHeaderMoreMenuOpen(false);
+                                      setActiveTopPanel("debug");
+                                    }}
+                                  >
+                                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                      <circle cx="12" cy="12" r="9" /><path d="M12 8v4M12 16h.01" />
+                                    </svg>
+                                    <span>页面诊断</span>
+                                  </button>
+                                )}
+                              </>
+                            )}
                             {renderProjectTrustWarning(false)}
                             {/* Desktop chat toolbar actions are removed from the home layout. */}
                             {/* renderDebugButton(false) */}
@@ -3749,121 +3901,21 @@ function Workspace() {
                 )}
               </div>
               <div className="uwork-header-right">
-                <button type="button" className="uwork-icon-btn uwork-header-icon-btn quick-launch" title="临时会话 (⌥ Space)" aria-label="临时会话" onClick={() => setQuickSessionVisible(v => !v)}>
-                  <MessageCirclePlusIcon />
-                </button>
-                {!automationsViewOpen && !pluginMarketViewOpen && selectedSession && activeCwd && (() => {
-                  const effectiveTarget = selectedOpenTarget === "explorer" && !explorerAvailable ? "terminal" : selectedOpenTarget;
-                  const osShortName = clientOs === "mac" ? "Finder" : clientOs === "windows" ? "资源管理器" : "文件管理器";
-                  const renderOsFileManagerIcon = (size = 16) => {
-                    if (clientOs === "mac") {
-                      // Classic macOS Finder face icon (matching iWork header)
-                      return (
-                        <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" style={{ flexShrink: 0 }}>
-                          <rect x="2" y="2" width="20" height="20" rx="5" fill="#1d9bf0" />
-                          <path d="M12.5 2H17a5 5 0 0 1 5 5v10a5 5 0 0 1-5 5h-4.5c-1.8-4.5-1.8-13.5 0-20Z" fill="#e8f4fd" />
-                          <circle cx="8.5" cy="9.5" r="1.15" fill="#111827" />
-                          <circle cx="15.5" cy="9.5" r="1.15" fill="#111827" />
-                          <path d="M12.5 7.5c-.7 2-.9 3.6-.5 4.8h1.5" fill="none" stroke="#1d4ed8" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" />
-                          <path d="M8 15c1.3 1.4 2.7 2 4 2s2.7-.6 4-2" fill="none" stroke="#111827" strokeWidth="1.35" strokeLinecap="round" />
-                        </svg>
-                      );
-                    }
-                    if (clientOs === "windows") {
-                      return (
-                        <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" style={{ flexShrink: 0 }}>
-                          <path d="M3 6.5A2.5 2.5 0 0 1 5.5 4H10l2 2.5h6.5A2.5 2.5 0 0 1 21 9v8.5a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5v-11Z" fill="#f5b942" />
-                          <path d="M3 10h18v7.5a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5V10Z" fill="#fcd367" />
-                        </svg>
-                      );
-                    }
-                    return <FolderOpenIcon size={size} />;
-                  };
-                  const renderTerminalAppIcon = (size = 16) => (
-                    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" style={{ flexShrink: 0 }}>
-                      <rect x="2" y="2" width="20" height="20" rx="5" fill="#1f2937" />
-                      <path d="m7 9 3.5 3L7 15" fill="none" stroke="#f9fafb" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-                      <line x1="12.5" y1="15" x2="17" y2="15" stroke="#f9fafb" strokeWidth="1.8" strokeLinecap="round" />
-                    </svg>
-                  );
-                  const openWith = (target: "explorer" | "terminal") => {
-                    setSelectedOpenTarget(target);
-                    try { window.localStorage.setItem("pistudio-open-target", target); } catch {}
-                    setOpenTargetMenuOpen(false);
-                    if (target === "explorer") handleOpenInExplorer(activeCwd);
-                    else handleOpenTerminal(activeCwd);
-                  };
-                  return (
-                    <div ref={openTargetMenuRef} className="uwork-open-target-wrap">
-                      <div className="uwork-open-target-group">
-                        <button
-                          type="button"
-                          className="uwork-open-target-main"
-                          title={effectiveTarget === "explorer" ? fileManagerLabel : "打开终端"}
-                          aria-label={effectiveTarget === "explorer" ? fileManagerLabel : "打开终端"}
-                          onClick={() => openWith(effectiveTarget)}
-                        >
-                          {effectiveTarget === "explorer" ? renderOsFileManagerIcon(16) : renderTerminalAppIcon(16)}
-                        </button>
-                        <span className="uwork-open-target-sep" aria-hidden="true" />
-                        <button
-                          type="button"
-                          className="uwork-open-target-chevron"
-                          title="选择打开方式"
-                          aria-label="选择打开方式"
-                          aria-haspopup="menu"
-                          aria-expanded={openTargetMenuOpen}
-                          onClick={() => setOpenTargetMenuOpen((v) => !v)}
-                        >
-                          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                            <polyline points="6 9 12 15 18 9" />
-                          </svg>
-                        </button>
-                      </div>
-                      {openTargetMenuOpen && (
-                        <div className="uwork-open-target-menu motion-open-down" role="menu">
-                          {explorerAvailable && (
-                            <button
-                              type="button"
-                              role="menuitemradio"
-                              aria-checked={effectiveTarget === "explorer"}
-                              className={`uwork-open-target-option${effectiveTarget === "explorer" ? " is-selected" : ""}`}
-                              onClick={() => openWith("explorer")}
-                            >
-                              {renderOsFileManagerIcon(16)}
-                              <span>{osShortName}</span>
-                              {effectiveTarget === "explorer" && <span className="uwork-open-target-check">✓</span>}
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            role="menuitemradio"
-                            aria-checked={effectiveTarget === "terminal"}
-                            className={`uwork-open-target-option${effectiveTarget === "terminal" ? " is-selected" : ""}`}
-                            onClick={() => openWith("terminal")}
-                          >
-                            {renderTerminalAppIcon(16)}
-                            <span>终端</span>
-                            {effectiveTarget === "terminal" && <span className="uwork-open-target-check">✓</span>}
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })()}
+                {!hideRightPanelForView && selectedSession && (
+                  <SessionOutputButton open={outputVisible}
+                    onToggle={() => setOutputSessionId(outputVisible ? null : selectedSession.id)} />
+                )}
                 {showHomeHelp && <HeaderHelpMenu
                   onOpenPluginMarket={() => {
                     setRightPanelExpanded(false);
-                    setAutomationsViewOpen(false);
-                    setPluginMarketViewOpen(true);
+                    setWorkspaceView("plugins");
                   }}
                   onOpenAutomations={() => {
                     setRightPanelExpanded(false);
-                    setPluginMarketViewOpen(false);
-                    setAutomationsViewOpen(true);
+                    setWorkspaceView("automations");
                   }}
                 />}
-                {!rightPanelOpen && (
+                {!hideRightPanelForView && !rightPanelOpen && (
                   <button
                     type="button"
                     className="uwork-icon-btn uwork-header-icon-btn uwork-web-file-toggle"
@@ -3937,6 +3989,7 @@ function Workspace() {
                   loading={systemInfoLoading}
                   tools={systemTools}
                   translate={translate}
+                  onOpenContext={() => setActiveTopPanel("context")}
                 />
               )}
               {activeTopPanel === "session" && (
@@ -4133,6 +4186,15 @@ function Workspace() {
                   )}
                 </div>
               )}
+              {activeTopPanel === "context" && (
+                <PanelErrorBoundary area="context-inspector" label="生效配置">
+                  <ContextInspector
+                    cwd={selectedSession?.cwd ?? newSessionCwd ?? activeCwd}
+                    sessionId={selectedSession?.id}
+                    onClose={() => setActiveTopPanel(null)}
+                  />
+                </PanelErrorBoundary>
+              )}
               {activeTopPanel === "debug" && (
                 <DebugPanelBoundary fallback={translate("debug.failed")}>
                   <DebugPanel
@@ -4150,10 +4212,19 @@ function Workspace() {
         {isMobile && renderProjectTrustWarning(true)}
         </div>
 
-        {/* Chat content, Automations view, or Plugin Market view */}
-        <div style={{ flex: 1, overflow: "hidden", position: "relative" }}>
-          {pluginMarketViewOpen ? (
+        {/* A workspace page replaces the chat without losing its session. */}
+        <div className={!isMobile && !hideRightPanelForView && selectedSession ? summaryStyles.layout : undefined}
+          data-preview-open={effectiveRightPanelOpen} style={{ display: "flex", flex: 1, minHeight: 0, minWidth: 0 }}>
+          <div style={{ flex: 1, minWidth: 0, overflow: "hidden", position: "relative" }}>
+          {materialsOpen ? (
+            <MaterialsPanel
+              catalogVersion={`${refreshKey}:${sessionCatalog.length}:${sessionCatalog[0]?.modified}:${runningSessionIds.size}`}
+              onNewTask={() => sidebarControlRef.current?.startNewSession()}
+              onSource={openSessionInPage}
+            />
+          ) : pluginMarketViewOpen ? (
             <PluginMarketPanel
+              onSelectComposerPlugin={openClaudePluginById}
               cwd={projectTrustCwd}
               projects={(sidebarNewSessionContext?.projects ?? []).map((p) => ({
                 cwd: p.root,
@@ -4161,7 +4232,7 @@ function Workspace() {
               }))}
               onOpenNativePlugins={() => openSettingsSection("plugins")}
               onOpenUiPlugin={(plugin) => {
-                setPluginMarketViewOpen(false);
+                setWorkspaceView(null);
                 // Open the panel at once: the task starts and the plugin connects behind this.
                 beginPanelOpening({ label: plugin.displayName, icon: plugin.icon });
                 setSidebarAlongside(false);
@@ -4175,7 +4246,7 @@ function Workspace() {
                 control.startNewSession();
               }}
               onCreatePluginByChat={(prompt) => {
-                setPluginMarketViewOpen(false);
+                setWorkspaceView(null);
                 sidebarControlRef.current?.startNewSession();
                 window.setTimeout(() => {
                   chatInputRef.current?.setText(prompt);
@@ -4191,7 +4262,7 @@ function Workspace() {
               }))}
               onSessionsMutated={() => setRefreshKey((k) => k + 1)}
               onOpenSession={(sessionId) => {
-                setAutomationsViewOpen(false);
+                setWorkspaceView(null);
                 setRefreshKey((k) => k + 1);
                 if (!openSessionInPage(sessionId)) {
                   window.setTimeout(() => {
@@ -4201,6 +4272,7 @@ function Workspace() {
               }}
             />
           ) : (showChat && (selectedSession !== null || homeDataReady)) || showHomePlaceholder ? (
+            <PanelErrorBoundary area="chat" label="对话" sessionId={selectedSession?.id} resetKey={sessionKey}>
             <ChatWindow
               key={sessionKey}
               session={selectedSession}
@@ -4256,6 +4328,7 @@ function Workspace() {
               unlockAudio={unlockAudio}
               holdAudio={holdAudio}
             />
+            </PanelErrorBoundary>
           ) : initialCwdStatus === "validating" || (showChat && selectedSession === null && !homeDataReady) ? (
             <div aria-hidden="true" style={{ height: "100%" }} />
           ) : initialCwdStatus === "error" ? (
@@ -4299,6 +4372,14 @@ function Workspace() {
               </button>
             </div>
           ) : null}
+          </div>
+          {!isMobile && !hideRightPanelForView && selectedSession && (
+            <SessionOutput open={outputVisible} key={selectedSession.id} id={selectedSession.id} cwd={selectedSession.cwd}
+              leaf={branchActiveLeafId} running={runningSessionIds.has(selectedSession.id)}
+              onPlan={handleOpenPlanDetail}
+              onFile={handleOpenLinkedFile}
+              onOutput={handleSessionOutput} />
+          )}
         </div>
       </div>
 
@@ -4542,6 +4623,8 @@ function Workspace() {
             tabs is instant and preserves iframe state; inactive tabs disable file watches
             and global selection/keyboard listeners. */}
         <div style={{ flex: 1, minHeight: 0, overflow: "hidden", paddingBottom: "env(safe-area-inset-bottom)" }}>
+          <PanelErrorBoundary area="right-panel" label="右侧面板" sessionId={selectedSession?.id}
+            resetKey={`${selectedSession?.id ?? "new"}:${effectiveActiveTabId}`} onAskAgent={askAgentFromDiagnostic}>
           {mountedFileTabs.map((tab) => {
             const isActive = tab.id === activeFileTabId;
             const activeAndOpen = rightPanelOpen && isActive;
@@ -4588,22 +4671,33 @@ function Workspace() {
               </div>
             );
           })}
-          {activeFileTabId === RIGHT_PANEL_FILES_TAB_ID && rightFilesTabOpen && activeCwd && (
-            <div className="uwork-right-files-view">
-              <div className="uwork-right-files-bar">
-                <span className="uwork-right-files-path" title={activeCwd}>{activeCwd}</span>
+          {browserPanels.map(panel => {
+            const id = "browser:" + panel.session;
+            const active = effectiveRightPanelOpen && activeFileTabId === id;
+            return (
+              <div key={panel.session} style={{ display: active ? "block" : "none", width: "100%", height: "100%" }} aria-hidden={!active}>
+                <BrowserPanel panel={panel} active={active} />
               </div>
-              <div className="uwork-right-files-body scrollbar-subtle">
-                <FileExplorer
-                  cwd={activeCwd}
-                  onOpenFile={handleOpenFile}
-                  refreshKey={explorerRefreshKey}
-                  changesCollapsed={true}
-                  onAtMention={handleAtMention}
-                  onAtMentions={handleAtMentions}
-                  onEntryMoved={handleFileEntryMoved}
-                  onEntryDeleted={handleFileEntryDeleted}
-                />
+            );
+          })}
+          {rightFilesTabOpen && activeCwd && (
+            <div style={{ display: effectiveRightPanelOpen && activeFileTabId === RIGHT_PANEL_FILES_TAB_ID ? "block" : "none", width: "100%", height: "100%" }}>
+              <div className="uwork-right-files-view">
+                <div className="uwork-right-files-bar">
+                  <span className="uwork-right-files-path" title={activeCwd}>{activeCwd}</span>
+                </div>
+                <div className="uwork-right-files-body scrollbar-subtle">
+                  <FileExplorer
+                    cwd={activeCwd}
+                    onOpenFile={handleOpenFile}
+                    refreshKey={explorerRefreshKey}
+                    changesCollapsed={true}
+                    onAtMention={handleAtMention}
+                    onAtMentions={handleAtMentions}
+                    onEntryMoved={handleFileEntryMoved}
+                    onEntryDeleted={handleFileEntryDeleted}
+                  />
+                </div>
               </div>
             </div>
           )}
@@ -4624,19 +4718,17 @@ function Workspace() {
               cwd={activeCwd ?? ""}
               onRunPrompt={(prompt) => {
                 setRightPanelExpanded(false);
-                setPluginMarketViewOpen(false);
-                setAutomationsViewOpen(false);
+                setWorkspaceView(null);
                 chatInputRef.current?.setText(prompt);
                 chatInputRef.current?.focus();
               }}
               onOpenMarket={() => {
                 setRightPanelExpanded(false);
-                setAutomationsViewOpen(false);
-                setPluginMarketViewOpen(true);
+                setWorkspaceView("plugins");
               }}
             />
           )}
-          {drawerVisible && activeFileTabId !== RIGHT_PANEL_FILES_TAB_ID && activeFileTabId !== OPENING_PANEL_TAB_ID && !activeFileTab?.filePath && !terminalTabs.some((tab) => tab.id === activeFileTabId) && !activeAgentTab && !activeLongLivedTab && !activePluginTab && !activeFileTabId?.startsWith(RIGHT_PANEL_MCP_APP_TAB_PREFIX) && (
+          {drawerVisible && !activeFileTabId?.startsWith("browser:") && activeFileTabId !== RIGHT_PANEL_FILES_TAB_ID && activeFileTabId !== OPENING_PANEL_TAB_ID && !activeFileTab?.filePath && !terminalTabs.some((tab) => tab.id === activeFileTabId) && !activeAgentTab && !activeLongLivedTab && !activePluginTab && !activeFileTabId?.startsWith(RIGHT_PANEL_MCP_APP_TAB_PREFIX) && (
             <div className="uwork-side-launcher scrollbar-subtle">
               <div className="uwork-side-launcher-inner">
                 <h2 className="uwork-side-launcher-title">打开新标签页</h2>
@@ -4692,13 +4784,28 @@ function Workspace() {
                     </span>
                   </button>
                 </div>
+                <button
+                  type="button"
+                  className="uwork-side-launcher-row"
+                  disabled={!selectedSession}
+                  onClick={() => void openBuiltinBrowser()}
+                >
+                  <span className="uwork-side-launcher-icon">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3c2.5 2.5 3.8 5.5 3.8 9S14.5 19.5 12 21M12 3c-2.5 2.5-3.8 5.5-3.8 9S9.5 19.5 12 21" />
+                    </svg>
+                  </span>
+                  <span className="uwork-side-launcher-text">
+                    <span className="uwork-side-launcher-label">内置浏览器</span>
+                    <span className="uwork-side-launcher-desc">直接打开内置浏览器，手动浏览网页</span>
+                  </span>
+                </button>
                 <SidePanePluginLauncher
                   cwd={projectTrustCwd}
                   onOpenPlugin={handleOpenSidePanePlugin}
                   onViewAllPlugins={() => {
                     setRightPanelExpanded(false);
-                    setAutomationsViewOpen(false);
-                    setPluginMarketViewOpen(true);
+                    setWorkspaceView("plugins");
                   }}
                 />
               </div>
@@ -4751,6 +4858,7 @@ function Workspace() {
               holdAudio={holdAudio}
             />
           )}
+          </PanelErrorBoundary>
         </div>
       </div>
       </div>

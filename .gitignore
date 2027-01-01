@@ -49,3 +49,5 @@ e2e_*.mjs
 # local build output and scratch files
 /outputs/
 /.tmp/
+
+/bin/computer-use/PiStudio-Control.zip*

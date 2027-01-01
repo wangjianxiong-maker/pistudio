@@ -34,6 +34,19 @@ const { HTML_PREVIEW_MAX_BYTES } = await jiti.import("@/lib/file-types");
 
 const source = await readFile(new URL("./FileViewer.tsx", import.meta.url), "utf8");
 
+test("the material workspace opens media in its own viewer tabs without a composer", async () => {
+  const { MaterialPreviewPane } = await jiti.import("./MaterialPreviewPane.tsx");
+  const files = ["demo.mp4", "海报.png"].map(name => ({ id: name, name, path: "/work/" + name, cwd: "/work", sources: [] }));
+  for (const file of files) {
+    const html = renderToStaticMarkup(React.createElement(I18nProvider, null,
+      React.createElement(MaterialPreviewPane, { files, active: file.id, select() {}, close() {} })));
+    assert.equal(html.match(/role="tab"/g)?.length, 2);
+    assert.match(html, file.name.endsWith(".mp4") ? /<video/ : /<img/);
+    assert.match(html, /关闭资料预览/);
+    assert.doesNotMatch(html, /chat-input-textarea|新建任务|插入对话/);
+  }
+});
+
 /**
  * TextFileViewer's source views for a loaded file, without mounting the
  * file-fetching component: the lightweight rows (null when the file does not

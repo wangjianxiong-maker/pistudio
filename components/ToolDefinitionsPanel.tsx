@@ -8,6 +8,7 @@ interface Props {
   loading: boolean;
   tools: ToolEntry[] | null;
   translate: Translate;
+  onOpenContext?: () => void;
 }
 
 interface ParameterField {
@@ -94,7 +95,7 @@ function EmptyState({ children }: { children: string }) {
   return <div className="tool-definitions-empty">{children}</div>;
 }
 
-export function ToolDefinitionsPanel({ loading, tools, translate }: Props) {
+export function ToolDefinitionsPanel({ loading, tools, translate, onOpenContext }: Props) {
   // What the model is sent: under codemode's "only" mode the active built-in tools are reached
   // from scripts, and codemode's description lists them.
   const declaredTools = useMemo(
@@ -139,6 +140,15 @@ export function ToolDefinitionsPanel({ loading, tools, translate }: Props) {
             <EmptyState>{loading ? translate("tools.loading") : translate("tools.load")}</EmptyState>
           )}
         </div>
+        {onOpenContext && (
+          <button
+            type="button"
+            onClick={onOpenContext}
+            style={{ margin: "6px 8px 0", padding: "5px 8px", border: "1px solid var(--border)", borderRadius: 6, background: "transparent", color: "var(--text-muted)", fontSize: 12, cursor: "pointer" }}
+          >
+            检查生效配置
+          </button>
+        )}
       </nav>
 
       <section className="tool-definition-detail" aria-label={translate("tools.details")}>

@@ -1,0 +1,5 @@
+{
+  "name": "computer-use",
+  "version": "0.1.48",
+  "description": "使用 Cua Driver 操作本机应用，仅在选中电脑控制的本轮任务中启用。"
+}

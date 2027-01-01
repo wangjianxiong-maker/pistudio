@@ -1,8 +1,9 @@
 "use client";
 
-import { Component, Fragment, useEffect, useMemo, useRef, useState, type ReactNode, type Ref, type RefObject } from "react";
+import { Component, Fragment, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type Ref, type RefObject } from "react";
 import { useI18n } from "@/hooks/useI18n";
 import { copyText } from "@/lib/clipboard";
+import { clearClientDiagnostics, formatClientDiagnostic, getClientDiagnostics, subscribeClientDiagnostics, type ClientDiagnosticEntry } from "@/lib/client-diagnostics";
 import type { DebugClientSession, DebugEventConnectionSnapshot, DebugSessionDetail, DebugSessionSummary, DebugSnapshotResponse } from "@/lib/debug-types";
 import type { SessionInfo, SubagentSessionStatus } from "@/lib/types";
 import { StatusIcon } from "./AgentSessionPanel";
@@ -98,6 +99,8 @@ interface Props {
   onClose(restoreFocus: boolean): void;
 }
 
+const EMPTY_CLIENT_DIAGNOSTICS: readonly ClientDiagnosticEntry[] = [];
+
 /** Keeps a render error in the panel from taking the page down with it. */
 export class DebugPanelBoundary extends Component<{ fallback: string; children: ReactNode }, { failed: boolean }> {
   state = { failed: false };
@@ -143,6 +146,8 @@ export function DebugPanel({ readerRef, selectedSessionId, sessions, onClose }: 
   // the title under it, and the browser hides and shows again a tooltip whose text changed, so it
   // flickered every second. Readings go on underneath; the view catches up as the mouse moves off.
   const [held, setHeld] = useState<HeldView | null>(null);
+  const clientErrors = useSyncExternalStore(subscribeClientDiagnostics, getClientDiagnostics, () => EMPTY_CLIENT_DIAGNOSTICS);
+  const [clientErrorsCopied, setClientErrorsCopied] = useState(false);
   const liveRef = useRef<HeldView>({ page, server, samples });
   liveRef.current = { page, server, samples };
 
@@ -261,6 +266,16 @@ export function DebugPanel({ readerRef, selectedSessionId, sessions, onClose }: 
       onCopy={handleCopy}
       t={t}
       sectionRef={sectionRef}
+      clientErrors={clientErrors}
+      clientErrorsCopied={clientErrorsCopied}
+      onCopyClientErrors={() => {
+        if (!clientErrors.length) return;
+        void copyText(clientErrors.map(entry => formatClientDiagnostic(entry)).join("\n\n")).then(() => {
+          setClientErrorsCopied(true);
+          setTimeout(() => setClientErrorsCopied(false), 1500);
+        }, () => {});
+      }}
+      onClearClientErrors={() => clearClientDiagnostics()}
     />
   );
 }
@@ -280,6 +295,10 @@ interface ViewProps {
   sessions: readonly SessionInfo[];
   copied: boolean;
   onCopy(): void;
+  clientErrors?: readonly ClientDiagnosticEntry[];
+  clientErrorsCopied?: boolean;
+  onCopyClientErrors?: () => void;
+  onClearClientErrors?: () => void;
   t: Translate;
   /** The panel's element, for the Escape that closes it to tell whether focus was inside. */
   sectionRef?: Ref<HTMLElement>;
@@ -298,7 +317,7 @@ interface Ctx {
 }
 
 /** The panel itself, from what DebugPanel read; pure, so tests render it from fixtures. */
-export function DebugPanelView({ page, server, samples = EMPTY_DEBUG_SAMPLES, selectedSessionId, sessions, copied, onCopy, t, sectionRef }: ViewProps) {
+export function DebugPanelView({ page, server, samples = EMPTY_DEBUG_SAMPLES, selectedSessionId, sessions, copied, onCopy, clientErrors = [], clientErrorsCopied = false, onCopyClientErrors, onClearClientErrors, t, sectionRef }: ViewProps) {
   const now = page?.at ?? server.receivedAt ?? 0;
   const client = page?.client ?? null;
   const targetSessionId = debugTargetSessionId(client, selectedSessionId);
@@ -328,6 +347,28 @@ export function DebugPanelView({ page, server, samples = EMPTY_DEBUG_SAMPLES, se
           {copied ? t("debug.copied") : t("debug.copyJson")}
         </button>
       </div>
+      {onCopyClientErrors && (
+        <details className="debug-client-errors" style={{ margin: "0 0 10px", padding: "6px 10px", border: "1px solid var(--border)", borderRadius: 8, background: "var(--bg-panel)", fontSize: 12 }}>
+          <summary style={{ cursor: "pointer", color: clientErrors.length ? "var(--text)" : "var(--text-muted)" }}>
+            页面错误 {clientErrors.length > 0 ? `(${clientErrors.length})` : "（无）"}
+            <button type="button" onClick={(event) => { event.preventDefault(); event.stopPropagation(); onCopyClientErrors(); }} disabled={!clientErrors.length}
+              style={{ marginLeft: 8, fontSize: 11, color: "var(--text-muted)", cursor: clientErrors.length ? "pointer" : "default" }}>
+              {clientErrorsCopied ? "已复制" : "复制"}
+            </button>
+            {onClearClientErrors && clientErrors.length > 0 && (
+              <button type="button" onClick={(event) => { event.preventDefault(); event.stopPropagation(); onClearClientErrors(); }}
+                style={{ marginLeft: 4, fontSize: 11, color: "var(--text-muted)", cursor: "pointer" }}>清空</button>
+            )}
+          </summary>
+          {clientErrors.map(entry => (
+            <div key={entry.id} style={{ marginTop: 8, paddingTop: 6, borderTop: "1px solid var(--border)", color: "var(--text-muted)" }}>
+              <div style={{ color: "var(--text)" }}>{entry.area} · {entry.name}</div>
+              <div style={{ overflowWrap: "anywhere", marginTop: 2 }}>{entry.message}</div>
+              {entry.stack && <pre style={{ margin: "4px 0 0", whiteSpace: "pre-wrap", overflowWrap: "anywhere", fontSize: 10.5, maxHeight: 120, overflow: "auto" }}>{entry.stack.split("\n").slice(0, 4).join("\n")}</pre>}
+            </div>
+          ))}
+        </details>
+      )}
       {page !== null && (
         <div className="debug-panel-scroll">
           {issues.length > 0 && <IssueList issues={issues} />}

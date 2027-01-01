@@ -115,7 +115,7 @@ export function QuickSettings({
       if (languages) { setLanguages(false); languageButton.current?.focus(); }
       else { setOpen(false); trigger.current?.focus(); }
     }}>
-      <button ref={trigger} type="button" className={`uwork-sidebar-footer-btn${unitUser ? ` ${styles.userTrigger}` : ""}`}
+      <button ref={trigger} type="button" className="uwork-sidebar-footer-btn"
         aria-label={unitUser ? (unitUser.displayName || unitUser.username) : t("common.settings")}
         aria-haspopup="dialog" aria-expanded={open}
         onClick={() => { setLanguages(false); setOpen(!open); }}>
@@ -124,13 +124,10 @@ export function QuickSettings({
             <span className={styles.userAvatar} aria-hidden="true">
               {unitUser.avatarUrl
                 ? <img src={unitUser.avatarUrl} alt="" />
-                : <UserRound size={20} strokeWidth={1.5} />}
+                : <UserRound size={18} strokeWidth={1.5} />}
             </span>
-            <span className={styles.userText}>
-              <span className={styles.userName}>{unitUser.displayName || unitUser.username}</span>
-              <span className={styles.userDept}>{unitUser.departmentName || "未分配部门"}</span>
-            </span>
-            <ChevronsUpDown size={16} aria-hidden="true" className={styles.userChevron} />
+            <span className="uwork-sidebar-footer-label">{unitUser.displayName || unitUser.username}</span>
+            <ChevronsUpDown size={14} aria-hidden="true" className={styles.userChevron} />
           </>
         ) : (
           <>
@@ -144,12 +141,9 @@ export function QuickSettings({
             <span className={styles.userAvatar} aria-hidden="true">
               {unitUser.avatarUrl
                 ? <img src={unitUser.avatarUrl} alt="" />
-                : <UserRound size={20} strokeWidth={1.5} />}
+                : <UserRound size={18} strokeWidth={1.5} />}
             </span>
-            <span className={styles.unitProfileText}>
-              <strong>{unitUser.displayName || unitUser.username}</strong>
-              <small>{unitUser.departmentName || "未分配部门"}</small>
-            </span>
+            <span className="uwork-sidebar-footer-label">{unitUser.displayName || unitUser.username}</span>
           </div>
         )}
         {onUnitLogin && (

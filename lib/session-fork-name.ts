@@ -1,4 +1,4 @@
-import { skillExpansionToCommand } from "./slash-display";
+export { sessionDisplayTitle } from "./session-display-title";
 
 /**
  * The name the sidebar's Fork gives its copy: the title the sidebar shows for
@@ -13,19 +13,6 @@ export const FORK_NAME_BASE_MAX = 40;
 
 /** A Fork's suffix at the end of a name: the separator and 4 lowercase hex digits. */
 const FORK_SUFFIX_RE = / · [0-9a-f]{4}$/;
-
-/**
- * A session's title as its sidebar row shows it (sessionRowTitle() in
- * components/SessionTree.tsx, which renders it cut to 50 UTF-16 units): its
- * stored name, else its first user message with an SDK skill expansion shown
- * as the /skill:name command, else its id. `name` and `firstMessage` are the
- * session list's own (scanSessionFileInfo()).
- */
-export function sessionDisplayTitle(session: { id: string; name?: string; firstMessage: string }): string {
-  return session.name
-    || (skillExpansionToCommand(session.firstMessage) ?? session.firstMessage)
-    || session.id.slice(0, 12);
-}
 
 /** `text` cut to at most `max` code points, the last an ellipsis; a surrogate pair is never split. */
 export function shortenToCodePoints(text: string, max: number): string {

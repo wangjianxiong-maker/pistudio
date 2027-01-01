@@ -111,7 +111,7 @@
 .session-tree-chevron {
   flex: none;
   color: var(--text-dim);
-  transition: transform 0.15s;
+  transition: transform 240ms var(--motion-ease);
 }
 
 .session-tree-chevron.is-open {
@@ -149,9 +149,7 @@
 }
 
 .session-tree-pinned-label {
-  font-weight: 600;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
+  font-weight: inherit;
 }
 
 .session-tree-pinned-count {
@@ -180,12 +178,7 @@
   background: #d97706;
 }
 
-/* Session row: title, branch, time; actions take the time's place on
-   hover. Hover and selection are a rounded box inset from the sidebar's
-   edges, never a full-width band. The title starts in the text column,
-   under its group's name; the time ends 4px inside the box, on a folded
-   group's summary's edge (no gap before the actions while they are hidden:
-   each shown action brings its own). */
+/* Selection owns the row background. Hover only reveals actions. */
 .session-tree-session {
   right: var(--session-tree-inset-right);
   left: var(--session-tree-inset-left);
@@ -195,21 +188,14 @@
   overflow: hidden;
 }
 
-.session-tree-session:hover {
-  background: var(--bg-hover);
-}
-
 /* The rows take the app's hover motion (globals.css, Motion): a fill shows
    at once and fades once the pointer leaves or the row is no longer the
    selected one. */
 .session-tree-session,
-.session-tree-group,
 .file-tree-row {
   transition: background-color var(--motion-hover-out) ease-out;
 }
 
-.session-tree-session:hover,
-.session-tree-group:hover,
 .file-tree-row:hover {
   transition-duration: 0s;
 }
@@ -259,6 +245,7 @@
   min-width: 0;
   height: 100%;
   padding: 0;
+  color: inherit;
   text-align: left;
 }
 
@@ -271,10 +258,8 @@ a.session-tree-main {
 }
 
 .session-activity-dot {
-  position: absolute;
-  left: 18px;
-  top: 50%;
-  transform: translate(-50%, -50%);
+  flex: none;
+  margin-inline: 4px;
   width: 6px;
   height: 6px;
   border-radius: 50%;
@@ -284,8 +269,7 @@ a.session-tree-main {
 .session-activity-dot.is-awaiting { background: var(--warning); }
 .session-activity-dot.is-unread { background: var(--success); }
 
-/* Titles are the content: the text color, the file tree's 12px (13px on a
-   phone, below); the selected one a little heavier. */
+/* Keep title metrics stable when selection changes. */
 .session-tree-title {
   flex: 1 1 auto;
   min-width: 0;
@@ -296,8 +280,12 @@ a.session-tree-main {
   white-space: nowrap;
 }
 
-.session-tree-session.is-selected .session-tree-title {
-  font-weight: 500;
+.uwork-sidebar :is(.session-tree-session, .uwork-task-row, .uwork-nav-item):not(.is-selected, .is-active, .is-archived, :hover, :focus-within) {
+  color: var(--sidebar-subtle);
+}
+
+.uwork-sidebar .session-tree-title {
+  color: inherit;
 }
 
 .session-tree-session.is-archived .session-tree-title {
@@ -340,7 +328,7 @@ a.session-tree-main {
   vertical-align: -1px;
 }
 
-/* The right column holds the time or project name. */
+/* Pinned and recent sessions keep their project name. */
 .session-tree-meta {
   display: flex;
   flex: none;
@@ -354,7 +342,6 @@ a.session-tree-main {
   white-space: nowrap;
 }
 
-/* A pinned row's project: meta, in the time's type (.session-tree-meta). */
 .session-tree-project {
   display: inline-block;
   max-width: 70px;
@@ -524,7 +511,7 @@ a.session-tree-main {
 }
 
 .session-tree-session:hover .session-tree-pin-action,
-.session-tree-session:focus-within .session-tree-pin-action {
+.session-tree-session:has(:focus-visible) .session-tree-pin-action {
   display: flex;
 }
 
@@ -538,7 +525,7 @@ a.session-tree-main {
   display: none;
 }
 
-/* Running rows have no archive action, leaving room for the time. */
+/* Running rows have no archive action, leaving room for the project name. */
 .session-tree-session.is-running:hover .session-tree-meta {
   display: flex;
 }
@@ -546,7 +533,7 @@ a.session-tree-main {
 /*
  * Keyboard focus shows them too. Only :focus-visible: Chrome focuses a
  * clicked button, and :focus-within would keep a clicked row's actions up
- * (and its time hidden) after the pointer leaves. Each :has() rule stands
+ * (and its project hidden) after the pointer leaves. Each :has() rule stands
  * alone so a browser without :has() drops only that rule; it gets the
  * :focus-within fallback in the @supports block after the group rules.
  */
@@ -654,10 +641,6 @@ a.session-tree-main {
   -webkit-user-select: none;
   user-select: none;
   -webkit-touch-callout: none;
-}
-
-.session-tree-group:hover {
-  background: var(--bg-hover);
 }
 
 /* The project's name field (its menu's Rename…) in place of the header. */
@@ -1787,11 +1770,12 @@ a.session-tree-main {
    ============================================================================ */
 
 .uwork-sidebar {
-  --sidebar-subtle: color-mix(in srgb, var(--text) 60%, transparent);
-  --sidebar-section-text: color-mix(in srgb, var(--text) 40%, transparent);
+  --sidebar-subtle: color-mix(in srgb, var(--text) 82%, transparent);
+  --sidebar-section-text: color-mix(in srgb, var(--text) 65%, transparent);
   background: var(--bg-panel);
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
-  font-size: 13px;
+  font-family: var(--font-ui);
+  font-size: 14px;
+  font-weight: var(--font-ui-weight);
   user-select: none;
   -webkit-user-select: none;
 }
@@ -1890,8 +1874,7 @@ a.session-tree-main {
   border-radius: 8px;
   background: transparent;
   color: var(--text);
-  font-size: 14px;
-  font-weight: 400;
+  font: inherit;
   line-height: 20px;
   text-align: left;
   cursor: pointer;
@@ -1905,7 +1888,6 @@ a.session-tree-main {
 
 .uwork-nav-item.is-active {
   background: var(--bg-selected);
-  font-weight: 500;
 }
 
 .uwork-nav-item:disabled {
@@ -1937,20 +1919,19 @@ a.session-tree-main {
   flex: none;
   align-items: center;
   gap: 4px;
-  padding: 0 8px 8px;
+  padding: 0 8px 4px;
 }
 
 .uwork-task-list-title {
   flex: none;
   align-self: flex-start;
   margin-right: auto;
-  padding: 0 10px;
+  padding: 0 8px;
   height: 24px;
   border: 0;
   background: transparent;
-  color: var(--sidebar-subtle);
-  font-size: 14px;
-  font-weight: 500;
+  color: var(--sidebar-section-text);
+  font: inherit;
   line-height: 20px;
   border-radius: 6px;
   cursor: pointer;
@@ -1990,6 +1971,8 @@ a.session-tree-main {
 /* One full-width viewport below the task-list toolbar. Keep the gutters on
    rows, so the scrollbar runs along the outer edge of the sidebar. */
 .uwork-sections-body {
+  /* Keep the heading stationary as rows are revealed below it. */
+  overflow-anchor: none;
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
@@ -2019,6 +2002,14 @@ a.session-tree-main {
   min-width: 0;
 }
 
+.uwork-purpose-section[data-flat="true"] {
+  grid-template-rows: auto;
+}
+
+.uwork-sidebar .uwork-purpose-section[data-flat="true"] .session-tree-session {
+  padding-inline: 8px;
+}
+
 .uwork-purpose-header {
   display: flex;
   flex: none;
@@ -2040,8 +2031,7 @@ a.session-tree-main {
   border-radius: 6px;
   background: transparent;
   color: var(--sidebar-section-text);
-  font-size: 14px;
-  font-weight: 500;
+  font: inherit;
   line-height: 20px;
   text-align: left;
   cursor: pointer;
@@ -2062,7 +2052,7 @@ a.session-tree-main {
 .uwork-purpose-chevron {
   flex: none;
   opacity: 0;
-  transition: opacity 0.12s ease, transform 0.15s ease;
+  transition: opacity 150ms ease, transform 240ms var(--motion-ease);
 }
 
 .uwork-purpose-chevron.is-open {
@@ -2129,16 +2119,17 @@ a.session-tree-main {
   margin-right: 0;
 }
 
-.uwork-sidebar .session-tree-group-name,
-.uwork-sidebar .session-tree-title,
-.uwork-task-title {
+.uwork-sidebar .session-tree :is(.session-tree-group-toggle, .session-tree-title, .session-tree-pinned-toggle, .session-tree-rename),
+.uwork-sidebar :is(.session-tree-group-name, .uwork-task-title, .session-tree-summary, .session-tree-branch, .session-tree-meta, .session-tree-group-empty, .session-tree-footer),
+.uwork-sidebar :is(.session-tree-footer-button, .session-tree-more-toggle) {
+  font-family: var(--font-ui);
   font-size: 14px;
+  font-weight: var(--font-ui-weight);
   line-height: 20px;
 }
 
 .uwork-sidebar .session-tree-group-name {
-  font-weight: 400;
-  color: var(--sidebar-subtle);
+  color: inherit;
   transition: color 0.12s ease;
 }
 
@@ -2147,12 +2138,27 @@ a.session-tree-main {
   border-radius: 8px;
 }
 
+@media (min-width: 641px) {
+  .uwork-sidebar :is(.session-tree-session, .uwork-task-row, .uwork-nav-item) {
+    border-radius: 10px;
+  }
+
+  @media (any-hover: hover) {
+    .uwork-sidebar :is(.session-tree-session, .uwork-task-row, .uwork-nav-item):hover:not(.is-selected, .is-active, .is-confirming, :disabled) {
+      background: color-mix(in srgb, var(--text) 4%, transparent);
+    }
+  }
+
+  .uwork-sidebar :is(.session-tree-session.is-selected, .uwork-task-row.is-selected, .uwork-nav-item.is-active) {
+    background: color-mix(in srgb, var(--text) 6%, transparent);
+  }
+}
+
 .uwork-sidebar .session-tree-session.is-selected::before {
   display: none;
 }
 
-.uwork-sidebar .session-tree-session.is-archive-confirming .session-tree-meta,
-.uwork-task-row.is-archive-confirming .uwork-task-time {
+.uwork-sidebar .session-tree-session.is-archive-confirming .session-tree-meta {
   display: none;
 }
 
@@ -2181,7 +2187,6 @@ a.session-tree-main {
 
 .uwork-sidebar .session-tree-footer {
   padding-left: 18px;
-  font-size: 13px;
 }
 
 .uwork-tasks-list {
@@ -2206,22 +2211,8 @@ a.session-tree-main {
   transition: background-color 0.12s ease;
 }
 
-.uwork-sidebar .session-tree-session:is(.is-selected, :hover, :focus-within) .session-tree-title,
-.uwork-task-row:is(.is-selected, :hover, :focus-within) {
-  color: var(--text);
-}
-
-.uwork-task-row:hover {
-  background: var(--bg-hover);
-}
-
 .uwork-task-row.is-selected {
   background: var(--bg-selected);
-  font-weight: 500;
-}
-
-.uwork-task-row .session-activity-dot {
-  left: 2px;
 }
 
 .uwork-task-main {
@@ -2266,13 +2257,13 @@ a.session-tree-main {
 }
 
 .uwork-task-row:hover .uwork-task-pin-action,
-.uwork-task-row:focus-within .uwork-task-pin-action {
+.uwork-task-row:has(:focus-visible) .uwork-task-pin-action {
   opacity: 0.72;
   pointer-events: auto;
 }
 
 .uwork-task-row:hover .uwork-task-pin-action.is-pinned,
-.uwork-task-row:focus-within .uwork-task-pin-action.is-pinned {
+.uwork-task-row:has(:focus-visible) .uwork-task-pin-action.is-pinned {
   opacity: 1;
 }
 
@@ -2283,13 +2274,12 @@ a.session-tree-main {
   color: var(--text);
 }
 
-.uwork-task-row:not(:hover, :focus-within) :is(.uwork-task-pin-action:not(.is-pinned), .uwork-task-archive-action),
-.uwork-task-row:is(:hover, :focus-within) .uwork-task-time {
+.uwork-task-row:not(:hover, :has(:focus-visible)) :is(.uwork-task-pin-action:not(.is-pinned), .uwork-task-archive-action) {
   display: none;
 }
 
 .uwork-task-row:hover .uwork-task-archive-action,
-.uwork-task-row:focus-within .uwork-task-archive-action {
+.uwork-task-row:has(:focus-visible) .uwork-task-archive-action {
   opacity: 0.85;
   pointer-events: auto;
 }
@@ -2302,15 +2292,18 @@ a.session-tree-main {
   white-space: nowrap;
 }
 
-.uwork-sidebar .session-tree-meta,
-.uwork-task-time {
+.uwork-sidebar .session-tree-meta {
   flex: none;
   margin-left: 0;
-  font-size: 12px;
-  color: var(--sidebar-subtle);
+  color: var(--sidebar-section-text);
 }
 
-/* Keep the status slot even when a task has no indicator. */
+/* Only hide activity on rows that can actually reveal actions. */
+.session-tree-session:is(:hover, :has(:focus-visible)):has(.session-tree-actions > button) .session-activity-dot,
+.uwork-task-row:is(:hover, :has(:focus-visible)):has(> button:not(.uwork-task-main)) .session-activity-dot {
+  display: none;
+}
+
 .uwork-sidebar .session-activity-dot.is-unread {
   width: 7px;
   height: 7px;
@@ -2320,7 +2313,22 @@ a.session-tree-main {
 .uwork-sidebar .session-tree-title:not(.has-fork-suffix),
 .uwork-task-title {
   text-overflow: clip;
-  mask-image: linear-gradient(to right, black calc(100% - 16px), transparent);
+  mask-image: linear-gradient(to right, black calc(100% - 12px), transparent);
+}
+
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .uwork-sidebar .session-tree-session:hover :is(.session-tree-title:not(.has-fork-suffix), .session-tree-title-base),
+  .uwork-task-row:hover .uwork-task-title {
+    mask-image: none;
+  }
+
+  :is(.session-tree-session, .uwork-task-row):hover .sidebar-title-text {
+    display: inline-block;
+    width: max-content;
+    vertical-align: top;
+    transform: translateX(var(--title-scroll-end, 0px));
+    transition: transform var(--title-scroll-duration, 0s) linear 400ms;
+  }
 }
 
 @media (pointer: coarse), (max-width: 640px) {
@@ -2334,7 +2342,7 @@ a.session-tree-main {
   color: var(--text-dim);
 }
 
-/* Paging follows the text column of its own list. */
+/* Align paging with the folder icon at the start of the project row. */
 .uwork-section-clip > .uwork-list-paging,
 .uwork-sidebar .session-tree-more {
   margin-inline: 8px max(2px, calc(8px - var(--session-tree-scrollbar, 0px)));
@@ -2353,7 +2361,7 @@ a.session-tree-main {
   display: flex;
   align-items: center;
   height: var(--row-height-compact);
-  padding: 0 10px 0 34px;
+  padding: 0 10px;
   border: 0;
   border-radius: 6px;
   background: transparent;
@@ -2364,10 +2372,7 @@ a.session-tree-main {
   cursor: pointer;
 }
 
-.uwork-tasks-list .uwork-tasks-more,
-.uwork-tasks-more + .uwork-tasks-more,
 .uwork-sidebar .session-tree-more .session-tree-more-toggle + .session-tree-more-toggle {
-  padding-left: 10px;
   margin-left: 0;
 }
 
@@ -2395,8 +2400,7 @@ a.session-tree-main {
   border-radius: 8px;
   background: transparent;
   color: var(--text);
-  font-size: 14px;
-  font-weight: 400;
+  font: inherit;
   line-height: 20px;
   text-align: left;
   cursor: pointer;
@@ -2456,8 +2460,8 @@ a.session-tree-main {
   border: 0;
   border-radius: 7px;
   background: transparent;
-  color: var(--text);
-  font-size: 13px;
+  color: var(--sidebar-subtle);
+  font: inherit;
   text-align: left;
   cursor: pointer;
 }
@@ -2467,7 +2471,7 @@ a.session-tree-main {
 }
 
 .uwork-view-menu-item.is-selected {
-  font-weight: 500;
+  color: var(--text);
 }
 
 .uwork-view-menu-check {
@@ -3097,7 +3101,7 @@ html[data-pistudio="macos"] .workspace-stage-sidebar-closed .uwork-header-collap
   padding-left: 78px;
 }
 
-/* A single clipped track keeps both section toggles reversible mid-fold. */
+/* Projects and tasks share one reversible fold anchored below their headers. */
 .uwork-purpose-section[data-folded="true"] {
   grid-template-rows: auto minmax(0, 0fr);
 }
@@ -3108,17 +3112,22 @@ html[data-pistudio="macos"] .workspace-stage-sidebar-closed .uwork-header-collap
 }
 @media (prefers-reduced-motion: no-preference) {
   .uwork-purpose-section {
-    transition: grid-template-rows 180ms ease-out;
+    --fold-motion: 240ms cubic-bezier(.25, .1, .22, 1);
+    transition: grid-template-rows var(--fold-motion);
   }
   .uwork-section-clip {
-    transition: opacity 140ms ease-out;
+    transition: opacity 180ms ease-out;
+  }
+  .uwork-section-clip[inert] {
+    transition-duration: 130ms;
   }
   /* Virtual rows move only on a user fold, never on scroll or catalog updates. */
   .uwork-projects-tree-host.is-folding {
-    transition: height 180ms ease-out;
+    overflow: clip;
+    transition: height var(--fold-motion);
   }
   .uwork-projects-tree-host.is-folding .session-tree-row[data-row-key] {
-    transition: top 180ms ease-out, opacity 120ms ease-out;
+    transition: top var(--fold-motion), opacity 180ms ease-out;
   }
   @starting-style {
     .uwork-projects-tree-host.is-folding .session-tree-row[data-row-key] {
@@ -3127,5 +3136,5 @@ html[data-pistudio="macos"] .workspace-stage-sidebar-closed .uwork-header-collap
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .uwork-purpose-chevron { transition: none; }
+  .uwork-purpose-chevron, .session-tree-chevron { transition: none; }
 }

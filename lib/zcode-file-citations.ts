@@ -79,7 +79,7 @@ function parseAttributes(body: string): Record<string, string> {
 }
 
 /**
- * Try to parse a `:zcode-file-citation{...}` or `::zcode-file-citation{...}` directive
+ * Try to parse a file citation with one, two or three leading colons
  * starting at `startIndex` (which points at the first `:`).
  */
 function parseDirectiveAt(markdown: string, startIndex: number): ParsedDirective | null {
@@ -87,7 +87,7 @@ function parseDirectiveAt(markdown: string, startIndex: number): ParsedDirective
   let i = startIndex;
   if (markdown[i] !== ":") return null;
   i += 1;
-  if (i < len && markdown[i] === ":") i += 1;
+  while (i < startIndex + 3 && markdown[i] === ":") i += 1;
 
   if (!markdown.startsWith(DIRECTIVE_NAME, i)) return null;
   i += DIRECTIVE_NAME.length;
@@ -313,7 +313,7 @@ function scanMarkdownCitations(
     }
 
     if (ch === ":") {
-      // Avoid matching in the middle of `:::` (3+ colons)
+      // Only parse at the start of a colon run
       const prevChar = i > 0 ? markdown[i - 1] : "";
       if (prevChar !== ":") {
         const parsed = parseDirectiveAt(markdown, i);

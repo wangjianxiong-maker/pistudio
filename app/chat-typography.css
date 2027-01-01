@@ -1,0 +1,51 @@
+/* Keep the chat size preference, with the same baseline in live and saved replies. */
+.transcript-rows {
+  --chat-leading: 1.625;
+  --chat-stage-gap: 8px;
+  --chat-activity: color-mix(in srgb, var(--text) 55%, var(--bg));
+}
+
+.transcript-rows .chat-user-message .markdown-body {
+  font-family: var(--font-ui);
+  font-weight: max(500, var(--font-ui-weight, 400));
+  line-height: var(--chat-leading);
+  color: var(--text);
+}
+/* Progress uses the answer's typography, without muting explanatory text. */
+.transcript-rows .uwork-process-step-msg [data-message-text] .markdown-body { color: var(--text); }
+
+/* On narrow splits leave enough space for the prompt to wrap naturally. */
+.chat-user-message { max-width: clamp(70%, 516px, 88%); }
+:is([data-theme="light"], [data-theme="iwork"]) .chat-user-message {
+  --user-bubble-bg: #e7f3ff;
+  --text: #102d50;
+}
+:is([data-theme="dark"], [data-theme="iwork-dark"]) .chat-user-message {
+  --user-bubble-bg: color-mix(in srgb, #498fe0 22%, var(--bg));
+}
+
+/* Only top-level stages need paragraph spacing. Nested tool details stay compact. */
+.transcript-rows .uwork-process-timeline-root {
+  gap: var(--chat-stage-gap);
+  margin: var(--chat-stage-gap) 0 0;
+}
+.transcript-rows .uwork-process-step-msg [data-message-text] { padding-block: 0; }
+.transcript-rows .uwork-turn-worked-block { margin-bottom: var(--chat-stage-gap); }
+.transcript-rows .uwork-turn-worked-btn,
+.transcript-rows .uwork-process-timeline-root .uwork-process-row {
+  font-size: var(--chat-content-font-size, 14px);
+  line-height: var(--chat-leading);
+  min-height: 24px;
+  padding-block: 0;
+  color: var(--chat-activity);
+}
+.transcript-rows .uwork-process-timeline-root .uwork-process-row { gap: 10px; }
+.transcript-rows .uwork-process-timeline-root .uwork-process-icon { color: inherit; }
+.transcript-rows :is(.uwork-turn-worked-btn, button.uwork-process-row):is(:hover, :focus-visible) {
+  color: var(--text);
+}
+.transcript-rows .uwork-turn-worked-btn { border-radius: 6px; }
+
+@media (max-width: 640px) {
+  .transcript-rows { --chat-stage-gap: 6px; }
+}

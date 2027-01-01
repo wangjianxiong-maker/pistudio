@@ -37,6 +37,12 @@ export const VIDEO_EXT_TO_MIME: Record<string, string> = {
   ogv: "video/ogg",
 };
 
+// All previewable videos are deliverables. Containers without a browser
+// preview still get a file card and can be downloaded or opened externally.
+export const VIDEO_FILE_EXTENSIONS: ReadonlySet<string> = new Set([
+  ...Object.keys(VIDEO_EXT_TO_MIME), "mkv", "avi",
+]);
+
 export const DOCUMENT_EXT_TO_MIME: Record<DocumentPreviewKind, string> = {
   pdf: "application/pdf",
   docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",

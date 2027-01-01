@@ -16,6 +16,7 @@ import type {
   ExtensionUiRequest,
   SessionInfo,
   SessionTreeNode,
+  ToolCallContent,
   ToolResultMessage,
   UserMessage,
 } from "@/lib/types";
@@ -33,20 +34,21 @@ import {
   hasTurnRef,
   isHiddenCustomMessage,
   splitFinalAssistantBlocks,
-  liveOutputPreview,
-  LIVE_OUTPUT_PREVIEW_LINES,
   sumCost,
 } from "@/lib/message-display";
+import { checkAnswerFile, matchesTurn } from "./answer-files";
 import { collectTurnDisplayFiles, type WrittenFile } from "@/lib/turn-written-files";
 import { getFinalAnswerViews, keepWrittenFiles, type FinalAnswerViews } from "@/lib/turn-views";
 import { formatTurnDuration, getTurnDurationMs, recordedMs } from "@/lib/turn-duration";
 import type { DroppedItem } from "@/lib/file-upload-client";
-import { attachFilesToChat, dropIntoChat, type ChatDropTarget } from "@/lib/chat-drop";
+import { attachFilesToChat, dropIntoChat, uploadPendingFiles, type ChatDropTarget } from "@/lib/chat-drop";
 import type { SessionReferenceTarget } from "@/lib/session-reference-target";
-import { MessageView } from "./MessageView";
+import { CommandStatus, ProcessDisclosure, LiveProcessGroup, MessageView } from "./MessageView";
+import { canGroupTool, processRuns, recoveredReads, splitAssistantBlockMessage } from "@/lib/process-steps";
 import { MarkdownBody } from "./MarkdownBody";
-import { WorkingLoader, WorkingStatusText } from "./WorkingLoader";
+import { WorkingLoader } from "./WorkingLoader";
 import { ChatInput, type ChatInputHandle } from "./ChatInput";
+import { PanelErrorBoundary } from "./PanelErrorBoundary";
 import { getUserMessageDraftImages, getUserMessageText } from "@/lib/composer-images";
 import { DirectoryPicker } from "./DirectoryPicker";
 import { ChatMinimap, useMessageRefs } from "./ChatMinimap";
@@ -259,49 +261,10 @@ function getUserInputText(message: AgentMessage): string | null {
   return text.length > 0 ? text : null;
 }
 
-function formatChineseDuration(ms: number): string {
-  const totalSeconds = Math.max(1, Math.round(ms / 1000));
-  if (totalSeconds < 60) return `${totalSeconds} 秒`;
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-  if (minutes < 60) return seconds > 0 ? `${minutes} 分 ${seconds} 秒` : `${minutes} 分钟`;
-  const hours = Math.floor(minutes / 60);
-  const remMinutes = minutes % 60;
-  return remMinutes > 0 ? `${hours} 小时 ${remMinutes} 分` : `${hours} 小时`;
-}
-
-/**
- * Isolated live timer row shown while the agent is working before text streams.
- * Keeps its 1s tick inside this small component so ChatWindow never re-renders on ticks.
- */
-function LiveWorkingIndicator({ startedAt }: { startedAt?: number }) {
-  const [initialStart] = useState(() => startedAt ?? Date.now());
-  const fallbackStartRef = useRef(initialStart);
-  useEffect(() => {
-    if (startedAt !== undefined) fallbackStartRef.current = startedAt;
-  }, [startedAt]);
-
-  const origin = startedAt ?? fallbackStartRef.current;
-  const [elapsedMs, setElapsedMs] = useState(() => Math.max(0, Date.now() - origin));
-
-  useEffect(() => {
-    const update = () => setElapsedMs(Math.max(0, Date.now() - origin));
-    update();
-    const timer = window.setInterval(update, 1000);
-    return () => window.clearInterval(timer);
-  }, [origin]);
-
-  const totalSeconds = Math.max(0, Math.floor(elapsedMs / 1000));
-  const durationText = totalSeconds < 60
-    ? `${totalSeconds} 秒`
-    : formatChineseDuration(elapsedMs);
-
-  return (
-    <div className="uwork-live-status break-words py-2 text-[13.5px]" role="status" aria-live="polite">
-      <WorkingLoader size={18} />
-      <WorkingStatusText>{`工作中 ${durationText}`}</WorkingStatusText>
-    </div>
-  );
+function formatProcessTime(ms: number) {
+  const seconds = Math.max(1, Math.round(ms / 1000));
+  const parts = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60];
+  return parts.map((n, i) => n ? `${n}${["h", "m", "s"][i]}` : "").filter(Boolean).join(" ");
 }
 
 function getFallbackTurnDurationMs(messages: AgentMessage[], userIdx: number, endIdx: number): number | undefined {
@@ -332,6 +295,8 @@ function getFallbackTurnDurationMs(messages: AgentMessage[], userIdx: number, en
 }
 
 function ProcessDetailsGroup({
+  live,
+  hasThinking = false,
   messageCount,
   toolCallCount,
   durationMs,
@@ -344,6 +309,8 @@ function ProcessDetailsGroup({
   children,
   t,
 }: {
+  live?: ReactNode;
+  hasThinking?: boolean;
   messageCount: number;
   toolCallCount: number;
   durationMs?: number;
@@ -358,9 +325,12 @@ function ProcessDetailsGroup({
 }) {
   const [expanded, setExpanded] = useState(() => expansion?.get(expansionKey ?? "") ?? defaultExpanded);
   const [stepsShown, setStepsShown] = useState(40);
+  // Replace the live stream in place. Never remount the entire timeline
+  // for a closing animation when the final answer arrives.
   useLayoutEffect(() => {
     if (reveal) setExpanded(true);
   }, [reveal]);
+  if (live) return live;
   // The chevron already says this folds; the words stay in the accessible name.
   const parts = [`${messageCount} ${t(messageCount === 1 ? "chat.message" : "chat.messages")}`];
   if (toolCallCount > 0) parts.push(`${toolCallCount} ${t(toolCallCount === 1 ? "chat.toolCall" : "chat.toolCalls")}`);
@@ -368,11 +338,29 @@ function ProcessDetailsGroup({
   // Folded, the cost of the steps inside is added up here (#1768); open, each shows under its step.
   if (cost !== undefined && !(expanded || reveal)) parts.push(`$${cost.toFixed(4)}`);
   const isOpen = expanded || reveal;
+  const workedIcon = (
+    <svg className="uwork-turn-worked-icon" width="16" height="16" viewBox="0 0 24 24"
+      fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+      <path d="M12 1v8M2.5 6.5l6.9 4M2.5 17.5l19-11M12 12l9.5 5.5" />
+    </svg>
+  );
   const workedLabel = durationMs !== undefined
-    ? `已工作 ${formatChineseDuration(durationMs)}`
-    : "已工作几秒";
+    ? `${hasThinking ? "思考了" : "用时"} ${formatProcessTime(durationMs)}`
+    : "查看过程";
   // Folded, the cache misses inside are added up here (#1265); open, each shows under its step.
   const cacheMissText = cacheMisses && !isOpen ? cacheMissSummaryText(t, cacheMisses) : undefined;
+  // A duration alone has nothing to open.
+  if (!children) {
+    if (durationMs === undefined && !cacheMissText && cost === undefined) return null;
+    return (
+      <div className="uwork-turn-worked-block flex items-center gap-1.5 text-xs text-text-muted" title={parts.join(" · ")}>
+        {durationMs !== undefined && workedIcon}
+        {durationMs !== undefined && workedLabel}
+        {cacheMissText && <span style={{ color: TRANSCRIPT_NOTICE_WARNING_COLOR }}>{durationMs !== undefined && " · "}{cacheMissText}</span>}
+        {durationMs === undefined && !cacheMissText && cost !== undefined && `$${cost.toFixed(4)}`}
+      </div>
+    );
+  }
 
   return (
     <div className="uwork-turn-worked-block">
@@ -388,6 +376,7 @@ function ProcessDetailsGroup({
           }}
           title={expanded ? t("chat.collapseProcess") : t("chat.expandProcess")}
         >
+          {workedIcon}
           <span>{workedLabel}</span>
           {cacheMissText && <span style={{ color: TRANSCRIPT_NOTICE_WARNING_COLOR }}>{` · ${cacheMissText}`}</span>}
           <svg
@@ -402,7 +391,7 @@ function ProcessDetailsGroup({
             style={{
               flexShrink: 0,
               transform: isOpen ? "rotate(0deg)" : "rotate(-90deg)",
-              transition: "transform 0.16s ease",
+              transition: "transform 200ms cubic-bezier(.25, .1, .22, 1)",
               opacity: 0.72,
             }}
             aria-hidden="true"
@@ -411,14 +400,14 @@ function ProcessDetailsGroup({
           </svg>
         </button>
       </div>
-      {isOpen && children && (
-        <div className="uwork-process-timeline uwork-process-timeline-root">
+      {children && <ProcessDisclosure open={isOpen}>
+        {isOpen && <div className="uwork-process-timeline uwork-process-timeline-root">
           {typeof children === "function" && messageCount > stepsShown && !reveal && (
             <button type="button" className="text-xs text-text-muted py-2" onClick={() => setStepsShown(n => n + 40)}>显示更早的步骤</button>
           )}
           {typeof children === "function" ? children(reveal ? Infinity : stepsShown) : children}
-        </div>
-      )}
+        </div>}
+      </ProcessDisclosure>}
     </div>
   );
 }
@@ -500,7 +489,7 @@ export function ChatWindow({ agentStrip, onLaunchPlugin, onOutputFiles, session,
   }, [toolbarFeed, onToolbarFeed]);
 
   const {
-    loading, error, messages: rawMessages, activeToolResults, toolClocks, entryIds, messageKeys, liveUserEntryIds, historyCursor, hasEarlierMessages, earlierTurnCount, streamingStore,
+    loading, error, messages: rawMessages, activeToolResults, toolClocks, entryIds, messageKeys, liveUserEntryIds, historyCursor, hasEarlierMessages, hasNewerMessages, earlierTurnCount, streamingStore,
     agentRunning, bashRunning, pendingBash, modelNames, modelList, modelError, missingCwd, canForkMissingCwd, modelScopeWarnings, isModelScopeActive, allModelList, modelThinkingLevels, modelThinkingLevelMaps, thinkingLevel,
     retryInfo, contextUsage, forkingEntryId,
     isCompacting, compactError, compactResult, displayModel: displayModelValue, modelSwitching, sessionStats,
@@ -520,7 +509,7 @@ export function ChatWindow({ agentStrip, onLaunchPlugin, onOutputFiles, session,
     handleRecallQueue, handlePromoteFollowUp,
     handleBuiltinSlashCommand,
     handleThinkingLevelChange, handleSetDefaultModel, handleSetDefaultThinkingLevel, loadSlashCommands, requestArgumentCompletions, loadAllModels,
-    loadContext, activeLeafId,
+    loadContext, loadContextAround, loadLatestContext, activeLeafId,
   } = useAgentSession({
     session, sessionRunning, newSessionCwd, newSessionDraftKey, initialNewSessionChoices, onNewSessionChoicesChange, onAgentEnd: wrappedOnAgentEnd, onSessionEnded, onToolEnd, onMcpAppOpen, getActivePanel, getActiveDiagram, onAttentionNeeded, onSessionCreated, onSessionForked, onSideSession,
     modelsRefreshKey, chatInputRef, onSessionStatsPanelOpen, onOpenSettings, t,
@@ -654,6 +643,8 @@ export function ChatWindow({ agentStrip, onLaunchPlugin, onOutputFiles, session,
   // State, not a ref: the sentinel can appear with nothing else changing (a
   // finished turn regrouped into more rows), and must get an observer then.
   const [sentinel, setSentinel] = useState<HTMLDivElement | null>(null);
+  const [olderError, setOlderError] = useState<{ sessionId: string; cursor: string } | null>(null);
+  useEffect(() => { setOlderError(null); }, [session?.id]);
   const messageContentRef = useRef<HTMLDivElement | null>(null);
   const transcriptRowsRef = useRef<HTMLDivElement>(null);
   const prevScrollDistanceRef = useRef<number | null>(null);
@@ -662,6 +653,7 @@ export function ChatWindow({ agentStrip, onLaunchPlugin, onOutputFiles, session,
   const pendingScrollRestoreRef = useRef(pendingScrollRestore);
   pendingScrollRestoreRef.current = pendingScrollRestore;
   const [pendingSearchScroll, setPendingSearchScroll] = useState<Props["searchTarget"]>(null);
+
   const searchMessage = messages[entryIds.indexOf(pendingSearchScroll?.entryId ?? "")];
   const searchBlock = searchMessage?.role === "assistant"
     ? (pendingSearchScroll?.blockIndex === undefined
@@ -726,29 +718,18 @@ export function ChatWindow({ agentStrip, onLaunchPlugin, onOutputFiles, session,
       }
 
       loadingOlderRef.current = true;
-      let before = initialHistory.historyCursor;
-      let hasMore = initialHistory.hasEarlierMessages;
       try {
-        while (hasMore && before && !controller.signal.aborted) {
-          const context = await loadOlderPage(sessionId, before, { signal: controller.signal });
-          if (controller.signal.aborted) return;
-          if (!context) {
-            scrollToBottom("instant");
-            setPendingScrollRestore(null);
-            return;
-          }
-          if (context.entryIds.includes(position.anchorEntryId)) {
-            setRestoreAnchorReady(true);
-            return;
-          }
-          if (context.oldestEntryId === position.oldestEntryId) break;
-          before = context.oldestEntryId;
-          hasMore = context.hasMore;
+        const context = await loadContextAround(sessionId, activeLeafId, position.anchorEntryId, {
+          tail: 50, signal: controller.signal,
+        });
+        if (controller.signal.aborted) return;
+        if (context?.entryIds.includes(position.anchorEntryId)) {
+          setRestoreAnchorReady(true);
+          return;
         }
-        if (!controller.signal.aborted) {
-          scrollToBottom("instant");
-          setPendingScrollRestore(null);
-        }
+        scrollToBottom("instant");
+        setPendingScrollRestore(null);
+        addNotice({ type: "warning", message: t("chat.scrollAnchorMissing") });
       } finally {
         loadingOlderRef.current = false;
       }
@@ -760,7 +741,7 @@ export function ChatWindow({ agentStrip, onLaunchPlugin, onOutputFiles, session,
       // A branch change cancels restoration and must reveal the new context.
       setPendingScrollRestore(null);
     };
-  }, [activeLeafId, loadOlderPage, loading, pendingScrollRestore, scrollToBottom, searchTarget, session?.id]);
+  }, [activeLeafId, addNotice, loadContextAround, loading, pendingScrollRestore, scrollToBottom, searchTarget, session?.id, t]);
 
   useLayoutEffect(() => {
     const position = pendingScrollRestore;
@@ -831,6 +812,7 @@ export function ChatWindow({ agentStrip, onLaunchPlugin, onOutputFiles, session,
       (entries) => {
         // An observer report can arrive after the mount has scrolled to the tail.
         if (container.scrollTop > sentinel.offsetHeight + 40 || !sentinel.isConnected) return;
+        if (olderError) return;
         onHistorySentinel(entries, {
           container,
           loadingOlderRef,
@@ -839,14 +821,43 @@ export function ChatWindow({ agentStrip, onLaunchPlugin, onOutputFiles, session,
           hasEarlierMessages,
           historyCursor,
           sessionId: () => session?.id ?? sessionIdRef.current,
-          loadOlderPage: (sid, before) => loadOlderPage(sid, before, { tail: 20 }),
+          loadOlderPage: async (sid, before) => {
+            try {
+              const context = await loadOlderPage(sid, before, { tail: 20 });
+              if (!context) {
+                setOlderError({ sessionId: sid, cursor: before });
+                requestedCursorRef.current = null;
+              } else setOlderError(null);
+              return context;
+            } catch {
+              requestedCursorRef.current = null;
+              setOlderError({ sessionId: sid, cursor: before });
+              return null;
+            }
+          },
         });
       },
       { root: container, threshold: 0 }
     );
     observer.observe(sentinel);
     return () => observer.disconnect();
-  }, [sentinel, historyCursor, hasEarlierMessages, session, loadOlderPage, sessionIdRef, scrollContainerRef]);
+  }, [sentinel, historyCursor, hasEarlierMessages, olderError, session, loadOlderPage, sessionIdRef, scrollContainerRef]);
+
+  const retryOlderHistory = useCallback(async () => {
+    if (!olderError || loadingOlderRef.current) return;
+    const { sessionId, cursor } = olderError;
+    const container = scrollContainerRef.current;
+    if (container) prevScrollDistanceRef.current = captureScrollDistance(container.scrollHeight, container.scrollTop);
+    loadingOlderRef.current = true;
+    try {
+      const context = await loadOlderPage(sessionId, cursor, { tail: 20 });
+      if (context) setOlderError(null);
+    } catch {
+      // Keep the inline Retry control and the current scroll position.
+    } finally {
+      loadingOlderRef.current = false;
+    }
+  }, [olderError, loadOlderPage, scrollContainerRef]);
 
   // Preserve the viewport before paint when older history lands.
   useLayoutEffect(() => {
@@ -911,6 +922,8 @@ export function ChatWindow({ agentStrip, onLaunchPlugin, onOutputFiles, session,
   const onAttachFiles = useCallback((files: File[]) => {
     attachFilesToChat(files, dropTarget);
   }, [dropTarget]);
+
+  const onUploadFiles = useCallback((files: File[]) => uploadPendingFiles(files, dropTarget), [dropTarget]);
 
   const { isDragOver, handleDragEnter, handleDragOver, handleDragLeave, handleDrop } = useDragDrop(onDrop);
 
@@ -1002,9 +1015,18 @@ export function ChatWindow({ agentStrip, onLaunchPlugin, onOutputFiles, session,
       const m = messages[i];
       if (m.role === "assistant") blocks.push(...m.content);
     }
-    const files = collectTurnDisplayFiles(blocks, toolResultsMap, text, messageCwd).filter(f => !plans.documents.has(f.filePath));
-    if (files.length) onOutputFiles(session.id, files.map(f => f.filePath));
-  }, [agentRunning, isStreaming, session?.id, messages, plans, toolResultsMap, messageCwd, onOutputFiles]);
+    const files = collectTurnDisplayFiles(blocks, toolResultsMap, text, messageCwd, {
+      start: messages.findLast(m => m.role === "user")?.timestamp, end: last.timestamp,
+    }).filter(f => !plans.documents.has(f.filePath));
+    if (!files.length) return;
+    const sid = session.id;
+    void Promise.all(files.map(async file => {
+      const meta = await checkAnswerFile(file.filePath, messageCwd);
+      return meta && matchesTurn(file, meta) ? file.filePath : null;
+    })).then(paths => {
+      if (sessionIdRef.current === sid && paths.some(Boolean)) onOutputFiles(sid, paths.filter(path => path !== null));
+    });
+  }, [agentRunning, isStreaming, session?.id, messages, plans, toolResultsMap, messageCwd, onOutputFiles, sessionIdRef]);
   const webCardSessionId = session?.id;
   const webCards = useWebCards(webCardSessionId, messageCwd, webCardsRevision);
   const webCardContext = useMemo<WebCardContextValue | null>(() => (
@@ -1194,12 +1216,14 @@ export function ChatWindow({ agentStrip, onLaunchPlugin, onOutputFiles, session,
     <ChatInput
       ref={chatInputRef}
       quick={quick}
+      homeComposer={isNew && !quick}
       onPlanSelection={setPlanSelected}
       planActive={planning}
       planContinuation={!!planFile && !planning && plans.current?.state !== "planning" && plans.current?.state !== "review"}
       editingMessageLabel={editingMessageLabel}
       onCancelEdit={cancelEdit}
       onLaunchPlugin={onLaunchPlugin}
+      ensureComputerSession={ensureNewSession}
       onSend={handleSend}
       onAbort={handleAbort}
       onSideChat={onSideSession && !isHiddenRelation(session?.relation) ? askInSideChat : undefined}
@@ -1253,6 +1277,7 @@ export function ChatWindow({ agentStrip, onLaunchPlugin, onOutputFiles, session,
       draftKey={session?.id ?? newSessionDraftKey ?? undefined}
       cwd={session?.cwd ?? newSessionCwd}
       onAttachFiles={onAttachFiles}
+      onUploadFiles={onUploadFiles}
       centered={isEmptyNew}
       contextHeader={composerHeader}
     />
@@ -1357,7 +1382,11 @@ export function ChatWindow({ agentStrip, onLaunchPlugin, onOutputFiles, session,
           className="chat-transcript-scroll min-w-0 flex-1 overflow-x-hidden overflow-y-auto pt-7 sm:pt-8"
           style={{ overflowAnchor: "none", visibility: pendingScrollRestore ? "hidden" : undefined }}
         >
-          <div style={{ minWidth: 0, padding: `0 ${isMobile ? CHAT_COLUMN_PADDING : 48}px` }}>
+          <div style={{
+            minWidth: 0,
+            paddingInline: isMobile ? CHAT_COLUMN_PADDING : "var(--conversation-gutter, 48px)",
+            transition: "padding-inline var(--summary-motion, 0s)",
+          }}>
             <div ref={messageContentRef} style={{ width: "100%", minWidth: 0, maxWidth: "var(--chat-content-max-width, 1040px)", margin: "0 auto" }}>
             {(() => {
               let lastUserIdx = -1;
@@ -1381,7 +1410,7 @@ export function ChatWindow({ agentStrip, onLaunchPlugin, onOutputFiles, session,
                 if (idx === lastUserIdx) { (lastUserMsgRef as { current: HTMLDivElement | null }).current = el; }
               };
 
-              const renderMessage = (idx: number, options: { attachRef?: boolean; keyPrefix?: string; messageOverride?: AgentMessage; showTimestamp?: boolean; writtenFiles?: WrittenFile[]; recoverTruncation?: boolean; turnDurationMs?: number; withNotices?: boolean; processMode?: "live" | "folded" } = {}): ReactNode => {
+              const renderMessage = (idx: number, options: { attachRef?: boolean; blockOffset?: number; keyPrefix?: string; messageOverride?: AgentMessage; showTimestamp?: boolean; writtenFiles?: WrittenFile[]; recoverTruncation?: boolean; turnDurationMs?: number; withNotices?: boolean; processMode?: "live" | "folded" } = {}): ReactNode => {
                 const msg = options.messageOverride ?? messages[idx];
                 if (msg.role === "custom" && msg.customType === SIDE_BOUNDARY_MESSAGE_TYPE) return <SideChatDivider key="side-chat-divider" />;
                 if (isHiddenCustomMessage(msg)) return null;
@@ -1429,6 +1458,7 @@ export function ChatWindow({ agentStrip, onLaunchPlugin, onOutputFiles, session,
                     isEditing={editEntryId === entryIds[idx]}
                     showTimestamp={showTimestamp}
                     processMode={options.processMode}
+                    blockOffset={options.blockOffset}
                     isLastAssistant={idx === lastAssistantIdx && !isStreaming}
                     prevTimestamp={idx > 0 ? (messages[idx - 1] as AgentMessage & { timestamp?: number }).timestamp : undefined}
                     sessionId={session?.id ?? sessionIdRef.current ?? undefined}
@@ -1452,13 +1482,30 @@ export function ChatWindow({ agentStrip, onLaunchPlugin, onOutputFiles, session,
 
               const targetId = pendingSearchScroll?.entryId ?? pendingScrollRestore?.anchorEntryId;
               return <>
-                {hasEarlierMessages && <div ref={setSentinel} className="py-3 text-center text-xs text-text-muted">{t("chat.loadEarlier")}</div>}
+                {hasNewerMessages && (
+                  <div className="py-2 text-center text-xs text-text-muted">
+                    <button type="button" className="uwork-history-retry" onClick={() => {
+                      void loadLatestContext().then((context) => {
+                        if (context) requestAnimationFrame(() => scrollToBottom("instant"));
+                      });
+                    }}>{t("chat.backToLatest")}</button>
+                  </div>
+                )}
+                {hasEarlierMessages && (
+                  <div ref={setSentinel} className="py-3 text-center text-xs text-text-muted">
+                    {olderError ? (
+                      <button type="button" className="uwork-history-retry" onClick={() => void retryOlderHistory()}>
+                        {t("chat.historyLoadError")} · {t("chat.retry")}
+                      </button>
+                    ) : t("chat.loadEarlier")}
+                  </div>
+                )}
                 <div ref={transcriptRowsRef}>
                   <TurnWindow scroller={scrollContainerRef} anchors={turnAnchors} keys={messageKeys}
                     target={targetId ? entryIds.indexOf(targetId) : minimapTarget}
                     renderTurn={(idx, endIdx) => {
                       const rendered: ReactNode[] = [];
-                      const appendPlanCards = (index: number, target: Array<ReactNode | (() => ReactNode)> = rendered, records?: ReactNode[]) => {
+                      const appendPlanCards = (index: number, target: Array<ReactNode | ((rows: ProcessRow[]) => void)> = rendered, records?: ReactNode[]) => {
                         const files = plans.cards.get(index);
                         files?.forEach((file, pos) => {
                           target.push(<PlanPreview key={`plan-${messageKeys[index]}-${file}`} file={file} sessionId={session?.id}
@@ -1475,7 +1522,11 @@ export function ChatWindow({ agentStrip, onLaunchPlugin, onOutputFiles, session,
 
                       const finalAssistantIdx = findFinalAssistantIndex(messages, userIdx, endIdx);
 
-                      if (finalAssistantIdx === -1) {
+                      const last = messages[endIdx - 1];
+                      const committedAnswer = last?.role === "assistant" && last.stopReason === "stop" && hasFinalAssistantAnswer(last);
+                      const isLiveTail = openTail && endIdx === messages.length && userIdx === lastAnchorIdx &&
+                        !(committedAnswer && !isStreaming);
+                      if (finalAssistantIdx === -1 && !isLiveTail) {
                         for (let renderIdx = groupStartIdx; renderIdx < endIdx; renderIdx++) {
                           rendered.push(renderMessage(renderIdx));
                           appendPlanCards(renderIdx);
@@ -1483,7 +1534,6 @@ export function ChatWindow({ agentStrip, onLaunchPlugin, onOutputFiles, session,
                         return rendered;
                       }
 
-                      const isLiveTail = (sessionBusy || isStreaming) && endIdx === messages.length && userIdx === lastAnchorIdx;
                       // Keep the plan at its submission point. Successful bookkeeping
                       // calls stay accessible from that card; prose, errors and search
                       // hits always remain in the timeline at their original positions.
@@ -1507,16 +1557,40 @@ export function ChatWindow({ agentStrip, onLaunchPlugin, onOutputFiles, session,
                         recordRows.set(i, rows);
                       }
 
+                      if (hasAnchor) rendered.push(renderMessage(userIdx));
+                      const processKey = `process-group-${messageKeys[groupStartIdx]}`;
                       if (isLiveTail) {
-                        for (let renderIdx = groupStartIdx; renderIdx < endIdx; renderIdx++) {
-                          if (grouped.has(renderIdx)) continue;
-                          rendered.push(renderMessage(renderIdx, { processMode: "live" }));
-                          appendPlanCards(renderIdx, rendered, recordRows.get(renderIdx));
+                        // Build stable runs once per committed message. The streaming subscriber
+                        // extends the final run before the first tool result arrives.
+                        const rows: ProcessRow[] = [];
+                        for (let i = userIdx + 1; i < endIdx; i++) {
+                          if (grouped.has(i)) continue;
+                          const m = messages[i];
+                          const special = plans.cards.has(i) || getTranscriptNotices(m).length ||
+                            (pendingSearchScroll && entryIds[i] === pendingSearchScroll.entryId);
+                          if (!special && (m.role === "toolResult" || isHiddenCustomMessage(m))) continue;
+                          if (!special && m.role === "assistant" && !["aborted", "error", "length"].includes(m.stopReason ?? "")) {
+                            appendProcessRows(rows, m, toolResultsMap, (part, offset) => renderMessage(i, {
+                              messageOverride: part, blockOffset: offset, keyPrefix: `part-${offset}`, showTimestamp: false,
+                              processMode: "live", attachRef: offset === 0,
+                            }), false, true);
+                          } else {
+                            const cards: ReactNode[] = [];
+                            appendPlanCards(i, cards, recordRows.get(i));
+                            rows.push({ render: () => <>{renderMessage(i, { processMode: "live" })}{cards}</> });
+                          }
                         }
+                        rendered.push(
+                          <div key={processKey}>
+                            <ProcessDetailsGroup key="answered" messageCount={0} toolCallCount={0} t={t}
+                              live={<StreamingReply store={streamingStore} onCommit={updatePromptAnchor} rows={rows} waiting={!isCompacting && !extensionUiWaiting}
+                                toolResults={toolResultsMap} toolClocks={toolClocks} modelNames={modelNames} cwd={messageCwd}
+                                onOpenFile={onOpenFile} onOpenSubagent={onOpenSubagent} onOpenPluginByServer={onOpenPluginByServer} />}
+                            />
+                          </div>,
+                        );
                         return rendered;
                       }
-
-                      if (hasAnchor) rendered.push(renderMessage(userIdx));
 
 
                       // Prefer pi's authoritative turn duration, falling back to recorded
@@ -1530,10 +1604,18 @@ export function ChatWindow({ agentStrip, onLaunchPlugin, onOutputFiles, session,
                       const finalViews = getFinalAnswerViews(finalAnswerViewCache, messages[finalAssistantIdx] as AssistantMessage);
                       const finalAnswerMessage = finalViews.answer;
 
-                      const processViews: Array<ReactNode | (() => ReactNode)> = [];
-                      const renderSteps = (limit = Infinity) => processViews.slice(-limit).map(step => typeof step === "function" ? step() : step);
+                      const processViews: Array<ReactNode | ((rows: ProcessRow[]) => void)> = [];
+                      const renderSteps = (limit = Infinity) => {
+                        const rows: ProcessRow[] = [];
+                        for (const step of processViews.slice(-limit)) {
+                          if (typeof step === "function") step(rows);
+                          else rows.push({ render: () => step });
+                        }
+                        return renderProcessRows(rows, toolResultsMap, toolClocks, false);
+                      };
                       // processViews also holds the notice lines of steps that show nothing else.
                       let processMessageCount = 0;
+                      let hasThinking = false;
                       let processToolCount = grouped.size;
                       let processRefIdx: number | undefined;
                       let revealProcess = false;
@@ -1550,7 +1632,7 @@ export function ChatWindow({ agentStrip, onLaunchPlugin, onOutputFiles, session,
                           if (isHiddenCustomMessage(processMessage)) continue;
                           revealProcess ||= Boolean(pendingSearchScroll && pendingSearchScroll.entryId === entryIds[processIdx]);
                           processMessageCount += 1;
-                          processViews.push(() => renderMessage(processIdx, { attachRef: false, keyPrefix: "process" }));
+                          processViews.push(rows => rows.push({ render: () => renderMessage(processIdx, { attachRef: false, keyPrefix: "process" }) }));
                           continue;
                         }
                         if (processMessage.role !== "assistant") continue;
@@ -1564,17 +1646,21 @@ export function ChatWindow({ agentStrip, onLaunchPlugin, onOutputFiles, session,
                           continue;
                         }
                         processRefIdx ??= visibleRefIndexByMessage.get(processIdx);
+                        hasThinking ||= blocks.some(block => block.type === "thinking");
                         processToolCount += countToolCallBlocks(blocks);
                         processMessageCount += 1;
-                        revealProcess ||= Boolean(pendingSearchScroll && entryIds[processIdx] === pendingSearchScroll.entryId && (!searchBlock || blocks.includes(searchBlock)));
-                        processViews.push(() => renderMessage(processIdx, {
-                          attachRef: false,
-                          keyPrefix: "process",
-                          messageOverride: message,
-                          showTimestamp: false,
-                          withNotices,
-                          processMode: "folded",
-                        }));
+                        const searchHit = Boolean(pendingSearchScroll && entryIds[processIdx] === pendingSearchScroll.entryId && (!searchBlock || blocks.includes(searchBlock)));
+                        revealProcess ||= searchHit;
+                        processViews.push(rows => {
+                          const render = (part: AssistantMessage, offset: number) => renderMessage(processIdx, {
+                            attachRef: false, keyPrefix: `process-${offset}`, messageOverride: part, blockOffset: offset,
+                            showTimestamp: false, withNotices, processMode: "folded",
+                          });
+                          if (searchHit || (withNotices && getTranscriptNotices(processMessage).length) ||
+                              ["error", "aborted", "length"].includes(message.stopReason ?? "")) {
+                            rows.push({ render: () => render(message, 0) });
+                          } else appendProcessRows(rows, message, toolResultsMap, render);
+                        });
                       }
 
                       // A tool result may be the last entry of an interrupted turn.
@@ -1603,7 +1689,7 @@ export function ChatWindow({ agentStrip, onLaunchPlugin, onOutputFiles, session,
                         const foldedMessages = messages.slice(userIdx + 1, finalAnswerMessage ? finalAssistantIdx : finalAssistantIdx + 1);
                         rendered.push(
                           <div
-                            key={`process-group-${messageKeys[groupStartIdx]}`}
+                            key={processKey}
                             ref={processRefIdx === undefined ? undefined : (el) => { messageRefs.current[processRefIdx] = el; }}
                           >
                             {/* Re-key on answer availability: useState reads defaultExpanded only
@@ -1611,7 +1697,7 @@ export function ChatWindow({ agentStrip, onLaunchPlugin, onOutputFiles, session,
                                 would otherwise stay open once its answer shows up, e.g. when
                                 switching between an answered and an unanswered leaf of the same
                                 turn. Manual toggles survive every other re-render. */}
-                            <ProcessDetailsGroup expansion={processExpansion} expansionKey={`${messageKeys[groupStartIdx]}-${answered}`} key={answered ? "answered" : "unanswered"} messageCount={processMessageCount} toolCallCount={processToolCount} durationMs={turnDurationMs} cost={sumCost(foldedMessages)} cacheMisses={summarizeCacheMisses(foldedMessages)} defaultExpanded={!answered} reveal={revealProcess} t={t}>
+                            <ProcessDetailsGroup hasThinking={hasThinking} expansion={processExpansion} expansionKey={`${messageKeys[groupStartIdx]}-${answered}`} key={answered ? "answered" : "unanswered"} messageCount={processMessageCount} toolCallCount={processToolCount} durationMs={turnDurationMs} cost={sumCost(foldedMessages)} cacheMisses={summarizeCacheMisses(foldedMessages)} defaultExpanded={!answered} reveal={revealProcess} t={t}>
                               {renderSteps}
                             </ProcessDetailsGroup>
                           </div>,
@@ -1637,8 +1723,13 @@ export function ChatWindow({ agentStrip, onLaunchPlugin, onOutputFiles, session,
                         const submittedPlan = [...plans.submissions].some(i => i >= groupStartIdx && i > executionStart && i < endIdx);
                         const writtenFiles = submittedPlan ? undefined : keepWrittenFiles(
                           finalViews,
-                          collectTurnDisplayFiles(turnContent, toolResultsMap, answerText, messageCwd).filter(f => !plans.documents.has(f.filePath)),
+                          collectTurnDisplayFiles(turnContent, toolResultsMap, answerText, messageCwd, {
+                            start: messages[groupStartIdx]?.timestamp, end: finalAnswerMessage.timestamp,
+                          }).filter(f => !plans.documents.has(f.filePath)),
                         );
+                        if (processMessageCount > 0 || (hasAnchor && turnDurationMs !== undefined)) {
+                          rendered.push(<div key={`answer-divider-${messageKeys[groupStartIdx]}`} className="uwork-answer-divider" aria-hidden="true" />);
+                        }
                         rendered.push(renderMessage(finalAssistantIdx, {
                           messageOverride: finalAnswerMessage,
                           writtenFiles,
@@ -1655,7 +1746,7 @@ export function ChatWindow({ agentStrip, onLaunchPlugin, onOutputFiles, session,
                 </div>
               </>;
             })()}
-            {isStreaming && hasStreamingContent && (
+            {messages.length === 0 && isStreaming && hasStreamingContent && (
               <StreamingReply store={streamingStore} onCommit={updatePromptAnchor} toolResults={toolResultsMap} modelNames={modelNames} cwd={messageCwd} onOpenFile={onOpenFile} onOpenSubagent={onOpenSubagent} onOpenPluginByServer={onOpenPluginByServer} />
             )}
 
@@ -1666,17 +1757,8 @@ export function ChatWindow({ agentStrip, onLaunchPlugin, onOutputFiles, session,
               </div>
             )}
 
-            {(agentRunning || isStreaming) && !isCompacting && (
-              <LiveWorkingIndicator
-                startedAt={(() => {
-                  for (let i = messages.length - 1; i >= 0; i--) {
-                    if (messages[i].role === "user") {
-                      return recordedMs((messages[i] as UserMessage).timestamp);
-                    }
-                  }
-                  return undefined;
-                })()}
-              />
+            {agentRunning && !isCompacting && messages.length === 0 && !hasStreamingContent && (
+              <div className="process-activity uwork-shimmer-text" role="status">正在处理</div>
             )}
 
             {bashRunning && !pendingBash && (
@@ -1691,36 +1773,22 @@ export function ChatWindow({ agentStrip, onLaunchPlugin, onOutputFiles, session,
               </div>
             )}
 
-            {pendingBash && (
+            {pendingBash && !pendingBash.result && (
+              <CommandStatus key={pendingBash.startedAt} id={`bash-${pendingBash.startedAt}`} label="执行命令" running
+                command={pendingBash.command} output={pendingBash.liveOutput} />
+            )}
+            {pendingBash?.result && (
               <MessageView
                 message={{
                   role: "bashExecution",
                   command: pendingBash.command,
-                  output: "",
                   ...pendingBash.result,
                   excludeFromContext: pendingBash.excludeFromContext,
-                  // Its own card: a later command's does not open because this one was opened.
                   timestamp: pendingBash.startedAt,
                 } as BashExecutionMessage}
                 sessionId={session?.id ?? sessionIdRef.current ?? undefined}
                 onOpenSubagent={onOpenSubagent}
               />
-            )}
-            {pendingBash?.liveOutput && !pendingBash.result && (
-              // Its last lines while it runs, at most as many rows once wrapped, as pi's
-              // TUI previews a command: the box keeps the bottom rows, a long line's end.
-              <div
-                aria-live="off"
-                className="rounded-md border border-border px-2.5 py-1.5 font-mono text-[12px] leading-[1.45] text-text-muted"
-                style={{ marginTop: -2, background: "var(--tool-bg)" }}
-              >
-                <pre
-                  className="m-0 flex flex-col justify-end overflow-hidden whitespace-pre-wrap break-words"
-                  style={{ maxHeight: `${LIVE_OUTPUT_PREVIEW_LINES * 1.45}em` }}
-                >
-                  <span>{liveOutputPreview(pendingBash.liveOutput)}</span>
-                </pre>
-              </div>
             )}
 
             <div ref={promptAnchorSpacerRef} aria-hidden="true" />
@@ -1787,7 +1855,6 @@ export function ChatWindow({ agentStrip, onLaunchPlugin, onOutputFiles, session,
             .new-session-context in app/globals.css; the side padding and
             width are inline here). */}
         {isEmptyNew && !quick && <UWorkDraftEmptyState />}
-        {!planning && progressView}
         {chatInputElement}
         {isEmptyNew && !panel && <OfficeSuggestions mobile={isMobile} onPick={prompt => {
           const input = chatInputRef?.current;
@@ -1831,8 +1898,30 @@ function SideChatDivider() {
   );
 }
 
-const StreamingReply = memo(function StreamingReply({ store, onCommit, toolResults, modelNames, cwd, onOpenFile, onOpenSubagent, onOpenPluginByServer }: {
+type ProcessRow = { call?: ToolCallContent; tool?: ToolCallContent; thought?: boolean; render: () => ReactNode };
+
+// Keep each original block available when the user opens a summary.
+function appendProcessRows(rows: ProcessRow[], message: AssistantMessage, results: Map<string, ToolResultMessage>,
+  render: (part: AssistantMessage, offset: number) => ReactNode, streaming = false, liveStage = streaming) {
+  const { content } = message;
+  for (let offset = 0; offset < content.length; offset++) {
+    const block = content[offset];
+    if (!block || (block.type === "text" && !block.text.trim()) ||
+        (block.type === "thinking" && !streaming && !block.deferred && !block.thinking.trim())) continue;
+    const tool = block.type === "toolCall" && canGroupTool(block, results, liveStage) ? block : undefined;
+    const part = splitAssistantBlockMessage(message, offset);
+    rows.push({
+      call: block.type === "toolCall" ? block : undefined, tool, thought: block.type === "thinking",
+      render: () => render(part, offset),
+    });
+  }
+}
+
+const StreamingReply = memo(function StreamingReply({ store, onCommit, rows = [], waiting, toolClocks, toolResults, modelNames, cwd, onOpenFile, onOpenSubagent, onOpenPluginByServer }: {
   store: StreamingStore;
+  rows?: ProcessRow[];
+  waiting?: boolean;
+  toolClocks?: import("@/lib/tool-clock").ToolClocks;
   /** Runs after each chunk is in the DOM. */
   onCommit: () => void;
   toolResults: Map<string, ToolResultMessage>;
@@ -1844,9 +1933,50 @@ const StreamingReply = memo(function StreamingReply({ store, onCommit, toolResul
 }) {
   const message = useStreamingSelector(store, selectStreamingMessage);
   useLayoutEffect(onCommit, [message, onCommit]);
-  if (!message) return null;
-  return <MessageView key={streamRateKey(message)} message={message} toolResults={toolResults} isStreaming modelNames={modelNames} cwd={cwd} onOpenFile={onOpenFile} onOpenSubagent={onOpenSubagent} onOpenPluginByServer={onOpenPluginByServer} />;
+  const live = [...rows];
+  if (message) appendProcessRows(live, message, toolResults, (part, offset) => (
+    <Fragment key={offset}>
+      <MessageView key={streamRateKey(message)} message={part} blockOffset={offset} toolResults={toolResults} processMode="live"
+        toolClocks={toolClocks} isStreaming modelNames={modelNames} cwd={cwd} onOpenFile={onOpenFile}
+        onOpenSubagent={onOpenSubagent} onOpenPluginByServer={onOpenPluginByServer} />
+    </Fragment>
+  ), true);
+  return <div className="process-live">
+    {renderProcessRows(live, toolResults, toolClocks, true)}
+    {!live.length && waiting && <div className="process-activity uwork-shimmer-text" role="status">正在处理</div>}
+  </div>;
 });
+
+function renderProcessRows(live: ProcessRow[], toolResults: Map<string, ToolResultMessage>,
+  toolClocks?: import("@/lib/tool-clock").ToolClocks, active = false) {
+  const views: ReactNode[] = [];
+  const recovered = recoveredReads(live, toolResults);
+  for (const { start, rows: run, tools } of processRuns(live)) {
+    const id = run[0].call?.toolCallId;
+    if (id && recovered.has(id)) {
+      views.push(<details key={id} className="text-xs text-text-muted">
+        <summary className="cursor-pointer">已重新读取文件</summary>
+        {run[0].render()}
+      </details>);
+      continue;
+    }
+    const current = active && start + run.length === live.length;
+    if (active && !tools.length && run[0].thought) {
+      if (current) views.push(<div key={`thought-${start}`} className="process-activity uwork-shimmer-text" role="status">正在思考</div>);
+      continue;
+    }
+    if (!tools.length || (!active && run.length === 1)) {
+      run.forEach((row, index) => views.push(<Fragment key={`body-${start + index}`}>{row.render()}</Fragment>));
+      continue;
+    }
+    views.push(
+      <LiveProcessGroup key={tools[0].toolCallId || `live-${start}`} tools={tools} results={toolResults} clocks={toolClocks} active={active} current={current}>
+        {() => run.map((row, index) => <Fragment key={index}>{row.render()}</Fragment>)}
+      </LiveProcessGroup>,
+    );
+  }
+  return views;
+}
 
 // A one-line notice is exactly as tall as its entrance animation pins it, and
 // its line sits dead centre: the two 1px borders, a 21px line box (14px at
@@ -2584,14 +2714,16 @@ function ExtensionCustomPanel({
         </div>
         {card ? (
           <div style={{ minHeight: 0, overflow: "auto" }}>
-            <PluginUiCard
-              sessionId={card.sessionId}
-              request={request}
-              title={summary || t("chat.extensionPanel")}
-              onAnswer={card.onAnswer}
-              onMessage={card.onMessage}
-              onFallBack={card.onFallBack}
-            />
+            <PanelErrorBoundary area="plugin-card" label="插件卡片">
+              <PluginUiCard
+                sessionId={card.sessionId}
+                request={request}
+                title={summary || t("chat.extensionPanel")}
+                onAnswer={card.onAnswer}
+                onMessage={card.onMessage}
+                onFallBack={card.onFallBack}
+              />
+            </PanelErrorBoundary>
           </div>
         ) : (
           <pre

@@ -1,3 +1,5 @@
+import { browserHub } from "./browser-session";
+import { controlHub } from "./computer-control";
 import type { AgentMessage, ThinkingLevel } from "@earendil-works/pi-agent-core";
 import type { PiStudioAgentEvent, ServerAgentEvent } from "./agent-events";
 import { getAgentDir, SessionManager, type AgentSessionEvent, type ModelRuntime } from "@earendil-works/pi-coding-agent";
@@ -534,6 +536,32 @@ export class AgentSessionWrapper {
 
   get sessionId(): string {
     return this.inner.sessionId;
+  }
+
+  canBrowse(): boolean {
+    const names = this.inner.getActiveToolNames();
+    return this.isAlive() && this.inner.getAllTools().some(tool => tool.name === "browser_use") && names.some(n => ["bash", "powershell", "edit", "write"].includes(n));
+  }
+
+  /** Read-only tool names for the context inspector; never sends a command or starts a run. */
+  getToolInspection(): { active: string[]; registered: Array<{ name: string; exposure?: string }>; chatOnly: boolean } | null {
+    if (!this.isAlive()) return null;
+    return {
+      chatOnly: Boolean(this.chatOnly),
+      active: this.inner.getActiveToolNames(),
+      registered: this.inner.getAllTools()
+        .filter(tool => tool.exposure !== "hidden")
+        .map(tool => ({ name: tool.name, exposure: tool.exposure })),
+    };
+  }
+
+  hasCuaTools(): boolean {
+    return this.inner.getAllTools().some(tool => tool.name === "computer_use_list_apps");
+  }
+
+  canControlComputer(): boolean {
+    const names = this.inner.getActiveToolNames();
+    return this.isAlive() && (this.inner.getAllTools().some(tool => tool.name === "computer_use") || this.hasCuaTools()) && names.some(name => ["bash", "powershell", "edit", "write"].includes(name));
   }
 
   get sessionFile(): string {
@@ -1640,9 +1668,22 @@ export class AgentSessionWrapper {
       // and a returned promise would run it before the command ends.
       switch (type) {
       case "prompt":
+        if (command.browserTicket) {
+          return await browserHub.ticket.run(command.browserTicket, () => this.runPrompt(command, promptCounted));
+        }
+        if (command.computerTicket) {
+          try {
+            return await controlHub.promptTicket.run(command.computerTicket, () => this.runPrompt(command, promptCounted));
+          } catch (error) {
+            controlHub.stop(this.sessionId);
+            throw error;
+          }
+        }
         return await this.runPrompt(command, promptCounted);
 
       case "abort": {
+        browserHub.sessions.get(this.sessionId)?.end();
+        controlHub.stop(this.sessionId);
         this.forceShutdownOnIdle = true;
         // Arm the forced cleanup now: the reset above ran before this flag,
         // and the final reset only runs once the SDK run has unwound.

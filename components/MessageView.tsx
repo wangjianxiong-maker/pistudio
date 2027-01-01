@@ -1,18 +1,21 @@
 "use client";
 
-import { Fragment, memo, useCallback, useState, useRef, useEffect, useMemo, type CSSProperties } from "react";
+import { Fragment, memo, useCallback, useState, useRef, useEffect, useLayoutEffect, useMemo, type ReactNode, type CSSProperties } from "react";
 import ReactMarkdown from "react-markdown";
 import { MarkdownBody } from "./MarkdownBody";
+import { AnswerFiles } from "./answer-files";
 import { SessionReferenceBlock } from "./SessionReferenceBlock";
 import { EXPANDABLE_TITLE_STYLE, ExpandableBlock } from "./ExpandableBlock";
 import { splitSessionReferences } from "@/lib/session-reference-block";
 import { ImagePreview } from "./ImagePreview";
+import { getFileIcon } from "./FileIcons";
+import { stripImagePromptHints } from "@/lib/image-prompt-hints";
 import { ThinkingIcon } from "./ThinkingIcon";
 import { copyText } from "@/lib/clipboard";
 import { useI18n } from "@/hooks/useI18n";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { parseCompactionSummary } from "@/lib/compaction-summary";
-import { getAssistantErrorMessage, getThinkingPreview, hasAssistantAnswer, isAssistantAborted, isAssistantTruncated, isEmptyThinkingBlock, splitThinkingPieces } from "@/lib/message-display";
+import { getAssistantErrorMessage, hasAssistantAnswer, isAssistantAborted, isAssistantTruncated, isEmptyThinkingBlock, splitThinkingPieces } from "@/lib/message-display";
 import { imageSrc } from "@/lib/image-content";
 import { stripAnsi } from "@/lib/ansi";
 import { formatTurnDuration, recordedMs } from "@/lib/turn-duration";
@@ -38,6 +41,7 @@ import type { SubagentToolDetails } from "@/lib/subagent-extension";
 import { toolActivity } from "@/lib/tool-activity";
 import { CODEMODE_TOOL_NAME, codemodeCalls, codemodeScript } from "@/lib/codemode-view";
 import { PluginToolCard } from "./PluginToolCard";
+import { PanelErrorBoundary } from "./PanelErrorBoundary";
 import { useWebCardForCall } from "./web-card-context";
 import type { WebCardTool } from "@/lib/web-card-shell";
 import { toolFieldsOfInput, toolInputPreview, type ToolField } from "@/lib/tool-fields";
@@ -61,6 +65,8 @@ import type {
 } from "@/lib/types";
 import { isRecord } from "@/lib/is-record";
 import { errorMessage } from "@/lib/errors";
+import { canGroupTool, classifyZCodeTool, isMcpSidePanelCall, toolRunSummary, type ZCodeToolCategory } from "@/lib/process-steps";
+export { canGroupTool };
 
 // CJK chars ~1 token each (GLM/DeepSeek/GPT-o200k); other chars ~4 chars/token.
 const CJK_PATTERN = /[\u3000-\u30ff\u3400-\u9fff\uf900-\ufaff\u{20000}-\u{2fa1f}\uac00-\ud7af]/u;
@@ -239,6 +245,7 @@ interface Props {
   showTimestamp?: boolean;
   /** Both live and folded steps omit reply controls. Only folded steps use timeline styling. */
   processMode?: "live" | "folded";
+  blockOffset?: number;
   isLastAssistant?: boolean;
   prevTimestamp?: number;
   sessionId?: string;
@@ -372,12 +379,12 @@ function haveSameRelevantToolEntries<T>(
   return true;
 }
 
-export const MessageView = memo(function MessageView({ message, isStreaming, toolResults, toolClocks, modelNames, cwd, onOpenFile, onOpenSubagent, onOpenPluginByServer, entryId, searchBlock, onFork, forkEntryId, forking, onEditContent, onCancelEdit, isEditing, showTimestamp, processMode, isLastAssistant, prevTimestamp, sessionId, writtenFiles, turnDurationMs, onCompact, isCompacting, compactError }: Props) {
+export const MessageView = memo(function MessageView({ message, isStreaming, toolResults, toolClocks, modelNames, cwd, onOpenFile, onOpenSubagent, onOpenPluginByServer, entryId, searchBlock, onFork, forkEntryId, forking, onEditContent, onCancelEdit, isEditing, showTimestamp, processMode, blockOffset, isLastAssistant, prevTimestamp, sessionId, writtenFiles, turnDurationMs, onCompact, isCompacting, compactError }: Props) {
   if (message.role === "user") {
     return <UserMessageView message={message as UserMessage} cwd={cwd} onOpenFile={onOpenFile} entryId={entryId} onFork={onFork} forkEntryId={entryId ?? forkEntryId} forking={forking} onEditContent={onEditContent} onCancelEdit={onCancelEdit} isEditing={isEditing} />;
   }
   if (message.role === "assistant") {
-    return <AssistantMessageView message={message as AssistantMessage} isStreaming={isStreaming} toolResults={toolResults} toolClocks={toolClocks} modelNames={modelNames} cwd={cwd} onOpenFile={onOpenFile} onOpenSubagent={onOpenSubagent} onOpenPluginByServer={onOpenPluginByServer} showTimestamp={showTimestamp} processMode={processMode} isLastAssistant={isLastAssistant} prevTimestamp={prevTimestamp} sessionId={sessionId} entryId={entryId} searchBlock={searchBlock} writtenFiles={writtenFiles} turnDurationMs={turnDurationMs} onCompact={onCompact} isCompacting={isCompacting} compactError={compactError} onFork={onFork} forkEntryId={entryId ?? forkEntryId} forking={forking} />;
+    return <AssistantMessageView message={message as AssistantMessage} isStreaming={isStreaming} toolResults={toolResults} toolClocks={toolClocks} modelNames={modelNames} cwd={cwd} onOpenFile={onOpenFile} onOpenSubagent={onOpenSubagent} onOpenPluginByServer={onOpenPluginByServer} showTimestamp={showTimestamp} processMode={processMode} blockOffset={blockOffset} isLastAssistant={isLastAssistant} prevTimestamp={prevTimestamp} sessionId={sessionId} entryId={entryId} searchBlock={searchBlock} writtenFiles={writtenFiles} turnDurationMs={turnDurationMs} onCompact={onCompact} isCompacting={isCompacting} compactError={compactError} onFork={onFork} forkEntryId={entryId ?? forkEntryId} forking={forking} />;
   }
   if (message.role === "toolResult") {
     // Rendered inline under its toolCall — skip standalone rendering if paired
@@ -413,6 +420,7 @@ export const MessageView = memo(function MessageView({ message, isStreaming, too
     && prev.isEditing === next.isEditing
     && prev.showTimestamp === next.showTimestamp
     && prev.processMode === next.processMode
+    && prev.blockOffset === next.blockOffset
     && prev.isLastAssistant === next.isLastAssistant
     && prev.prevTimestamp === next.prevTimestamp
     && prev.writtenFiles === next.writtenFiles
@@ -442,14 +450,16 @@ function UserMessageView({ message, cwd, onOpenFile, entryId, onFork, forkEntryI
   // Session files can hold `\r\n` or lone `\r` line endings (#680). Chrome renders
   // a lone `\r` as a space even in the pre-wrap raw-text view.
   // Copy uses this text too; the session file keeps the original endings.
-  const content = (
-    typeof message.content === "string"
-      ? message.content
-      : message.content
-          .filter((b): b is TextContent => b.type === "text")
-          .map((b) => b.text)
-          .join("\n")
-  ).replace(/\r\n?/g, "\n");
+  const content = stripImagePromptHints(
+    (
+      typeof message.content === "string"
+        ? message.content
+        : message.content
+            .filter((b): b is TextContent => b.type === "text")
+            .map((b) => b.text)
+            .join("\n")
+    ).replace(/\r\n?/g, "\n"),
+  );
 
   // An invoked skill shows as the same ZCode mention chip as in the composer
   // (click to expand its full instructions); the arguments after it are the
@@ -469,7 +479,11 @@ function UserMessageView({ message, cwd, onOpenFile, entryId, onFork, forkEntryI
   // collapsed line, so the conversation around it stays readable (#1716).
   const text = parsedMentions.rest;
   const segments = useMemo(() => splitSessionReferences(text), [text]);
-  const hasLeadingChips = Boolean(goal || skill || plugin || parsedMentions.tokens.length > 0);
+  // Uploaded files were written as leading @mentions; they read as attachment
+  // cards above the bubble instead of inline mention chips.
+  const fileTokens = parsedMentions.tokens.filter((tok) => tok.kind === "file");
+  const otherMentionTokens = parsedMentions.tokens.filter((tok) => tok.kind !== "file");
+  const hasLeadingChips = Boolean(goal || skill || plugin || otherMentionTokens.length > 0);
 
   const imageBlocks: ImageContent[] =
     typeof message.content === "string"
@@ -481,19 +495,47 @@ function UserMessageView({ message, cwd, onOpenFile, entryId, onFork, forkEntryI
   const copyTarget = commandText ?? content;
   const editTarget = commandText ? replaceUserMessageText(message, commandText) : message;
 
-  const imageBlocksNode = imageBlocks.length > 0 && (
-    <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-      {imageBlocks.map((img, i) => {
-        const src = imageSrc(img);
-        return (
-          <ImagePreview key={i} src={src}>
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={src}
-              alt=""
-              style={{ maxWidth: 240, maxHeight: 240, borderRadius: 6, objectFit: "contain", display: "block", border: "1px solid rgba(59,130,246,0.15)" }}
-            />
-          </ImagePreview>
+  // Only images sit above the bubble. File mentions remain inline document
+  // links inside it, as the Word/PDF icon and blue filename the user expects.
+  const sentAttachmentsNode = imageBlocks.length > 0 && (
+    <div className="sent-attachments">
+      <div className="sent-attachment-images">
+        {imageBlocks.map((img, i) => {
+          const src = imageSrc(img);
+          if (!src) return null;
+          return (
+            <ImagePreview key={i} src={src} className="sent-attachment-image-button">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={src} alt="" />
+            </ImagePreview>
+          );
+        })}
+      </div>
+    </div>
+  );
+  const fileLinksNode = fileTokens.length > 0 && (
+    <div className="uwork-user-file-links">
+      {fileTokens.map((tok, index) => {
+        const resolvedFile = tok.filePath && onOpenFile ? resolveLocalFilePath(tok.filePath, cwd) : null;
+        const inner = (
+          <>
+            <span className="uwork-user-file-link-icon" aria-hidden="true">{getFileIcon(tok.label, 18)}</span>
+            <span className="uwork-user-file-link-name">{tok.label}</span>
+          </>
+        );
+        return resolvedFile && onOpenFile ? (
+          <button
+            key={`${tok.raw}-${index}`}
+            type="button"
+            className="uwork-user-file-link"
+            onClick={() => onOpenFile(resolvedFile)}
+          >
+            {inner}
+          </button>
+        ) : (
+          <span key={`${tok.raw}-${index}`} className="uwork-user-file-link">
+            {inner}
+          </span>
         );
       })}
     </div>
@@ -520,7 +562,7 @@ function UserMessageView({ message, cwd, onOpenFile, entryId, onFork, forkEntryI
           />
         </span>
       )}
-      {parsedMentions.tokens.map((tok, index) => {
+      {otherMentionTokens.map((tok, index) => {
         const pluginVisual = tok.kind === "plugin" ? findPluginVisualByName(pluginVisuals, tok.label) : undefined;
         const resolvedFile = tok.kind === "file" && tok.filePath && onOpenFile
           ? resolveLocalFilePath(tok.filePath, cwd)
@@ -542,13 +584,22 @@ function UserMessageView({ message, cwd, onOpenFile, entryId, onFork, forkEntryI
   const canEdit = !!entryId && !!onEditContent;
   const canCancelEdit = !!isEditing && !!onCancelEdit;
 
+  const hasBubbleContent = Boolean(
+    fileTokens.length > 0
+    || mentionChips
+    || skillExpanded
+    || segments.some((segment) => segment.kind === "reference" || segment.text),
+  );
+
   return (
     <div
       style={{ marginBottom: 16, display: "flex", flexDirection: "column", alignItems: "flex-end" }}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
     >
-      <div style={{ display: "flex", alignItems: "flex-end", gap: 6, maxWidth: "85%" }}>
+      {sentAttachmentsNode}
+      {hasBubbleContent && (
+      <div className="chat-user-message" style={{ display: "flex", alignItems: "flex-end", gap: 6 }}>
         <div
           style={{
             flex: 1,
@@ -556,8 +607,8 @@ function UserMessageView({ message, cwd, onOpenFile, entryId, onFork, forkEntryI
             background: isEditing ? "color-mix(in srgb, var(--accent) 12%, var(--user-bubble-bg))" : "var(--user-bubble-bg)",
             border: isEditing ? "1px solid color-mix(in srgb, var(--accent) 62%, transparent)" : "1px solid transparent",
             boxShadow: isEditing ? "0 0 0 2px color-mix(in srgb, var(--accent) 16%, transparent)" : undefined,
-            borderRadius: 16,
-            padding: "10px 14px",
+            borderRadius: 22,
+            padding: "9px 15px",
             fontSize: "calc(14px + var(--chat-font-size-offset, 0px))",
             lineHeight: 1.6,
             color: "var(--text)",
@@ -565,7 +616,7 @@ function UserMessageView({ message, cwd, onOpenFile, entryId, onFork, forkEntryI
           }}
         >
           <div style={{ display: "flex", flexDirection: "column", gap: 8, minWidth: 0 }}>
-            {imageBlocksNode}
+            {fileLinksNode}
             {!inlineMentions && mentionChips}
             {skill && skillExpanded && (
               <div className="uwork-user-skill-drawer">
@@ -583,6 +634,7 @@ function UserMessageView({ message, cwd, onOpenFile, entryId, onFork, forkEntryI
         </div>
 
       </div>
+      )}
 
       {/* Bottom row: icon-only action buttons (Copy + Edit), no timestamp on user prompt */}
       <div style={{
@@ -673,6 +725,7 @@ function AssistantMessageView({
   onOpenPluginByServer,
   showTimestamp,
   processMode,
+  blockOffset = 0,
   isLastAssistant,
   prevTimestamp,
   sessionId,
@@ -698,6 +751,7 @@ function AssistantMessageView({
   onOpenPluginByServer?: (serverName: string, filePath?: string) => void;
   showTimestamp?: boolean;
   processMode?: "live" | "folded";
+  blockOffset?: number;
   isLastAssistant?: boolean;
   prevTimestamp?: number;
   sessionId?: string;
@@ -718,8 +772,8 @@ function AssistantMessageView({
   const forkTargetId = entryId ?? forkEntryId;
   const time = showTimestamp ? formatTime(message.timestamp) : null;
   const blockItems = useMemo(() => (message.content ?? [])
-    .map((block, originalIndex) => ({ block, originalIndex }))
-    .filter(({ block }) => !isEmptyThinkingBlock(block, { isStreaming })), [message.content, isStreaming]);
+    .map((block, index) => ({ block, originalIndex: blockOffset + index }))
+    .filter(({ block }) => !isEmptyThinkingBlock(block, { isStreaming })), [message.content, isStreaming, blockOffset]);
   const blocks = useMemo(() => blockItems.map(({ block }) => block), [blockItems]);
   const providerError = getAssistantErrorMessage(message, { isStreaming });
   const aborted = isAssistantAborted(message, { isStreaming });
@@ -764,9 +818,8 @@ function AssistantMessageView({
   const messageDurationMs = message.role === "assistant" ? recordedMs(message.durationMs) : undefined;
   const thinkingDurationFromFile = useMemo<number | undefined>(() => {
     const ms = messageDurationMs ?? (message.timestamp && prevTimestamp ? message.timestamp - prevTimestamp : undefined);
-    if (ms === undefined) return undefined;
-    const secs = Math.round(ms / 1000);
-    return secs > 0 ? secs : undefined;
+    if (ms === undefined || ms <= 0) return undefined;
+    return Math.max(1, Math.round(ms / 1000));
   }, [messageDurationMs, message.timestamp, prevTimestamp]);
 
   // Tool call durations in milliseconds: the execution time pi records on each result since 1.1,
@@ -842,28 +895,32 @@ function AssistantMessageView({
       const rate = streamTokensPerSecond(streamStartRef.current, tokens, now);
       if (rate !== null) setTps(rate);
     };
+    tick();
     const id = setInterval(tick, 300);
     return () => clearInterval(id);
   }, [isStreaming]);
 
+  const answerFiles = useMemo(() => ({ cwd, outputs: writtenFiles?.length ? new Set(writtenFiles.map(f => f.filePath)) : undefined }), [cwd, writtenFiles]);
   if (blocks.length === 0 && !isStreaming && !providerError && !truncated && !aborted) return null;
 
   // Process steps (inside the collapsible timeline, or tool/thinking steps without
   // answer text) never mount the reply action row so they stay tightly spaced with
   // zero vertical holes between consecutive steps.
   const folded = processMode === "folded";
+  const progressText = processMode === "live" && blocks.at(-1)?.type === "text" && textContent.trim().length > 0;
   const hasActionRow = !isStreaming && !processMode && (textContent.trim().length > 0 || stats.length > 0);
 
   return (
     <div
       data-message-role="assistant"
       data-entry-id={entryId}
-      className={folded ? "uwork-process-step-msg" : undefined}
-      style={{ marginBottom: folded ? 0 : (hasActionRow ? 16 : 6) }}
+      className={folded ? "uwork-process-step-msg" : processMode === "live" || isStreaming ? "uwork-process-live-msg" : undefined}
+      style={{ marginBottom: folded ? 0 : hasActionRow ? 16 : progressText ? "var(--chat-stage-gap, 8px)" : 2 }}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
     >
-      <div style={{ display: "flex", flexDirection: "column", gap: folded ? 8 : 10 }}>
+      <AnswerFiles.Provider value={answerFiles}>
+      <div style={{ display: "flex", flexDirection: "column", gap: folded ? 4 : 10 }}>
         {/* Group consecutive toolCall blocks (>=2) into a single ZCode-style summary row,
             keeping MCP side-panel opener cards ungrouped so their card stays visible. */}
         {(() => {
@@ -907,8 +964,9 @@ function AssistantMessageView({
                   toolResults={toolResults}
                   toolsNotRun={aborted || providerError !== null}
                   isStreaming={isStreaming}
-                  isThinkingActive={Boolean(isStreaming && block.type === "thinking" && originalIndex === lastOriginalIndex)}
+                  isThinkingActive={Boolean(isStreaming && block.type === "thinking" && !block.finished && originalIndex === lastOriginalIndex)}
                   streamingDuration={streamingDurations.get(originalIndex) ?? (block.type === "thinking" ? thinkingDurationFromFile : undefined)}
+                  streamingDurationEstimated={block.type === "thinking" && !streamingDurations.has(originalIndex) && thinkingDurationFromFile !== undefined}
                   toolCallDurations={toolCallDurations}
                   toolClocks={toolClocks}
                   cwd={cwd}
@@ -945,6 +1003,7 @@ function AssistantMessageView({
           });
         })()}
       </div>
+      </AnswerFiles.Provider>
 
       {providerError && (
         <div
@@ -1012,7 +1071,7 @@ function AssistantMessageView({
       )}
 
       {writtenFiles && writtenFiles.length > 0 && (
-        <TurnWrittenFiles files={writtenFiles} onOpenFile={onOpenFile} />
+        <TurnWrittenFiles cwd={cwd} files={writtenFiles} onOpenFile={onOpenFile} />
       )}
 
       {/* ZCode-style assistant bottom action row: hidden by default, shown on hover, always visible on the last reply */}
@@ -1100,24 +1159,26 @@ function AssistantMessageView({
   );
 }
 
-function BlockView({ block, searchTarget, toolResults, toolsNotRun, isStreaming, isThinkingActive, streamingDuration, toolCallDurations, toolClocks, cwd, onOpenFile, onOpenSubagent, onOpenPluginByServer, sessionId, entryId, blockIndex }: { block: AssistantContentBlock; searchTarget?: boolean; toolResults?: Map<string, ToolResultMessage>; toolsNotRun?: boolean; isStreaming?: boolean; isThinkingActive?: boolean; streamingDuration?: number; toolCallDurations?: Map<string, number>; toolClocks?: ToolClocks; cwd?: string; onOpenFile?: (filePath: string, target?: FileLinkTarget) => void; onOpenSubagent?: (sessionId: string, label: string) => void; onOpenPluginByServer?: (serverName: string, filePath?: string) => void; sessionId?: string; entryId?: string; blockIndex: number }) {
+function BlockView({ block, searchTarget, toolResults, toolsNotRun, isStreaming, isThinkingActive, streamingDuration, streamingDurationEstimated, toolCallDurations, toolClocks, cwd, onOpenFile, onOpenSubagent, onOpenPluginByServer, sessionId, entryId, blockIndex }: { block: AssistantContentBlock; searchTarget?: boolean; toolResults?: Map<string, ToolResultMessage>; toolsNotRun?: boolean; isStreaming?: boolean; isThinkingActive?: boolean; streamingDuration?: number; streamingDurationEstimated?: boolean; toolCallDurations?: Map<string, number>; toolClocks?: ToolClocks; cwd?: string; onOpenFile?: (filePath: string, target?: FileLinkTarget) => void; onOpenSubagent?: (sessionId: string, label: string) => void; onOpenPluginByServer?: (serverName: string, filePath?: string) => void; sessionId?: string; entryId?: string; blockIndex: number }) {
   if (block.type === "text") {
     return <div data-message-text data-search-target={searchTarget || undefined}><TextBlock block={block as TextContent} isStreaming={isStreaming} cwd={cwd} onOpenFile={onOpenFile} /></div>;
   }
   if (block.type === "thinking") {
-    return <ThinkingBlock block={block as ThinkingContent} duration={streamingDuration} isActive={isThinkingActive} sessionId={sessionId} entryId={entryId} blockIndex={blockIndex} />;
+    return <ThinkingBlock block={block as ThinkingContent} duration={streamingDuration} durationEstimated={streamingDurationEstimated} isActive={isThinkingActive} sessionId={sessionId} entryId={entryId} blockIndex={blockIndex} />;
   }
   if (block.type === "toolCall") {
     const tc = block as ToolCallContent;
     const result = toolResults?.get(tc.toolCallId);
+    const clockForCall = toolClocks?.get(tc.toolCallId);
     if (classifyZCodeTool(tc.toolName, Boolean(mcpToolLabel(tc.toolName, result?.details))) === "command") {
       const script = tc.toolName === CODEMODE_TOOL_NAME ? codemodeScript(tc.input) : null;
       const label = script ? toolActivity(codemodeCalls(result?.details).calls, script) : commandSummary(tc.input);
-      const running = !toolsNotRun && !result?.isError && (!result || (script !== null && !result.content.length));
-      return <CommandStatus label={label} running={running} failed={result?.isError} skipped={toolsNotRun && !result} />;
+      const clock = toolClocks?.get(tc.toolCallId);
+      const running = !toolsNotRun && !result?.isError && (clock ? "startedAt" in clock : !result || (script !== null && !result.content.length));
+      return <CommandStatus label={label} running={running} codemode={tc.toolName === CODEMODE_TOOL_NAME}
+        call={tc} result={result} failed={result?.isError} skipped={toolsNotRun && !result} clock={clockForCall} />;
     }
-    const duration = toolCallDurations?.get(tc.toolCallId);
-    return <ToolCallBlock block={tc} result={result} notRun={toolsNotRun} duration={duration} clock={toolClocks?.get(tc.toolCallId)} cwd={cwd} onOpenFile={onOpenFile} onOpenSubagent={onOpenSubagent} onOpenPluginByServer={onOpenPluginByServer} />;
+    return <ToolCallBlock block={tc} result={result} notRun={toolsNotRun} clock={toolClocks?.get(tc.toolCallId)} cwd={cwd} onOpenFile={onOpenFile} onOpenSubagent={onOpenSubagent} onOpenPluginByServer={onOpenPluginByServer} />;
   }
   return null;
 }
@@ -1134,7 +1195,7 @@ function TextBlock({ block, isStreaming, cwd, onOpenFile }: { block: TextContent
 // piece stays one text node.
 function ThinkingText({ text: rawText }: { text: string }) {
   // Escape sequences dropped, as in TextBlock (#1753).
-  const text = useMemo(() => stripAnsi(rawText), [rawText]);
+  const text = useMemo(() => stripAnsi(rawText).replace(/\r\n?/g, "\n").replace(/\n(?:[ \t]*\n)+/g, "\n"), [rawText]);
   const pieces = useMemo(() => splitThinkingPieces(text), [text]);
   if (pieces.length === 1) return text;
   // No memo: React already skips a div whose text is unchanged, and a memo
@@ -1143,11 +1204,44 @@ function ThinkingText({ text: rawText }: { text: string }) {
   return pieces.map((piece, index) => <div key={index}>{piece.text}</div>);
 }
 
+// Keep the last rendered details through the exit transition, including when
+// the caller stops deriving output as soon as its button is collapsed.
+const ProcessContent = memo(function ProcessContent({ children }: { open: boolean; children: ReactNode }) {
+  return <div style={{ minHeight: 0, overflow: "hidden" }}>{children}</div>;
+}, (_, next) => !next.open);
+
+export function ProcessDisclosure({ open, children }: { open: boolean; children: ReactNode }) {
+  const [mounted, setMounted] = useState(open);
+  const box = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (open) {
+      setMounted(true);
+      return;
+    }
+    if (!mounted) return;
+    // Wait for the actual transition (including a reversal). A timeout can
+    // remove the content mid-frame on slow devices or after a long layout.
+    const transitions = box.current?.getAnimations() ?? [];
+    if (!transitions.length) {
+      setMounted(false);
+      return;
+    }
+    let cancelled = false;
+    void Promise.allSettled(transitions.map(animation => animation.finished)).then(() => {
+      if (!cancelled) setMounted(false);
+    });
+    return () => { cancelled = true; };
+  }, [open, mounted]);
+  return (
+    <div ref={box} className="uwork-process-disclosure" data-open={open} inert={!open}>
+      {(open || mounted) && <ProcessContent open={open}>{children}</ProcessContent>}
+    </div>
+  );
+}
+
 const processBodyStyle: CSSProperties = {
   marginTop: 6,
-  marginLeft: 7,
-  paddingLeft: 14,
-  borderLeft: "2px solid color-mix(in srgb, var(--border) 80%, transparent)",
+  marginLeft: 24,
   fontSize: "calc(12.5px + var(--chat-font-size-offset, 0px))",
   lineHeight: 1.6,
   whiteSpace: "pre-wrap",
@@ -1164,15 +1258,34 @@ function ProcessChevron({ expanded }: { expanded: boolean }) {
   );
 }
 
-export function ThinkingBlock({ block, duration, isActive, sessionId, entryId, blockIndex }: {
+export function getThinkingPreview(raw: string): string {
+  // Only scan the newest slice: reasoning can grow to megabytes, while the
+  // collapsed row shows one line of what is currently being thought.
+  const tail = raw.length > 2048 ? raw.slice(-2048) : raw;
+  const text = stripAnsi(tail).replace(/\s+/g, " ").trim();
+  return text.length > 120 ? `…${text.slice(-120)}` : text;
+}
+
+function formatThinkingDuration(seconds: number, locale: string): string {
+  const total = Math.max(1, Math.round(seconds));
+  if (total < 60) return locale === "en" ? `${total}s` : locale === "ko" ? `${total}초` : `${total}秒`;
+  const minutes = Math.floor(total / 60);
+  const rest = total % 60;
+  if (locale === "en") return rest ? `${minutes}m ${rest}s` : `${minutes}m`;
+  if (locale === "ko") return rest ? `${minutes}분 ${rest}초` : `${minutes}분`;
+  return rest ? `${minutes}分${rest}秒` : `${minutes}分钟`;
+}
+
+export function ThinkingBlock({ block, duration, durationEstimated, isActive, sessionId, entryId, blockIndex }: {
   block: ThinkingContent;
   duration?: number;
+  durationEstimated?: boolean;
   isActive?: boolean;
   sessionId?: string;
   entryId?: string;
   blockIndex: number;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [expanded, setExpanded] = useState(isThinkingExpandedByDefault);
   const [content, setContent] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -1189,7 +1302,6 @@ export function ThinkingBlock({ block, duration, isActive, sessionId, entryId, b
   }
   const tRef = useRef(t);
   tRef.current = t;
-  const preview = getThinkingPreview(block.thinking);
 
   // Keep already-mounted blocks in sync when the preference changes.
   useEffect(() => {
@@ -1229,68 +1341,61 @@ export function ThinkingBlock({ block, duration, isActive, sessionId, entryId, b
     };
   }, [expanded, block.deferred, content, sessionId, entryId, blockIndex]);
 
+  const rawThinkingRef = useRef(block.thinking ?? "");
+  rawThinkingRef.current = block.thinking ?? "";
+  const [preview, setPreview] = useState(() => isActive ? getThinkingPreview(rawThinkingRef.current) : "");
+  useEffect(() => {
+    if (!isActive) {
+      setPreview("");
+      return;
+    }
+    const update = () => {
+      const next = getThinkingPreview(rawThinkingRef.current);
+      setPreview(prev => prev === next ? prev : next);
+    };
+    update();
+    const timer = window.setInterval(update, 100);
+    return () => window.clearInterval(timer);
+  }, [isActive]);
+  const durationSeconds = duration !== undefined && Number.isFinite(duration)
+    ? Math.max(1, Math.round(duration))
+    : undefined;
+
   return (
     <div className="uwork-process-step-enter" style={{ minWidth: 0 }}>
       <button
         type="button"
-        className={`uwork-process-row${isActive ? " is-running" : ""}`}
+        className={`uwork-process-row uwork-thinking-row${isActive ? " is-running" : ""}`}
+        aria-busy={expanded && loading}
         aria-expanded={expanded}
-        aria-label={`${t("i18n.thinking")}${preview ? `: ${preview}` : ""}`}
         onClick={() => setExpanded((v) => !v)}
       >
         <span className={`uwork-process-icon${isActive ? " is-thinking-pulse" : ""}`} aria-hidden="true">
           <ThinkingIcon size={16} />
         </span>
-        <span className={`uwork-process-label${isActive ? " uwork-shimmer-text" : ""}`}>
-          {isActive ? "正在思考" : t("i18n.thinking")}
+        <span className="uwork-process-label whitespace-nowrap">
+          {t("i18n.thinking")}
         </span>
+        {isActive && preview && <span className="uwork-thinking-preview">{preview}</span>}
+        {!isActive && durationSeconds !== undefined && (
+          <span className="uwork-thinking-duration">
+            {t(durationEstimated ? "i18n.thinkingDurationApprox" : "i18n.thinkingDuration", {
+              duration: formatThinkingDuration(durationSeconds, locale),
+            })}
+          </span>
+        )}
         <ProcessChevron expanded={expanded} />
       </button>
-      {expanded && (
+      <ProcessDisclosure open={expanded && (!block.deferred || content !== null || !!error)}>
         <div
           className="uwork-process-expanded-body"
-          style={{ ...processBodyStyle, color: error ? "var(--danger)" : "var(--text-muted)" }}
+          style={{ ...processBodyStyle, marginLeft: 7, borderLeft: "1px solid var(--border)", paddingLeft: 15, marginBlock: "3px 5px", color: error ? "var(--danger)" : "var(--text-muted)" }}
         >
-          {loading ? t("i18n.loadingThinking") : error ?? <ThinkingText text={(block.deferred ? content : block.thinking) ?? ""} />}
+          {error ?? <ThinkingText text={(block.deferred ? content : block.thinking) ?? ""} />}
         </div>
-      )}
+      </ProcessDisclosure>
     </div>
   );
-}
-
-type ZCodeToolCategory = "inspect" | "search" | "browse" | "command" | "write" | "edit" | "mcp" | "skill" | "subagent" | "other";
-
-function classifyZCodeTool(toolName: string, hasMcpLabel = false): ZCodeToolCategory {
-  if (hasMcpLabel || toolName.startsWith("mcp__")) return "mcp";
-  const n = toolName.toLowerCase();
-  if (n.includes("subagent") || n === "agent") return "subagent";
-  if (n.includes("skill")) return "skill";
-  if (n === "write" || n === "write_file" || n.includes("create_file")) return "write";
-  if (n === "edit" || n.includes("edit") || n.includes("patch") || n.includes("replace")) return "edit";
-  if (n === "bash" || n === "shell" || n === "powershell" || n === "codemode" || n.includes("bash") || n.includes("command") || n.includes("exec")) return "command";
-  if (n === "glob" || n === "grep" || n === "find" || n.includes("grep") || n.includes("find") || n.includes("search")) return "search";
-  if (n === "ls" || n.includes("list_dir") || n.includes("list_files")) return "browse";
-  if (n === "read" || n.includes("read") || n.includes("inspect")) return "inspect";
-  return "other";
-}
-
-const MCP_SIDE_PANEL_SERVERS = new Set([
-  "documents", "spreadsheets", "typst", "kicad", "zotero",
-  "wordcraft", "gridcraft", "deckcraft", "pdfcraft", "soundcraft", "vectorcraft", "designcraft", "cadcraft",
-  "pdf",
-  "presentations",
-  "excalidraw",
-  "photocraft",
-  "jupyter-notebook",
-  "flint",
-]);
-
-function isMcpSidePanelCall(mcpLabel: { server: string; tool: string } | null): boolean {
-  if (!mcpLabel) return false;
-  const server = mcpLabel.server.toLowerCase();
-  const tool = mcpLabel.tool.toLowerCase();
-  if (!MCP_SIDE_PANEL_SERVERS.has(server)) return false;
-  return tool.includes("open") || tool.includes("create") || tool.includes("render") || tool.includes("show") || tool.includes("view");
 }
 
 function simplifyProcessPath(raw: string, cwd?: string): string {
@@ -1357,7 +1462,14 @@ function ProcessSpinnerIcon({ size = 15 }: { size?: number }) {
   );
 }
 
-function ZCodeToolIcon({ category, running }: { category: ZCodeToolCategory; running?: boolean }) {
+function ZCodeToolIcon({ category, running }: { category: ZCodeToolCategory | "codemode"; running?: boolean }) {
+  if (category === "codemode") {
+    return (
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+        <path d="m6.5 7-5 5 5 5M17.5 7l5 5-5 5M14.5 4l-5 16" />
+      </svg>
+    );
+  }
   if (running) return <ProcessSpinnerIcon size={15} />;
   const color = "currentColor";
   if (category === "command") {
@@ -1440,13 +1552,17 @@ function summarizeToolGroup(
 } {
   let inspectCount = 0;
   let searchCount = 0;
+  let commandCount = 0;
+  let thinkingCount = 0;
   let editCount = 0;
   let otherCount = 0;
   for (const item of items) {
+    if (item.block.type === "thinking") thinkingCount++;
     if (item.block.type !== "toolCall") continue;
     const cat = classifyZCodeTool((item.block as ToolCallContent).toolName);
     if (cat === "inspect" || cat === "browse") inspectCount += 1;
     else if (cat === "search") searchCount += 1;
+    else if (cat === "command") commandCount += 1;
     else if (cat === "edit" || cat === "write") editCount += 1;
     else otherCount += 1;
   }
@@ -1454,17 +1570,89 @@ function summarizeToolGroup(
   const parts: string[] = [];
   if (inspectCount > 0) parts.push(`${verb}查阅 ${inspectCount} 项`);
   if (searchCount > 0) parts.push(`${verb}搜索 ${searchCount} 项`);
+  if (commandCount > 0) parts.push(`${verb}执行 ${commandCount} 条命令`);
   if (editCount > 0) parts.push(`${verb}修改 ${editCount} 文件`);
   if (otherCount > 0) parts.push(`${verb}调用 ${otherCount} 工具`);
+  if (!parts.length && thinkingCount) parts.push(`思考 ${thinkingCount} 次`);
   const icon: ZCodeToolCategory =
     editCount > 0
       ? "edit"
+      : commandCount > 0 ? "command"
       : searchCount > 0
         ? "search"
         : inspectCount > 0
           ? "inspect"
           : "other";
   return { label: parts.join("，") || `${verb}执行 ${items.length} 项操作`, icon };
+}
+
+function liveToolCaption(tool: ToolCallContent, result?: ToolResultMessage) {
+  const category = classifyZCodeTool(tool.toolName);
+  const input = tool.rawInput ? parseStreamingJson<Record<string, unknown>>(tool.rawInput) : tool.input;
+  const summary = typeof input?.displaySummary === "string" ? input.displaySummary.trim().split("\n")[0] : "";
+  if (summary) return summary;
+  if (tool.toolName === CODEMODE_TOOL_NAME) {
+    const script = codemodeScript(input);
+    return script ? toolActivity(codemodeCalls(result?.details).calls, script) : "正在运行代码";
+  }
+  if (category === "command") return "正在执行命令";
+  if (category === "search") return "正在搜索";
+  if (category === "browse") return "正在查看目录";
+  if (category === "inspect" || category === "write" || category === "edit") {
+    const name = typeof input?.path === "string" ? input.path.split(/[\\/]/).pop() : null;
+    const verb = category === "inspect" ? "读取" : category === "write" ? "写入" : "修改";
+    return name ? `${verb} ${name}` : `正在${verb}文件`;
+  }
+  return toolActivity([{ name: tool.toolName }]);
+}
+
+export function LiveProcessGroup({ tools, results, clocks, active, current, children }: {
+  tools: ToolCallContent[];
+  results: Map<string, ToolResultMessage>;
+  clocks?: ToolClocks;
+  active?: boolean;
+  current?: boolean;
+  children: () => ReactNode;
+}) {
+  const groupExpansionKey = tools[0]?.toolCallId ? `group:${tools[0].toolCallId}` : undefined;
+  const [expanded, setExpanded] = useState(() => Boolean(groupExpansionKey && isToolCallExpanded(groupExpansionKey)) || tools.some(tool => isToolCallExpanded(tool.toolCallId)));
+  const call = active && tools.findLast(tool => {
+    const clock = clocks?.get(tool.toolCallId);
+    return clock ? "startedAt" in clock : !results.has(tool.toolCallId);
+  });
+  const latest = call || tools[tools.length - 1];
+  const toolName = (current ? latest : tools[0]).toolName;
+  const icon = classifyZCodeTool(toolName);
+  const summary = tools.length === 1 && icon === "command" && toolName !== CODEMODE_TOOL_NAME
+    ? commandSummary(tools[0].input) : "";
+  const caption = summary && summary !== "执行命令" ? summary : toolRunSummary(tools);
+  const [action] = caption.split(" ", 1);
+  const activity = current ? liveToolCaption(latest, results.get(latest.toolCallId)) : "已" + toolRunSummary(tools);
+  return (
+    <div className="uwork-live-process-group" data-stage={active ? current ? "current" : "done" : undefined}>
+      <button type="button" className="uwork-process-row" aria-expanded={expanded} onClick={() => {
+        const next = !expanded;
+        if (groupExpansionKey) setToolCallExpanded(groupExpansionKey, next);
+        setExpanded(next);
+      }}>
+        <span className="uwork-process-icon" aria-hidden="true">
+          <ZCodeToolIcon category={toolName === CODEMODE_TOOL_NAME ? "codemode" : icon} />
+        </span>
+        {active ? (
+          <span key={current ? latest.toolCallId : "done"} className={`process-activity truncate${current ? " uwork-shimmer-text" : ""}`}>{activity}</span>
+        ) : icon === "command"
+          ? <CommandCaption codemode={toolName === CODEMODE_TOOL_NAME} running={!!call} label={caption} />
+          : <>
+            <span className={`uwork-process-label whitespace-nowrap${call ? " uwork-shimmer-text" : ""}`}>{action}</span>
+            <span className="min-w-0 truncate">{caption.slice(action.length).trimStart()}</span>
+          </>}
+        <ProcessChevron expanded={expanded} />
+      </button>
+      <ProcessDisclosure open={expanded}>
+        {expanded && <div className="uwork-process-timeline">{children()}</div>}
+      </ProcessDisclosure>
+    </div>
+  );
 }
 
 function ToolCallGroupView({
@@ -1546,8 +1734,8 @@ function ToolCallGroupView({
           <polyline points="9 18 15 12 9 6" />
         </svg>
       </button>
-      {expanded && (
-        <div className="uwork-process-timeline">
+      <ProcessDisclosure open={expanded}>
+        {expanded && <div className="uwork-process-timeline">
           {items.map(({ block, originalIndex }) => (
             <BlockView
               key={originalIndex}
@@ -1567,8 +1755,8 @@ function ToolCallGroupView({
               blockIndex={originalIndex}
             />
           ))}
-        </div>
-      )}
+        </div>}
+      </ProcessDisclosure>
     </div>
   );
 }
@@ -1611,27 +1799,79 @@ function ToolClockTime({ clock }: { clock: ToolClock }) {
   return <span style={{ fontSize: 11, color: "var(--text-dim)", flexShrink: 0, fontVariantNumeric: "tabular-nums" }}>{formatToolDuration(ms)}</span>;
 }
 
-// Commands are status text. Never mount a disclosure, even for a remembered open call.
-function CommandStatus({ label, running, failed, skipped }: {
-  label: string; running: boolean; failed?: boolean; skipped?: boolean;
+function CommandCaption({ label, running, codemode }: { label: string; running: boolean; codemode?: boolean }) {
+  if (running) return <span className="uwork-process-label whitespace-nowrap uwork-shimmer-text">{codemode ? "正在运行代码" : "正在执行命令"}</span>;
+  const detail = codemode
+    ? label.replace(/^(?:运行|执行)命令(?=、|等|$)/, "运行代码")
+    : label.replace(/^执行(?=命令|\s)\s*/, "");
+  return <>
+    <span className="uwork-process-label whitespace-nowrap">{codemode ? "代码" : "执行"}</span>
+    {detail && <span className="min-w-0 truncate">{detail}</span>}
+  </>;
+}
+
+const COMMAND_DETAIL_RENDER_LIMIT = 20_000;
+
+function CommandDetails({ call, result, command, output, failed }: {
+  call?: ToolCallContent; result?: ToolResultMessage; command?: string; output?: string; failed?: boolean;
 }) {
+  const { t } = useI18n();
+  const [showAll, setShowAll] = useState(false);
+  const input = call?.rawInput ? parseStreamingJson<Record<string, unknown>>(call.rawInput) : call?.input;
+  const rawSource = command ?? codemodeScript(input) ?? (typeof input?.command === "string" ? input.command : "");
+  const rawText = output ?? result?.content.filter(b => b.type === "text").map(b => b.text).join("\n") ?? "";
+  const source = stripAnsi(rawSource);
+  const text = stripAnsi(rawText).trimEnd();
+  const clipped = !showAll && (source.length > COMMAND_DETAIL_RENDER_LIMIT || text.length > COMMAND_DETAIL_RENDER_LIMIT);
+  const images = getMessageImages(result?.content ?? []);
+  if (!source && !text && !images.length) return null;
   return (
-    <div className="uwork-process-step-enter uwork-process-row uwork-command-status">
-      <span className="uwork-process-icon" aria-hidden="true">
-        <ZCodeToolIcon category="command" running={running} />
-      </span>
-      <span className={`uwork-process-meta${running ? " uwork-shimmer-text" : ""}`}>
-        {running && !label.startsWith("正在") ? "正在" : ""}{label}
-      </span>
-      {failed && <span style={{ color: "var(--danger)" }}>失败</span>}
-      {skipped && <span>未执行</span>}
+    <div className="uwork-command-details">
+      {clipped && (
+        <button type="button" className="uwork-detail-more" onClick={() => setShowAll(true)}>
+          {t("i18n.showAll")}
+        </button>
+      )}
+      {source && <pre>{clipped && source.length > COMMAND_DETAIL_RENDER_LIMIT ? `${source.slice(0, COMMAND_DETAIL_RENDER_LIMIT)}…` : source}</pre>}
+      {text && <pre style={{ color: failed ? "var(--danger)" : "var(--text-muted)" }}>{clipped && text.length > COMMAND_DETAIL_RENDER_LIMIT ? `${text.slice(0, COMMAND_DETAIL_RENDER_LIMIT)}…` : text}</pre>}
+      {images.length > 0 && <ResultImages images={images} isError={!!failed} />}
+    </div>
+  );
+}
+
+export function CommandStatus({ label, running, codemode, failed, skipped, call, result, command, output, id, clock }: {
+  label: string; running: boolean; codemode?: boolean; failed?: boolean; skipped?: boolean;
+  call?: ToolCallContent; result?: ToolResultMessage; command?: string; output?: string; id?: string;
+  clock?: ToolClock;
+}) {
+  const key = call?.toolCallId || id;
+  const [expanded, setExpanded] = useState(() => isToolCallExpanded(key));
+  return (
+    <div className="uwork-process-step-enter">
+      <button type="button" className="uwork-process-row uwork-command-status" aria-expanded={expanded}
+        onClick={() => {
+          setToolCallExpanded(key, !expanded);
+          setExpanded(!expanded);
+        }}>
+        <span className={`uwork-process-icon${running ? " is-thinking-pulse" : ""}`} aria-hidden="true">
+          <ZCodeToolIcon category={codemode ? "codemode" : "command"} running={running} />
+        </span>
+        <CommandCaption label={label} running={running} codemode={codemode} />
+        {clock && "startedAt" in clock && <ToolClockTime clock={clock} />}
+        {failed && <span className="shrink-0" style={{ color: "var(--danger)" }}>失败</span>}
+        {skipped && <span>未执行</span>}
+        <ProcessChevron expanded={expanded} />
+      </button>
+      <ProcessDisclosure open={expanded}>
+        <CommandDetails call={call} result={result} command={command} output={output} failed={failed} />
+      </ProcessDisclosure>
     </div>
   );
 }
 
 // `notRun`: the message ended aborted or in an error, so pi ran none of its
 // calls and no result will come (pi-agent-core's agent loop).
-function ToolCallBlock({ block, result, notRun, duration, clock, cwd, onOpenFile, onOpenSubagent, onOpenPluginByServer }: { block: ToolCallContent; result?: ToolResultMessage; notRun?: boolean; duration?: number; clock?: ToolClock; cwd?: string; onOpenFile?: (filePath: string, target?: FileLinkTarget) => void; onOpenSubagent?: (sessionId: string, label: string) => void; onOpenPluginByServer?: (serverName: string, filePath?: string) => void }) {
+function ToolCallBlock({ block, result, notRun, clock, cwd, onOpenFile, onOpenSubagent, onOpenPluginByServer }: { block: ToolCallContent; result?: ToolResultMessage; notRun?: boolean; clock?: ToolClock; cwd?: string; onOpenFile?: (filePath: string, target?: FileLinkTarget) => void; onOpenSubagent?: (sessionId: string, label: string) => void; onOpenPluginByServer?: (serverName: string, filePath?: string) => void }) {
   const { t } = useI18n();
   // A web plugin's card (ADR 0008) takes the body's place; the header stays this card's.
   const webCard = useWebCardForCall(block.toolName, block.toolCallId);
@@ -1704,9 +1944,10 @@ function ToolCallBlock({ block, result, notRun, duration, clock, cwd, onOpenFile
   const showWebCard = webCard !== null && !webCardFailed && !isStreamingInput;
 
   const isToolRunning = !result && !notRun;
+  const clockForCall = clock && "startedAt" in clock ? clock : undefined;
   const mcpSidePanel = isMcpSidePanelCall(mcpLabel) && !isError && !notRun;
   const mcpFilePath = mcpSidePanel ? extractMcpToolFilePath(block.input, cwd) : undefined;
-  const cardOpen = expanded || (showWebCard && webCard.requestId !== null);
+  const cardOpen = showWebCard && (expanded || webCard.requestId !== null);
   const planAction = block.input.action === "submit-review" ? "核对计划"
     : block.input.action === "register-doc" ? "保存计划记录"
     : block.input.action === "complete" ? "开始执行计划"
@@ -1745,7 +1986,7 @@ function ToolCallBlock({ block, result, notRun, duration, clock, cwd, onOpenFile
     return (
       <div className="uwork-process-step-enter" style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", minWidth: 0 }}>
         {patchedFiles.map(({ filePath }) => (
-          <button key={filePath} type="button" className="uwork-process-row" title={filePath} onClick={() => onOpenFile(filePath)}>
+          <button key={filePath} type="button" className="uwork-process-row" aria-description={filePath} onClick={() => onOpenFile(filePath)}>
             <span className="uwork-process-icon" aria-hidden="true"><ZCodeToolIcon category="edit" /></span>
             <span className="uwork-process-label">修改</span>
             <span className="uwork-process-meta uwork-process-file">{getFileName(filePath)}</span>
@@ -1783,9 +2024,10 @@ function ToolCallBlock({ block, result, notRun, duration, clock, cwd, onOpenFile
           </span>
           {!browsing && folder !== "." && folder !== "./" && <span className="uwork-process-meta" title={String(path)}>在 {scope} 中</span>}
           {status && <span className="uwork-process-label" style={isError ? { color: "var(--danger)" } : undefined}>{status}</span>}
+          {clockForCall && <ToolClockTime clock={clockForCall} />}
           <ProcessChevron expanded={expanded} />
         </button>
-        {expanded && (
+        <ProcessDisclosure open={expanded}>
           <div className="uwork-process-expanded-body uwork-query-results" style={{
             ...processBodyStyle,
             color: isError ? "var(--danger)" : "var(--text-muted)",
@@ -1796,7 +2038,7 @@ function ToolCallBlock({ block, result, notRun, duration, clock, cwd, onOpenFile
             {body}
             {resultImages.length > 0 && <ResultImages images={resultImages} isError={isError} />}
           </div>
-        )}
+        </ProcessDisclosure>
       </div>
     );
   }
@@ -1835,8 +2077,8 @@ function ToolCallBlock({ block, result, notRun, duration, clock, cwd, onOpenFile
               ? { lines: { start: line, end: line } } : undefined;
             onOpenFile(fileLinkPath, target);
           } : toggleExpanded}
-          title={fileLinkPath && !summary ? fileLinkPath : undefined}
-          aria-expanded={fileLinkPath ? undefined : cardOpen}
+          aria-description={fileLinkPath && !summary ? fileLinkPath : undefined}
+          aria-expanded={fileLinkPath ? undefined : expanded || cardOpen}
           style={cardOpen ? {
             display: "flex",
             alignItems: "center",
@@ -1866,12 +2108,13 @@ function ToolCallBlock({ block, result, notRun, duration, clock, cwd, onOpenFile
           </span>
           {previewText && (
             <span
-              title={rawPreviewText && rawPreviewText !== previewText ? rawPreviewText : undefined}
+              title={!fileLinkPath && rawPreviewText && rawPreviewText !== previewText ? rawPreviewText : undefined}
               className={`uwork-process-meta${useMonoPreview ? " is-mono" : ""}${fileLinkPath ? " uwork-process-file" : ""}`}
             >
               {previewText}
             </span>
           )}
+          {clockForCall && <ToolClockTime clock={clockForCall} />}
           {!mcpSidePanel && !fileLinkPath && (
             <svg
               width="13"
@@ -1908,19 +2151,22 @@ function ToolCallBlock({ block, result, notRun, duration, clock, cwd, onOpenFile
       {/* ── A web plugin's card: shown expanded, and always while it waits on an answer ── */}
       {showWebCard && (expanded || webCard.requestId !== null) && (
         <div style={{ borderTop: isError ? "1px solid rgba(248,113,113,0.25)" : "1px solid rgba(34,197,94,0.2)", background: "var(--bg)" }}>
-          <PluginToolCard
-            sessionId={webCard.sessionId}
-            cwd={webCard.cwd}
-            tool={webCardTool}
-            requestId={webCard.requestId}
-            onAnswer={webCard.answer}
-            onFallBack={webCard.fallBack}
-            onFailed={onWebCardFailed}
-          />
+          <PanelErrorBoundary area="plugin-tool-card" label="插件卡片">
+            <PluginToolCard
+              sessionId={webCard.sessionId}
+              cwd={webCard.cwd}
+              tool={webCardTool}
+              requestId={webCard.requestId}
+              onAnswer={webCard.answer}
+              onFallBack={webCard.fallBack}
+              onFailed={onWebCardFailed}
+            />
+          </PanelErrorBoundary>
         </div>
       )}
 
       {!showWebCard && (<>
+      <ProcessDisclosure open={expanded}>
       {/* ── Expanded: input args (only when no richer view exists) ── */}
       {expanded && (isStreamingInput || !isEditTool || (!result && !notRun && !editPreview)) && !patchFiles && (
         toolFields ? (
@@ -1953,6 +2199,7 @@ function ToolCallBlock({ block, result, notRun, duration, clock, cwd, onOpenFile
         )
       )}
 
+      </ProcessDisclosure>
       {/* ── Result images — always visible, independent of the collapsed details ── */}
       {resultImages.length > 0 && <ResultImages images={resultImages} isError={isError} />}
 
@@ -1973,6 +2220,7 @@ function ToolCallBlock({ block, result, notRun, duration, clock, cwd, onOpenFile
         </div>
       )}
 
+      <ProcessDisclosure open={expanded}>
       {/* ── Expanded: a pending edit's diff, from its arguments ── */}
       {editPreview && (
         <div style={{ borderTop: "1px solid rgba(34,197,94,0.15)", background: "var(--bg)" }}>
@@ -2008,6 +2256,7 @@ function ToolCallBlock({ block, result, notRun, duration, clock, cwd, onOpenFile
           />
         )
       )}
+      </ProcessDisclosure>
       </>)}
     </div>
     {mcpSidePanel && mcpLabel && (
@@ -2493,78 +2742,35 @@ function CompactionMessageView({ message }: { message: CustomMessage }) {
   const summary = getMessageText(message.content);
   const time = formatTime(message.timestamp);
   const tokensBefore = (message.details as { tokensBefore?: unknown } | undefined)?.tokensBefore;
-  // pi's notices.compactionCosts (#1265): what the compaction billed, in its card.
   const costNotice = getTranscriptNotices(message).find((notice) => notice.kind === "summary_cost" && notice.source === "compaction");
 
   return (
-    <div style={{ marginBottom: 16 }}>
-      <div
-        style={{
-          border: "1px solid var(--border)",
-          borderRadius: 8,
-          overflow: "hidden",
-          background: "var(--bg)",
-        }}
+    <div className="compaction-message">
+      <button
+        type="button"
+        aria-expanded={expanded}
+        title={expanded ? t("i18n.collapse") : t("i18n.expand")}
+        className="compaction-toggle"
+        onClick={() => setExpanded((v) => !v)}
       >
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: 8,
-            padding: "7px 10px",
-            borderBottom: "1px solid var(--border)",
-            background: "var(--bg-panel)",
-            color: "var(--text-muted)",
-          }}
-        >
-          <span style={{ fontFamily: "var(--font-mono)", fontSize: 11, fontWeight: 650 }}>
-            compaction
-          </span>
-          {time && <span style={{ marginLeft: "auto", color: "var(--text-dim)", fontSize: 10 }}>{time}</span>}
-        </div>
-
-        <div style={{ padding: "11px 13px 12px" }}>
-          <button
-            type="button"
-            aria-expanded={expanded}
-            title={expanded ? t("i18n.collapse") : t("i18n.expand")}
-            onClick={() => setExpanded((v) => !v)}
-            style={{
-              display: "flex",
-              alignItems: "flex-start",
-              gap: 8,
-              width: "100%",
-              padding: 0,
-              border: "none",
-              background: "transparent",
-              color: "var(--text)",
-              cursor: "pointer",
-              font: "inherit",
-              textAlign: "left",
-            }}
-          >
-            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0, marginTop: 4, color: "var(--text-muted)", transform: expanded ? "rotate(90deg)" : "none", transition: "transform 0.15s" }}>
-              <polyline points="4 2.5 7.5 6 4 9.5" />
-            </svg>
-            <span style={{ minWidth: 0 }}>
-              <span style={{ display: "block", fontSize: "calc(15px + var(--chat-font-size-offset, 0px))", fontWeight: 700, lineHeight: 1.35 }}>
-                {t("i18n.conversationCompacted")}
-              </span>
-              {typeof tokensBefore === "number" && Number.isFinite(tokensBefore) && (
-                <span style={{ display: "block", marginTop: 3, color: "var(--text-muted)", fontSize: "calc(13px + var(--chat-font-size-offset, 0px))", lineHeight: 1.5 }}>
-                  {t("i18n.compactedFromTokens", { tokens: tokensBefore.toLocaleString() })}
-                </span>
-              )}
-              {costNotice && (
-                <span style={{ display: "block", marginTop: 2, color: TRANSCRIPT_NOTICE_WARNING_COLOR, fontSize: "calc(12px + var(--chat-font-size-offset, 0px))", lineHeight: 1.5 }}>
-                  {transcriptNoticeText(t, costNotice)}
-                </span>
-              )}
+        <ProcessChevron expanded={expanded} />
+        <span className="compaction-labels">
+          <span>{t("i18n.conversationCompacted")}</span>
+          {typeof tokensBefore === "number" && Number.isFinite(tokensBefore) && (
+            <span className="compaction-count">
+              {t("i18n.compactedFromTokens", { tokens: tokensBefore.toLocaleString() })}
             </span>
-          </button>
-          {expanded && <CompactionSummaryDetails summary={summary} />}
-        </div>
-      </div>
+          )}
+          {costNotice && (
+            <span style={{ color: TRANSCRIPT_NOTICE_WARNING_COLOR }}>{transcriptNoticeText(t, costNotice)}</span>
+          )}
+        </span>
+        <span className="compaction-rule" aria-hidden="true" />
+        {time && <span className="compaction-time">{time}</span>}
+      </button>
+      <ProcessDisclosure open={expanded}>
+        <CompactionSummaryDetails summary={summary} />
+      </ProcessDisclosure>
     </div>
   );
 }
@@ -2574,7 +2780,7 @@ export function CompactionSummaryDetails({ summary }: { summary: string }) {
   const parsedSummary = useMemo(() => parseCompactionSummary(summary), [summary]);
 
   return (
-    <div style={{ marginTop: 10 }}>
+    <div className="compaction-summary">
       {parsedSummary.body ? (
         <MarkdownBody className="markdown-compaction-message">{parsedSummary.body}</MarkdownBody>
       ) : (
@@ -2926,7 +3132,8 @@ function BashExecutionView({ message }: { message: BashExecutionMessage }) {
   const running = message.exitCode === undefined && !message.cancelled && !message.output;
   return (
     <div style={{ marginBottom: 6 }}>
-      <CommandStatus label={message.cancelled ? "已取消命令" : "执行命令"} running={running}
+      <CommandStatus command={message.command} output={message.output} id={message.timestamp ? `bash-${message.timestamp}` : undefined}
+        label={message.cancelled ? "已取消命令" : "执行命令"} running={running}
         failed={!message.cancelled && message.exitCode !== undefined && message.exitCode !== 0} />
     </div>
   );

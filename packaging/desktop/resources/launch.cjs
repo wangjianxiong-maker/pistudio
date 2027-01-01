@@ -55,6 +55,7 @@ async function start() {
   const host = '127.0.0.1';
   const dir = runtimeDirectory();
   configurePath();
+  process.env.PISTUDIO_CHROMIUM = path.join(dir, 'bin', 'browser-use', 'chromium', process.platform === 'win32' ? 'chrome-headless-shell.exe' : 'chrome-headless-shell');
   const rotation = require(path.join(dir, 'rotate-preview-secrets.js')).rotatePreviewSecrets(path.join(dir, '.next'));
   if (!rotation.ok) throw new Error(`Cannot rotate preview secrets (${rotation.reason})`);
   // Keep WebKit's storage origin stable across launches. When the usual port
@@ -74,7 +75,7 @@ async function start() {
     if (error.code !== 'EADDRINUSE') throw error;
     port = await boundPort(net.createServer(), 0);
   }
-  Object.assign(process.env, { HOSTNAME: host, PI_STUDIO_HOSTNAME: host, PORT: String(port), NEXT_TELEMETRY_DISABLED: '1' });
+  Object.assign(process.env, { HOSTNAME: host, PI_STUDIO_HOSTNAME: host, PI_STUDIO_DESKTOP: '1', PORT: String(port), NEXT_TELEMETRY_DISABLED: '1' });
   await require(path.join(dir, 'server.js'));
   console.log(`PISTUDIO_READY=${process.env.PORT}`);
 }

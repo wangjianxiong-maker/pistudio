@@ -24,6 +24,7 @@ interface PluginMarketPanelProps {
   projects?: readonly PluginScopeProjectOption[];
   onOpenNativePlugins: () => void;
   onCreatePluginByChat: (initialPrompt: string) => void;
+  onSelectComposerPlugin?: (id: string) => void;
   onOpenUiPlugin?: (plugin: {
     id: string;
     name: string;
@@ -230,6 +231,7 @@ export function PluginMarketPanel({
   projects = [],
   onOpenNativePlugins,
   onCreatePluginByChat,
+  onSelectComposerPlugin,
   onOpenUiPlugin,
 }: PluginMarketPanelProps) {
   const [overview, setOverview] = useState<ClaudePluginsOverview>(EMPTY_OVERVIEW);
@@ -641,6 +643,10 @@ export function PluginMarketPanel({
         await runAction(item.id, { action: "enable", id: item.id });
         return;
       }
+      if ((item.id === "computer-use" || item.id === "browser-use") && onSelectComposerPlugin) {
+        onSelectComposerPlugin(item.id);
+        return;
+      }
       if (!customPrompt && isUiAppPlugin(item) && onOpenUiPlugin) {
         onOpenUiPlugin({
           id: item.id,
@@ -676,7 +682,7 @@ export function PluginMarketPanel({
         `请使用插件「${item.displayName}」协助我完成任务，先介绍可用能力并询问我的需求。`,
       );
     },
-    [onCreatePluginByChat, onOpenUiPlugin, runAction],
+    [onCreatePluginByChat, onSelectComposerPlugin, onOpenUiPlugin, runAction],
   );
 
   const handleUninstall = useCallback(

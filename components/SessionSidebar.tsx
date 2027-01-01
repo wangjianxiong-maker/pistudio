@@ -31,9 +31,6 @@ import {
   SIDEBAR_ROW_HEIGHTS,
   showLessFamilies,
   showMoreFamilies,
-  startOfLocalDay,
-  type RecentListInput,
-  type RecentSection,
   type SidebarListMode,
   type SidebarProject,
   type SidebarRow,
@@ -46,7 +43,6 @@ import {
   loadHiddenProjects,
   loadListMode,
   loadPinnedCollapsed,
-  loadRecentCollapsed,
   loadShowIgnoredFiles,
   loadSidebarTab,
   saveArchiveCollapsed,
@@ -55,7 +51,6 @@ import {
   saveHiddenProjects,
   saveListMode,
   savePinnedCollapsed,
-  saveRecentCollapsed,
   saveShowIgnoredFiles,
   saveSidebarTab,
   type SidebarTab,
@@ -119,7 +114,6 @@ import {
 import { isPageAttended, subscribePageAttention } from "@/lib/user-attention";
 import { useFilesPlacement } from "@/hooks/useFilesPlacement";
 import { useI18n } from "@/hooks/useI18n";
-import { formatShortRelativeTime } from "@/lib/i18n/format";
 import { useIsMobile, useTouchRows } from "@/hooks/useIsMobile";
 import { useResizablePanel } from "@/hooks/useResizablePanel";
 import { useScrollbarVisibility } from "@/hooks/useScrollbarVisibility";
@@ -132,7 +126,7 @@ import { FileExplorer, type FileExplorerHandle, type FileExplorerToast } from ".
 import { PiStudioTitle } from "./PiStudioTitle";
 import { ProjectWorktreePicker, type ProjectWorktreePickerHandle, type WorktreeRemoval } from "./ProjectWorktreePicker";
 import { SessionSearch } from "./SessionSearch";
-import { SessionActivityDot, SessionTree, sessionRowTitle, type SessionTreeReveal } from "./SessionTree";
+import { SessionActivityDot, SessionTree, scrollSidebarTitle, sessionRowTitle, type SessionTreeReveal } from "./SessionTree";
 import { menuFocusReturnTarget, SidebarMenu, SidebarMenuQuestion, type SidebarMenuAnchor, type SidebarMenuItem } from "./SidebarMenu";
 import { SidebarToast, type SidebarToastAction, type SidebarToastData } from "./SidebarToast";
 import {
@@ -299,6 +293,8 @@ interface Props {
   hiddenFinishedSessionIds?: Set<string>;
   onRunningSessionIdsChange?: (ids: Set<string>) => void;
   onSessionsChange?: (sessions: SessionInfo[]) => void;
+  onOpenMaterials?: () => void;
+  materialsActive?: boolean;
   onOpenPlugins?: () => void;
   pluginsActive?: boolean;
   onOpenAutomations?: () => void;
@@ -562,35 +558,6 @@ function useHeaderFit(ref: RefObject<HTMLElement | null>, labels: string): () =>
   return fit;
 }
 
-/**
- * The start of the viewer's local day (lib/session-tree.ts
- * startOfLocalDay()), moved on just after local midnight, and again when the
- * page is shown: a sleeping laptop's timer may fire late or not at all.
- */
-function useLocalDayStart(): number {
-  const [day, setDay] = useState(() => startOfLocalDay(Date.now()));
-  useEffect(() => {
-    let timer: number | undefined;
-    const update = () => {
-      const now = Date.now();
-      const start = startOfLocalDay(now);
-      setDay(start);
-      const tomorrow = new Date(start);
-      tomorrow.setDate(tomorrow.getDate() + 1);
-      window.clearTimeout(timer);
-      timer = window.setTimeout(update, tomorrow.getTime() - now + 1000);
-    };
-    update();
-    const onVisible = () => { if (document.visibilityState === "visible") update(); };
-    document.addEventListener("visibilitychange", onVisible);
-    return () => {
-      window.clearTimeout(timer);
-      document.removeEventListener("visibilitychange", onVisible);
-    };
-  }, []);
-  return day;
-}
-
 /** A menu placed below (or above) a button, lined up with one of its edges. */
 function buttonAnchor(element: HTMLElement, align: "start" | "end"): SidebarMenuAnchor {
   const rect = element.getBoundingClientRect();
@@ -599,8 +566,8 @@ function buttonAnchor(element: HTMLElement, align: "start" | "end"): SidebarMenu
 
 export { sameIdsOr };
 
-export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSideChat, onNewSession, controlRef, onNewSessionContextChange, initialSessionId, initialSessionLinked, skipInitialProjectSelection, onInitialRestoreDone, refreshKey, onSessionDeleted, selectedCwd: selectedCwdProp, onCwdChange, onOpenFile, onFileEntryMoved, onFileEntryDeleted, onOpenTerminal, explorerRefreshKey, onExplorerRefresh, onAtMention, onAtMentions, onInsertSessionReference, onBackgroundTaskDone, hiddenFinishedSessionIds, onRunningSessionIdsChange, onSessionsChange, onOpenPlugins, pluginsActive = false, onOpenAutomations, automationsActive = false, onOpenProjectFiles, floating, onToggleSidebar }: Props) {
-  const { locale, t } = useI18n();
+export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSideChat, onNewSession, controlRef, onNewSessionContextChange, initialSessionId, initialSessionLinked, skipInitialProjectSelection, onInitialRestoreDone, refreshKey, onSessionDeleted, selectedCwd: selectedCwdProp, onCwdChange, onOpenFile, onFileEntryMoved, onFileEntryDeleted, onOpenTerminal, explorerRefreshKey, onExplorerRefresh, onAtMention, onAtMentions, onInsertSessionReference, onBackgroundTaskDone, hiddenFinishedSessionIds, onRunningSessionIdsChange, onSessionsChange, onOpenMaterials, materialsActive = false, onOpenPlugins, pluginsActive = false, onOpenAutomations, automationsActive = false, onOpenProjectFiles, floating, onToggleSidebar }: Props) {
+  const { t } = useI18n();
   const isMobile = useIsMobile();
   // The session list's touch layout (tall rows, ⋯ always shown) follows a
   // finger, not only a phone's width: the CSS row sizes' switch.
@@ -708,7 +675,6 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
   // The list by project (groups) or by date across projects, and the date
   // sections folded there; both per browser.
   const [listMode, setListMode] = useState<SidebarListMode>("projects");
-  const [recentCollapsed, setRecentCollapsed] = useState<readonly RecentSection[]>([]);
   // True once the mount effect below has put the browser's folds back: set
   // in the same batch, so a render that has it has them too.
   const [sidebarPrefsRestored, setSidebarPrefsRestored] = useState(false);
@@ -719,7 +685,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
   // when the user folds or goes in or out, never on a restore, a drag, keys,
   // a resize or a layout switch, and not at all under reduced motion. The
   // current values tell a change from a repeat, which starts nothing.
-  const { phase: groupMotion, start: startGroupMotion, end: endGroupMotion } = useSidebarMotion();
+  const { phase: groupMotion, start: startGroupMotion, end: endGroupMotion } = useSidebarMotion(240);
   const { phase: filesFoldPhase, start: startFilesFold, end: endFilesFold } = useSidebarMotion();
   const { phase: archivePhase, start: startArchiveMotion, end: endArchiveMotion } = useSidebarMotion();
   const filesCollapsedRef = useRef(filesCollapsed);
@@ -1010,8 +976,6 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     if (hidden.length > 0) setHiddenProjectKeys(hidden);
     if (loadPinnedCollapsed()) setPinnedCollapsed(true);
     if (loadListMode() === "recent") setListMode("recent");
-    const recentFolds = loadRecentCollapsed();
-    if (recentFolds.length > 0) setRecentCollapsed(recentFolds);
     const archiveFolds = loadArchiveCollapsed();
     if (archiveFolds.length > 0) setArchiveCollapsed(archiveFolds);
     if (loadFilesCollapsed()) setFilesCollapsed(true);
@@ -1485,26 +1449,22 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     () => effectiveGroupExpansion(groupExpansion, keptOpenGroups),
     [groupExpansion, keptOpenGroups],
   );
-  // The recent list: the viewer's day and the folded date sections.
-  const today = useLocalDayStart();
-  const recentList = useMemo<RecentListInput>(
-    () => ({ today, collapsed: new Set(recentCollapsed) }),
-    [today, recentCollapsed],
-  );
+  const flatRecent = listMode === "recent" && !archiveView;
+  // Other pages retain the open session for navigation, but own the selection.
+  const activeSessionId = materialsActive || automationsActive || pluginsActive ? null : selectedSessionId;
   const model = useMemo(() => buildSessionTree({
     sessions: allSessions,
     uiState,
     runningIds: runningSessionIds,
     awaitingIds: awaitingInputSessionIds,
     unreadIds: unreadSessionIds,
-    selectedSessionId,
+    selectedSessionId: activeSessionId,
     currentProject,
     groupExpansion: shownGroupExpansion,
     moreShown,
     pinnedCollapsed,
     listMode,
-    recent: recentList,
-  }), [allSessions, uiState, runningSessionIds, awaitingInputSessionIds, unreadSessionIds, selectedSessionId, currentProject, shownGroupExpansion, moreShown, pinnedCollapsed, listMode, recentList]);
+  }), [allSessions, uiState, runningSessionIds, awaitingInputSessionIds, unreadSessionIds, activeSessionId, currentProject, shownGroupExpansion, moreShown, pinnedCollapsed, listMode]);
   // Built while the archive view is rendered, its way out included: it
   // leaves as it was, not empty.
   const archiveMounted = archiveMotion.archiveMounted;
@@ -1515,10 +1475,10 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     runningIds: runningSessionIds,
     awaitingIds: awaitingInputSessionIds,
     unreadIds: unreadSessionIds,
-    selectedSessionId,
+    selectedSessionId: activeSessionId,
     currentProject,
     collapsed: archiveCollapsedSet,
-  }) : []), [archiveMounted, allSessions, uiState, runningSessionIds, awaitingInputSessionIds, unreadSessionIds, selectedSessionId, currentProject, archiveCollapsedSet]);
+  }) : []), [archiveMounted, allSessions, uiState, runningSessionIds, awaitingInputSessionIds, unreadSessionIds, activeSessionId, currentProject, archiveCollapsedSet]);
   // The archive's projects, top to bottom, folded or not.
   const archiveGroups = useMemo(
     () => archiveRows.flatMap((row) => (row.kind === "archive-group" ? [row] : [])),
@@ -1889,7 +1849,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
       void applyUiState({ action: "set", ids: part, archived: false });
     }
     const message = families.length === 1
-      ? t("sidebar.restoredToast", { title: shortTitle(sessionRowTitle(families[0].root), TOAST_TITLE_MAX) })
+      ? t("sidebar.restoredToast", { title: shortTitle(sessionRowTitle(families[0].root, t), TOAST_TITLE_MAX) })
       : t("sidebar.restoredManyToast", { count: families.length });
     showToast(message, [
       {
@@ -1916,7 +1876,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
 
   const commitRename = useCallback(async (family: SessionFamily, renameValue: string) => {
     const session = family.root;
-    const title = sessionRowTitle(session);
+    const title = sessionRowTitle(session, t);
     const name = renameValue.trim();
     setRenamingRootId((current) => (current === session.id ? null : current));
     // No-op when unchanged: the fallback title (first message / id) isn't a
@@ -2019,18 +1979,11 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
       groupExpansion: shownGroupExpansion,
       pinnedCollapsed,
       listMode,
-      recent: recentList,
     }, sessionId);
     if (!location) return;
     if (location.unfoldPinned) {
       setPinnedCollapsed(false);
       savePinnedCollapsed(false);
-    }
-    const unfoldRecent = location.unfoldRecent;
-    if (unfoldRecent) {
-      const next = recentCollapsed.filter((section) => section !== unfoldRecent);
-      setRecentCollapsed(next);
-      saveRecentCollapsed(next);
     }
     if (location.unfoldGroup) {
       const next = { ...groupExpansion };
@@ -2047,7 +2000,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
       block: "nearest",
       ...(focus?.sessionId === sessionId ? { takeFocusFrom: focus.takeFocusFrom } : {}),
     });
-  }, [selectedSessionId, allSessions, uiState, runningSessionIds, shownGroupExpansion, groupExpansion, pinnedCollapsed, listMode, recentList, recentCollapsed, loading, uiStateLoaded, sidebarPrefsRestored, mainTreeShown, saveGroupChoices]);
+  }, [selectedSessionId, allSessions, uiState, runningSessionIds, shownGroupExpansion, groupExpansion, pinnedCollapsed, listMode, loading, uiStateLoaded, sidebarPrefsRestored, mainTreeShown, saveGroupChoices]);
 
   // Fork (the row menu's F): the server copies the family's current branch
   // into a new session beside it (POST /api/sessions/[id]/fork) and leaves
@@ -2108,7 +2061,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
       // The copy's name ends in the suffix that tells it from its source: the
       // toast's ellipsis cuts the name before it, never the suffix. A copy
       // left unnamed (its source had no title) is cut as other toasts are.
-      const title = sessionRowTitle(forked);
+      const title = sessionRowTitle(forked, t);
       const { head: message, tail } = splitBeforeForkSuffix(t("sidebar.forkedToast", { title }), title)
         ?? { head: t("sidebar.forkedToast", { title: shortTitle(title, TOAST_TITLE_MAX) }), tail: undefined };
       if (selectedSessionIdRef.current !== selectedAtClick) {
@@ -2152,7 +2105,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
       case "unpin": setFamilyPinned(family, false); break;
       case "rename":
         if (fromHeader) {
-          const next = window.prompt(t("sidebar.rename"), sessionRowTitle(family.root));
+          const next = window.prompt(t("sidebar.rename"), sessionRowTitle(family.root, t));
           if (next !== null) void commitRename(family, next);
         } else {
           startRename(family);
@@ -2165,7 +2118,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
       case "unarchive": restoreFamily(family); break;
       case "delete":
         if (fromHeader) {
-          if (window.confirm(`确定删除会话「${sessionRowTitle(family.root)}」吗？`)) {
+          if (window.confirm(`确定删除会话「${sessionRowTitle(family.root, t)}」吗？`)) {
             requestDelete(family, true);
           }
         } else {
@@ -2407,9 +2360,10 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
   // Folding the archive's projects: one header, or (Alt+click, the bar's
   // menu) every one of them. Saved per browser, the newest choice last.
   const saveArchiveFolds = useCallback((next: readonly string[]) => {
+    startGroupMotion(next.length > archiveCollapsed.length ? "out" : "in");
     setArchiveCollapsed(next);
     saveArchiveCollapsed(next);
-  }, []);
+  }, [archiveCollapsed.length, startGroupMotion]);
   const setAllArchiveGroupsExpanded = useCallback((expanded: boolean) => {
     const keys = archiveGroups.map((row) => row.project.key);
     const others = archiveCollapsed.filter((key) => !keys.includes(key));
@@ -2485,6 +2439,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     setAllGroupsExpanded(() => false);
     setProjectsSectionOpen(true);
   };
+  const taskListRef = useRef<HTMLDivElement>(null);
   const resetTasks = () => {
     setTaskLimit(GROUP_VISIBLE_LIMIT);
     setTasksSectionOpen(true);
@@ -2524,22 +2479,18 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     const row = model.rows.find((item) => (item.kind === "group-more" && item.projectKey === key)
       || (item.kind === "pinned-more" && key === PINNED_MORE_KEY));
     if (row?.kind !== "group-more" && row?.kind !== "pinned-more") return;
+    startGroupMotion("in");
     setMoreShown((prev) => showMoreFamilies(prev, key, row.nextShown));
-  }, [model.rows]);
+  }, [model.rows, startGroupMotion]);
   const handleShowLess = useCallback((key: string) => {
+    startGroupMotion("out");
     setMoreShown((prev) => showLessFamilies(prev, key));
-  }, []);
+  }, [startGroupMotion]);
 
-  const handleToggleRecentSection = (section: RecentSection) => {
-    const next = recentCollapsed.includes(section)
-      ? recentCollapsed.filter((item) => item !== section)
-      : [...recentCollapsed, section];
-    setRecentCollapsed(next);
-    saveRecentCollapsed(next);
-  };
 
   const handleTogglePinned = () => {
     const next = !pinnedCollapsed;
+    startGroupMotion(next ? "out" : "in");
     setPinnedCollapsed(next);
     savePinnedCollapsed(next);
     // Folded, the pinned section drops its "show more" window as a group does.
@@ -2601,7 +2552,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
   let menuBody: ReactNode = null;
   if (menu?.kind === "row" && menuRow) {
     const row = menuRow;
-    menuTitle = sessionRowTitle(row.family.root);
+    menuTitle = sessionRowTitle(row.family.root, t);
     menuLabel = t("sidebar.sessionActions");
     menuEntries = sessionMenuItems(row, t, (id, shiftKey) => runSessionAction(id, row, shiftKey));
   } else if (menu?.kind === "group") {
@@ -2699,6 +2650,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
   // Until pins and archive have loaded, archived rows would flash in.
   const treeLoading = loading || !uiStateLoaded;
   const treeProps = {
+    flatRecent,
     sharedScroll: true,
     layout: treeLayout,
     loading: treeLoading,
@@ -2718,7 +2670,6 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     onShowMore: handleShowMore,
     onShowLess: handleShowLess,
     onTogglePinned: handleTogglePinned,
-    onToggleRecentSection: handleToggleRecentSection,
     onArchiveFamily: requestArchiveFamily,
     onRestoreFamily: restoreFamily,
     onTogglePinFamily: setFamilyPinned,
@@ -2903,7 +2854,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     return model.rows.filter((row) => {
       if (row.kind === "footer-open" || row.kind === "footer-archived") return false;
       if (row.kind === "spacer" && row.key === "footer-spacer") return false;
-      if (listMode === "recent") return true;
+      if (listMode === "recent") return row.key !== "top-spacer";
       if (row.kind === "group" && !shownKeys.has(row.project.key)) return false;
       if (row.kind === "group-empty" && !shownKeys.has(row.project.key)) return false;
       if (row.kind === "group-more" && !shownKeys.has(row.projectKey)) return false;
@@ -2919,6 +2870,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     return total || 64;
   }, [visibleProjectRows, treeLayout, archiveView, archiveRows]);
   const recentTaskFamilies = useMemo(() => {
+    if (flatRecent) return [];
     const families = listSessionFamilies(allSessions);
     return families
       .filter((family) => !isFamilyArchived(family, uiState, runningSessionIds) && isTempWorkspacePath(family.root.cwd))
@@ -2932,14 +2884,37 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
         if (bPinned) return 1;
         return new Date(b.latestModified).getTime() - new Date(a.latestModified).getTime();
       });
-  }, [allSessions, uiState, runningSessionIds, isTempWorkspacePath]);
+  }, [allSessions, uiState, runningSessionIds, isTempWorkspacePath, flatRecent]);
   const visibleTaskFamilies = recentTaskFamilies.slice(0, taskLimit);
+
+  // 任务列表不再有“显示更多”按钮：滚动到这里时自动加载下一批；
+  // 内容还没撑满视口时没有可滚动的高度，就主动补到能滚动或加载完为止。
+  const loadMoreTasks = useCallback(() => {
+    setTaskLimit((limit) => {
+      const total = recentTaskFamilies.length;
+      return limit >= total ? limit : Math.min(total, limit + SHOW_MORE_STEP);
+    });
+  }, [recentTaskFamilies.length]);
+  const handleSectionsScroll = useCallback(() => {
+    const element = sectionsRef.current;
+    if (!element || !tasksSectionOpen || visibleTaskFamilies.length >= recentTaskFamilies.length) return;
+    if (element.scrollTop + element.clientHeight < element.scrollHeight - 160) return;
+    loadMoreTasks();
+  }, [tasksSectionOpen, visibleTaskFamilies.length, recentTaskFamilies.length, loadMoreTasks]);
+  useEffect(() => {
+    if (!tasksSectionOpen || visibleTaskFamilies.length >= recentTaskFamilies.length) return;
+    const element = sectionsRef.current;
+    const list = taskListRef.current;
+    // Measure the full list, not the animated grid track, while filling the viewport.
+    if (!element || !list || list.getBoundingClientRect().bottom > element.getBoundingClientRect().bottom + 1) return;
+    loadMoreTasks();
+  }, [tasksSectionOpen, visibleTaskFamilies.length, recentTaskFamilies.length, loadMoreTasks]);
 
   return (
     <div
       ref={setSidebarRoot}
       className={`session-sidebar uwork-sidebar${stacked ? " is-files-below" : ""}${stacked && filesCollapsed ? " is-files-collapsed" : ""}${stacked && filesFold.moving ? " is-files-folding" : ""}${toast ? " has-toast" : ""}`}
-      style={{ "--sidebar-files-height": `${filesSizer.width}px`, background: "rgb(251, 250, 252)" } as CSSProperties}
+      style={{ "--sidebar-files-height": `${filesSizer.width}px` } as CSSProperties}
       onFocus={(event) => { sidebarFocusRef.current = event.target; }}
       onBlur={(event) => { if (event.relatedTarget === null && !document.hasFocus()) return; if (!event.currentTarget.contains(event.relatedTarget)) sidebarFocusRef.current = null; }}
     >
@@ -3005,6 +2980,15 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
           </button>
           <button
             type="button"
+            className={`uwork-nav-item${materialsActive ? " is-active" : ""}`}
+            aria-current={materialsActive ? "page" : undefined}
+            onClick={onOpenMaterials}
+          >
+            <FolderIcon size={16} className="uwork-nav-icon" />
+            <span className="uwork-nav-label">资料空间</span>
+          </button>
+          <button
+            type="button"
             className={`uwork-nav-item${automationsActive ? " is-active" : ""}`}
             onClick={() => {
               if (onOpenAutomations) onOpenAutomations();
@@ -3038,7 +3022,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
       >
         <div className="uwork-task-list-header">
           <button type="button" className="uwork-task-list-title" onClick={resetTaskList}>
-            任务列表
+            {flatRecent ? "最近" : "任务列表"}
           </button>
           <button
             ref={searchButtonRef}
@@ -3072,6 +3056,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
                   className={`uwork-view-menu-item${listMode === "projects" ? " is-selected" : ""}`}
                   onClick={() => {
                     if (archiveView) setArchiveView(false);
+                    sectionsRef.current?.scrollTo(0, 0);
                     setListMode("projects");
                     saveListMode("projects");
                     setViewMenuOpen(false);
@@ -3090,6 +3075,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
                   className={`uwork-view-menu-item${listMode === "recent" ? " is-selected" : ""}`}
                   onClick={() => {
                     if (archiveView) setArchiveView(false);
+                    sectionsRef.current?.scrollTo(0, 0);
                     setListMode("recent");
                     saveListMode("recent");
                     setViewMenuOpen(false);
@@ -3131,17 +3117,17 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
         <SessionSearch
           open={sessionSearchOpen}
           query={sessionSearchQuery}
-          selectedSessionId={selectedSessionId}
+          selectedSessionId={activeSessionId}
           onSelectSession={handleSelectSessionFromList}
           onSelectSideChat={onSelectSideChat}
           sessions={allSessions}
           archivedSessionIds={archiveIndex.ids}
           projectNames={projectNames}
         >
-          <div ref={sectionsRef} className="uwork-sections-body scrollbar-subtle">
+          <div ref={sectionsRef} className="uwork-sections-body scrollbar-subtle" onScroll={handleSectionsScroll}>
             {/* Projects purpose section */}
-            <section className="uwork-purpose-section is-projects" data-folded={!projectsSectionOpen} aria-label="项目">
-              <div className="uwork-purpose-header">
+            <section className="uwork-purpose-section is-projects" data-flat={flatRecent} data-folded={!flatRecent && !projectsSectionOpen} aria-label={flatRecent ? "按最近更新" : "项目"}>
+              {!flatRecent && <div className="uwork-purpose-header">
                 <button
                   type="button"
                   className="uwork-purpose-toggle"
@@ -3176,9 +3162,9 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
                     <PlusIcon size={14} />
                   </button>
                 </div>
-              </div>
+              </div>}
 
-              <div className="uwork-section-clip" inert={!projectsSectionOpen}>
+              <div className="uwork-section-clip" inert={!flatRecent && !projectsSectionOpen}>
                 <div
                   className={`sidebar-sessions-views uwork-projects-tree-host${groupMotion ? " is-folding" : ""}`}
                   onTransitionEnd={(event) => {
@@ -3251,7 +3237,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
             </section>
 
             {/* Tasks purpose section */}
-            <section className="uwork-purpose-section is-tasks" data-folded={!tasksSectionOpen} aria-label="任务">
+            {!flatRecent && <section className="uwork-purpose-section is-tasks" data-folded={!tasksSectionOpen} aria-label="任务">
               <div className="uwork-purpose-header">
                 <button
                   type="button"
@@ -3280,7 +3266,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
               </div>
 
               <div className="uwork-section-clip" inert={!tasksSectionOpen}>
-                <div className="uwork-tasks-list">
+                <div ref={taskListRef} className="uwork-tasks-list">
                   {visibleTaskFamilies.length === 0 ? (
                     <div className="uwork-tasks-empty">暂无任务</div>
                   ) : (
@@ -3288,28 +3274,29 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
                       {visibleTaskFamilies.map((family) => {
                         const root = family.root;
                         const ids = familyIds(family);
-                        const isSelected = selectedSessionId !== null && ids.includes(selectedSessionId);
+                        const isSelected = activeSessionId !== null && ids.includes(activeSessionId);
                         const isRunning = ids.some((id) => runningSessionIds.has(id));
                         const isAwaiting = ids.some((id) => awaitingInputSessionIds.has(id));
                         const isUnread = !isSelected && ids.some((id) => unreadSessionIds.has(id));
                         const isPinned = typeof uiState.sessions?.[root.id]?.pinnedAt === "number";
                         const isArchiveConfirming = archiveConfirm?.kind === "family" && archiveConfirm.familyId === root.id;
-                        const title = sessionRowTitle(root);
-                        const nowDate = new Date();
+                        const title = sessionRowTitle(root, t);
                         return (
                           <div
                             key={root.id}
                             className={`uwork-task-row${isSelected ? " is-selected" : ""}${isPinned ? " is-pinned" : ""}${isArchiveConfirming ? " is-archive-confirming" : ""}`}
                             data-archive-confirming={isArchiveConfirming ? "true" : undefined}
+                            onPointerEnter={(event) => {
+                              if (event.pointerType !== "touch") scrollSidebarTitle(event.currentTarget);
+                            }}
                           >
                             <button
                               type="button"
                               className="uwork-task-main"
                               onClick={() => handleSelectSessionFromList(root)}
                             >
+                              <span className="uwork-task-title"><span className="sidebar-title-text">{title}</span></span>
                               <SessionActivityDot running={isRunning} awaiting={isAwaiting} unread={isUnread} />
-                              <span className="uwork-task-title">{title}</span>
-                              <span className="uwork-task-time">{formatShortRelativeTime(family.latestModified, locale, nowDate)}</span>
                             </button>
                             {!root.transient && !isArchiveConfirming && (
                               <button
@@ -3353,12 +3340,11 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
                           </div>
                         );
                       })}
-                      <SidebarPaging total={recentTaskFamilies.length} visible={visibleTaskFamilies.length} onChange={setTaskLimit} />
                     </>
                   )}
                 </div>
               </div>
-            </section>
+            </section>}
           </div>
         </SessionSearch>
       </div>

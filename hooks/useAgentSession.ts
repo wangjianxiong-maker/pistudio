@@ -1,4 +1,5 @@
 "use client";
+import { showBrowser, type BrowserGrant } from "@/lib/browser-panel-client";
 
 import type { AgentWireEvent, McpAppOpenEvent } from "@/lib/agent-events";
 import { useExtensionUi, type ExtensionUiDialogRequest } from "./useExtensionUi";
@@ -73,6 +74,9 @@ export interface SessionData {
     oldestEntryId: string | null;
     hasMore: boolean;
     turnsBefore: number;
+    hasNewer?: boolean;
+    newestEntryId?: string | null;
+    anchorEntryId?: string | null;
     thinkingLevel: string;
     model: { provider: string; modelId: string } | null;
   };
@@ -353,6 +357,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const [liveUserEntryIds, setLiveUserEntryIds] = useState<ReadonlyMap<AgentMessage, string>>(() => new Map());
   const [historyCursor, setHistoryCursor] = useState<string | null>(null);
   const [hasEarlierMessages, setHasEarlierMessages] = useState(false);
+  const [hasNewerMessages, setHasNewerMessages] = useState(false);
   const [earlierTurnCount, setEarlierTurnCount] = useState(0);
   // Outside React state: a streamed chunk must not re-render the whole chat (see StreamingStore).
   const [streamingStore] = useState(createStreamingStore);
@@ -489,6 +494,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const activeLeafIdRef = useRef<string | null>(null);
   const historyCursorRef = useRef<string | null>(null);
   const hasEarlierMessagesRef = useRef(false);
+  const hasNewerMessagesRef = useRef(false);
   const earlierTurnCountRef = useRef(0);
 
   sessionPropIdRef.current = session?.id ?? null;
@@ -498,6 +504,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   activeLeafIdRef.current = activeLeafId;
   historyCursorRef.current = historyCursor;
   hasEarlierMessagesRef.current = hasEarlierMessages;
+  hasNewerMessagesRef.current = hasNewerMessages;
   earlierTurnCountRef.current = earlierTurnCount;
   isCompactingRef.current = isCompacting;
   extensionUiCountRef.current = openExtensionUiCount;
@@ -838,6 +845,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       setHistoryCursor(d.context.oldestEntryId);
       setHasEarlierMessages(d.context.hasMore);
       setEarlierTurnCount(d.context.turnsBefore ?? 0);
+      if (!before) setHasNewerMessages(false);
       setData((prev) => {
         if (!prev || prev.sessionId !== sid) return prev;
         const context = before ? {
@@ -874,6 +882,42 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       if (!options?.signal?.aborted) console.error("Failed to load context:", e);
     }
   }, []);
+
+  /** Load a bounded window around a saved history anchor in one request. */
+  const loadContextAround = useCallback(async (
+    sid: string,
+    leafId: string | null,
+    anchorId: string,
+    options?: { tail?: number; signal?: AbortSignal },
+  ) => {
+    try {
+      const params = new URLSearchParams({ deferThinking: "1", deferMedia: "1", anchor: anchorId });
+      if (leafId) params.set("leafId", leafId);
+      if (options?.tail) params.set("tail", String(options.tail));
+      const res = await fetch(`/api/sessions/${encodeURIComponent(sid)}/context?${params}`, { signal: options?.signal });
+      if (!res.ok) return null;
+      const d = await res.json() as { context: SessionData["context"] };
+      if (sessionIdRef.current !== sid || options?.signal?.aborted || !sessionHookMountedRef.current) return null;
+      setHistoryCursor(d.context.oldestEntryId);
+      setHasEarlierMessages(d.context.hasMore);
+      setHasNewerMessages(d.context.hasNewer === true);
+      setEarlierTurnCount(d.context.turnsBefore ?? 0);
+      setData((prev) => prev && prev.sessionId === sid ? { ...prev, context: d.context } : prev);
+      setMessages(d.context.messages);
+      setEntryIds(d.context.entryIds ?? []);
+      return d.context;
+    } catch (e) {
+      if (!options?.signal?.aborted) console.error("Failed to load context around anchor:", e);
+      return null;
+    }
+  }, []);
+
+  /** Return from a restored middle window to the newest page of the branch. */
+  const loadLatestContext = useCallback(async () => {
+    const sid = sessionIdRef.current;
+    if (!sid) return null;
+    return loadContext(sid, activeLeafIdRef.current, undefined, { tail: 50 });
+  }, [loadContext]);
 
   const loadTools = useCallback(async (sid: string) => {
     try {
@@ -1777,7 +1821,15 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   }, [addNotice, applyExtensionDisplays, applyLiveUsage, cancelEventStreamGrace, closeEvents, dispatch, extensionUiConnected, handleExtensionUiRequest, loadSession, markPromptLanded, notifyPromptStage, onAgentEnd, onSessionEnded, onToolEnd, onMcpAppOpen, opts.chatInputRef, onStreamOutput, refreshContextUsage, removeExtensionDialog, scheduleEventStreamClose, settleUiStage, syncLiveModel]);
   handleAgentEventRef.current = handleAgentEvent;
 
-  const handleSend = useCallback(async (message: string, images?: AttachedImage[]) => {
+  const handleSend = useCallback(async (message: string, images?: AttachedImage[], computerTicket?: string, browser?: BrowserGrant) => {
+    const controlSession = sessionIdRef.current;
+    const cancelControl = () => {
+      if (!computerTicket || !controlSession) return;
+      void fetch("/api/computer-use", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "cancel", session: controlSession, ticket: computerTicket }),
+      }).catch(() => {});
+    };
     const trimmedMessage = message.trim();
     if (!trimmedMessage && !images?.length) return;
     const activePanel = sessionIdRef.current ? getActivePanel?.(sessionIdRef.current) : undefined;
@@ -1787,6 +1839,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     if (bashRunningRef.current || (agentRunningRef.current && !isBashCommand)) {
       // pi's TUI says why a second command waits.
       if (bashRunningRef.current && isBashCommand) addNotice({ type: "warning", message: translate("chat.bashAlreadyRunning") });
+      cancelControl();
       restoreSubmission(message, images, composerDraftKey);
       return;
     }
@@ -1797,6 +1850,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       setEdit(null);
       if (!(await handleNavigateRef.current?.(entryId))) {
         setEdit(entryId);
+        cancelControl();
         restoreSubmission(message, images, composerDraftKey);
         return;
       }
@@ -1885,6 +1939,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         promptRequestStarted = true;
         const queuedAck = await sendAgentCommand<{ queued?: boolean }>(sid, {
           type: "prompt",
+          ...(browser && browser.session === sid ? { browserTicket: browser.ticket } : {}),
+          ...(computerTicket ? { computerTicket } : {}),
           message,
           ...(activePanel ? { activePanel } : {}),
           ...(activeDiagramId ? { activeDiagramId } : {}),
@@ -1898,6 +1954,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         promptRequestStarted = true;
         const queuedAck = await sendAgentCommand<{ queued?: boolean }>(session.id, {
           type: "prompt",
+          ...(browser && browser.session === session.id ? { browserTicket: browser.ticket } : {}),
+          ...(computerTicket ? { computerTicket } : {}),
           message,
           ...(activePanel ? { activePanel } : {}),
           ...(activeDiagramId ? { activeDiagramId } : {}),
@@ -1907,11 +1965,13 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       } else {
         throw new Error("No active session for the prompt");
       }
+      if (browser && sentSessionId === browser.session) showBrowser(browser);
       setPromptMissingCwd(null);
       if (isSlashCommandPrompt && sentSessionId) {
         void waitForPromptSettlement(sentSessionId, promptRunId);
       }
     } catch (e) {
+      cancelControl();
       console.error("Failed to send message:", e);
       const definitivelyRejected = !promptRequestStarted || isPromptRejectedError(e);
       // A transport/proxy failure after dispatch is ambiguous: the server may
@@ -2675,7 +2735,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
 
   return {
     // State
-    data, loading, error, activeLeafId, messages, activeToolResults, toolClocks, entryIds, messageKeys, liveUserEntryIds, historyCursor, hasEarlierMessages, earlierTurnCount, streamingStore,
+    data, loading, error, activeLeafId, messages, activeToolResults, toolClocks, entryIds, messageKeys, liveUserEntryIds, historyCursor, hasEarlierMessages, hasNewerMessages, earlierTurnCount, streamingStore,
     agentRunning, modelNames, modelList, modelError, missingCwd, canForkMissingCwd, modelScopeWarnings, isModelScopeActive, allModelList, modelThinkingLevels, modelThinkingLevelMaps, newSessionModel, toolPreset, thinkingLevel,
     retryInfo, contextUsage, systemPrompt, forkingEntryId,
     isCompacting, compactError, compactResult, currentModel, displayModel, modelSwitching, sessionStats, autoCompactionEnabled,
@@ -2701,7 +2761,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     cancelEdit: editEntryId ? cancelEdit : undefined,
     addNotice,
     setNoticePaused,
-    handleToolPresetChange, handleThinkingLevelChange, handleSetDefaultModel, handleSetDefaultThinkingLevel, loadTools, loadSlashCommands, requestArgumentCompletions, loadAllModels, setActiveLeafId, setData, setMessages, loadContext,
+    handleToolPresetChange, handleThinkingLevelChange, handleSetDefaultModel, handleSetDefaultThinkingLevel, loadTools, loadSlashCommands, requestArgumentCompletions, loadAllModels, setActiveLeafId, setData, setMessages, loadContext, loadContextAround, loadLatestContext,
     dispatch, setAgentRunning, setForkingEntryId, ensureNewSession,
     bashRunning, pendingBash,
     // Subscriptions

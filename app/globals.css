@@ -97,13 +97,14 @@ html.dark,
   --bg-subtle: rgba(255,255,255,0.04);
 }
 
-/* iWork light: the solid web sidebar tint matches iWork's translucent macOS sidebar (#f1f0f2). */
+/* iWork light */
 html[data-theme="iwork"],
 [data-theme="iwork"] {
   color-scheme: light;
   --bg: #f5f5f5;
   --bg-panel: #f0f0f0;
-  --sidebar-bg: #f1f0f2;
+  --sidebar-bg: rgb(247, 247, 249);
+  --workspace-bg: #ffffff;
   --bg-hover: rgba(13, 13, 13, 0.05);
   --bg-selected: rgba(13, 13, 13, 0.05);
   --border: rgba(13, 13, 13, 0.10);
@@ -1329,8 +1330,7 @@ pre, code {
   border-radius: 6px;
   padding: 2px 6px;
   color: var(--text);
-  font-family: var(--font-mono);
-  font-size: 0.88em;
+  font: inherit;
 }
 .markdown-body .contains-task-list {
   padding-inline-start: 0;
@@ -1501,70 +1501,6 @@ pre, code {
 .markdown-custom-message .markdown-table-frame,
 .markdown-custom-message .markdown-code-block {
   margin: 4px 0;
-}
-
-.markdown-compaction-message {
-  line-height: 1.5;
-}
-.markdown-compaction-message p { margin: 0 0 7px; }
-.markdown-compaction-message h1,
-.markdown-compaction-message h2,
-.markdown-compaction-message h3,
-.markdown-compaction-message h4,
-.markdown-compaction-message h5,
-.markdown-compaction-message h6 {
-  margin: 8px 0 3px;
-  line-height: 1.25;
-}
-.markdown-compaction-message ul,
-.markdown-compaction-message ol {
-  margin: 4px 0 8px;
-}
-.markdown-compaction-message li { margin: 2px 0; }
-.markdown-compaction-message .markdown-table-frame,
-.markdown-compaction-message .markdown-code-block {
-  margin: 6px 0;
-}
-
-.compaction-file-details {
-  margin-top: 10px;
-  padding-top: 8px;
-  border-top: 1px solid var(--border);
-  color: var(--text-muted);
-  font-size: 12px;
-}
-.compaction-file-details summary {
-  cursor: pointer;
-  font-weight: 600;
-  line-height: 1.4;
-}
-.compaction-file-section {
-  margin-top: 8px;
-}
-.compaction-file-title {
-  margin-bottom: 4px;
-  color: var(--text);
-  font-size: 11px;
-  font-weight: 650;
-}
-.compaction-file-list {
-  max-height: 180px;
-  margin: 0;
-  padding: 7px 8px;
-  overflow: auto;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--bg-panel);
-  font-family: var(--font-mono);
-  font-size: 11px;
-  line-height: 1.45;
-  list-style: none;
-}
-.compaction-file-list li {
-  overflow-wrap: anywhere;
-}
-.compaction-file-list li + li {
-  margin-top: 3px;
 }
 
 .markdown-code-block {
@@ -2881,10 +2817,11 @@ html[data-pistudio="macos"] .uwork-sidebar {
 }
 .app-shell-root {
   --theme-panel: var(--sidebar-bg, var(--bg-panel));
+  --workspace-shell-bg: var(--custom-sidebar, var(--theme-panel));
   --theme-text: var(--text);
   --theme-muted: var(--text-muted);
   --theme-dim: var(--text-dim);
-  --theme-canvas: var(--bg);
+  --theme-canvas: var(--workspace-bg, var(--bg));
   --theme-input: var(--input-bg, var(--bg));
 }
 
@@ -3025,37 +2962,14 @@ html[data-pistudio="macos"] .uwork-sidebar {
     display: none !important;
     pointer-events: none !important;
   }
-  .app-shell-root {
-    --sidebar-container-bg: rgb(251, 250, 252);
-    --sidebar-bg: rgb(251, 250, 252);
-    --custom-sidebar: rgb(251, 250, 252);
-    --custom-workspace: #ffffff;
-    --custom-input: #ffffff;
-    --input-bg: #ffffff;
-    --bg: #ffffff;
-  }
-  .sidebar-container,
-  .uwork-sidebar,
-  .uwork-sidebar-footer {
-    background: rgb(251, 250, 252) !important;
-  }
-  .workspace-stage,
-  .workspace-chat-frame,
-  .chat-content,
-  .office-home {
-    background: #ffffff !important;
-  }
-  .uwork-composer-card {
-    background: #ffffff !important;
-  }
-
   .right-panel-container {
     overflow: hidden;
     border-radius: var(--workspace-panel-radius);
-    transition: width var(--panel-motion), min-width var(--panel-motion);
+    transition: width var(--panel-motion), min-width var(--panel-motion), margin-left var(--panel-motion);
     flex-shrink: 0;
   }
   .right-panel-container.right-panel-open {
+    margin-left: var(--workspace-shell-inset);
     border: 1px solid var(--border);
     width: var(--right-panel-width, 50%);
     min-width: 300px;
@@ -3346,6 +3260,205 @@ html[data-pistudio="macos"] .uwork-sidebar {
   background: color-mix(in srgb, var(--text) 3.5%, var(--bg));
 }
 
+/* Images and documents share the same scrollable preview strip. */
+.composer-attachments {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  min-width: 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  padding: 1px 1px 3px;
+  margin: 0 -1px;
+  scrollbar-width: thin;
+}
+
+.composer-attachment {
+  position: relative;
+  flex: none;
+  box-sizing: border-box;
+  transition: opacity 0.12s ease;
+  width: 134px;
+  height: 134px;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--text) 10%, transparent);
+  border-radius: 14px;
+  background: var(--input-bg, var(--bg));
+}
+
+.composer-attachment-file {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 10px;
+  padding: 10px;
+}
+
+.composer-attachment-name {
+  max-width: 100%;
+  font-size: 13px;
+  line-height: 18px;
+  text-align: center;
+  overflow-wrap: anywhere;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.composer-attachment-image-button {
+  width: 100%;
+  height: 100%;
+}
+
+.composer-attachment-image-button img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.composer-attachment-remove {
+  position: absolute;
+  z-index: 2;
+  top: 5px;
+  right: 5px;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.58);
+  color: #fff;
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s ease, background-color 0.12s ease;
+}
+
+.composer-attachment:hover .composer-attachment-remove,
+.composer-attachment:focus-within .composer-attachment-remove {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.composer-attachment-remove:hover {
+  background: rgba(0, 0, 0, 0.78);
+  color: #fff;
+}
+
+.composer-attachment-remove:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.composer-attachment-remove:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
+.composer-attachments.is-uploading .composer-attachment {
+  opacity: 0.72;
+}
+
+@media (hover: none) {
+  .composer-attachment-remove {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+/* Sent user messages: attachments sit above the text bubble, right aligned,
+   with every image at a fixed square size and every file as a shared card. */
+.sent-attachments {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  max-width: 85%;
+  margin-bottom: 8px;
+}
+
+.sent-attachment-images {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.sent-attachment-image-button {
+  width: 96px;
+  height: 96px;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--text) 10%, transparent);
+  border-radius: 14px;
+  background: var(--bg-panel);
+}
+
+.sent-attachment-image-button img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* Document mentions inside a sent user bubble: file icon and blue filename. */
+.uwork-user-file-links {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+}
+
+.uwork-user-file-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: #2563eb;
+  font: inherit;
+  line-height: 1.5;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+html.dark .uwork-user-file-link {
+  color: #60a5fa;
+}
+
+.uwork-user-file-link:is(button):hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.uwork-user-file-link:is(button):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.uwork-user-file-link-icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  color: var(--text-muted);
+}
+
+.uwork-user-file-link-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .uwork-composer-context-header {
   display: flex;
   align-items: center;
@@ -3402,7 +3515,7 @@ html[data-pistudio="macos"] .uwork-sidebar {
 
 .uwork-header-title {
   font-size: 14px;
-  font-weight: 500;
+  font-weight: var(--font-ui-weight);
   color: var(--text);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -3469,110 +3582,6 @@ html[data-pistudio="macos"] .uwork-sidebar {
   align-items: center;
   gap: 6px;
   flex: none;
-}
-
-/* iWork-style split Open button group (Finder / Explorer / Terminal) */
-.uwork-open-target-wrap {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-}
-
-.uwork-open-target-group {
-  display: inline-flex;
-  align-items: center;
-  height: 28px;
-  border-radius: 8px;
-  border: 1px solid var(--border);
-  background: var(--input-bg, var(--bg));
-  overflow: hidden;
-  transition: border-color 0.12s ease;
-}
-
-.uwork-open-target-group:hover {
-  border-color: color-mix(in srgb, var(--text-muted) 45%, var(--border));
-}
-
-.uwork-open-target-main {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 26px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  cursor: pointer;
-}
-
-.uwork-open-target-main:hover,
-.uwork-open-target-chevron:hover {
-  background: var(--bg-hover);
-}
-
-.uwork-open-target-sep {
-  width: 1px;
-  height: 16px;
-  background: color-mix(in srgb, var(--border) 80%, transparent);
-}
-
-.uwork-open-target-chevron {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 26px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--text-muted);
-  cursor: pointer;
-}
-
-.uwork-open-target-menu {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
-  min-width: 148px;
-  padding: 4px;
-  border-radius: 10px;
-  border: 1px solid var(--border);
-  background: var(--input-bg, var(--bg));
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.14);
-  z-index: 430;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.uwork-open-target-option {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  height: 30px;
-  padding: 0 10px;
-  border: 0;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--text);
-  font-size: 13px;
-  text-align: left;
-  cursor: pointer;
-}
-
-.uwork-open-target-option:hover {
-  background: var(--bg-hover);
-}
-
-.uwork-open-target-option.is-selected {
-  font-weight: 500;
-}
-
-.uwork-open-target-check {
-  margin-left: auto;
-  font-size: 12px;
-  color: var(--text-muted);
 }
 
 /* The transcript scrolls, but shows no scrollbar: its column keeps the width
@@ -4267,11 +4276,26 @@ html[data-pistudio="macos"] .uwork-sidebar {
   height: 28px;
   padding: 0;
   border: 0;
-  border-radius: 8px;
+  border-radius: 50%;
   background: transparent;
   color: var(--text-muted);
   cursor: pointer;
-  transition: background-color 0.12s ease, color 0.12s ease;
+  transition: background-color 180ms ease, color 180ms ease;
+}
+
+.uwork-composer-plus-btn > svg {
+  width: 20px;
+  height: 20px;
+  transform-origin: center;
+  transition: transform 240ms cubic-bezier(.3, 0, .2, 1);
+}
+
+.uwork-composer-plus-btn.is-open > svg {
+  transform: rotate(45deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .uwork-composer-plus-btn > svg { transition: none; }
 }
 
 .uwork-composer-plus-btn:hover,
@@ -4546,13 +4570,12 @@ html[data-pistudio="macos"] .uwork-sidebar {
 /* ZCode borderless process stream (worked duration, thinking, tool rows) */
 .uwork-turn-worked-block {
   width: 100%;
-  margin-bottom: 14px;
+  margin-bottom: 8px;
 }
 
-.uwork-turn-worked-wrap {
-  width: 100%;
-  padding-bottom: 8px;
-  border-bottom: 1px solid var(--border);
+.uwork-answer-divider {
+  border-top: 1px solid var(--border);
+  margin-bottom: 14px;
 }
 
 .uwork-turn-worked-btn {
@@ -4582,29 +4605,83 @@ html[data-pistudio="macos"] .uwork-sidebar {
   padding: 2px 0;
   border: 0;
   background: transparent;
-  color: var(--text-muted);
-  font-size: calc(13.5px + var(--chat-font-size-offset, 0px));
+  color: color-mix(in srgb, var(--text) 70%, var(--text-muted));
+  font-weight: 400;
+  font-size: calc(13px + var(--chat-font-size-offset, 0px));
   line-height: 1.5;
   text-align: left;
   vertical-align: middle;
 }
 
-.uwork-command-status {
-  cursor: default;
+.uwork-command-details {
+  margin: 6px 0 2px 24px;
+  padding: 9px 12px;
+  max-height: min(320px, 40vh);
+  overflow: auto;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--text) 4%, transparent);
+  color: var(--text);
+  font: calc(12px + var(--chat-font-size-offset, 0px))/1.6 var(--font-mono);
+  user-select: text;
 }
 
-.uwork-command-status .uwork-process-meta {
-  flex: 0 1 auto;
-  color: inherit;
+.uwork-command-details pre {
+  margin: 0;
+  font: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 2;
 }
+
+.uwork-command-details pre + pre {
+  border-top: 1px solid var(--border);
+  margin-top: 8px;
+  padding-top: 8px;
+}
+
+.uwork-process-disclosure {
+  display: grid;
+  grid-template-rows: 0fr;
+}
+
+.uwork-process-disclosure[data-open="true"] {
+  grid-template-rows: 1fr;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .uwork-process-disclosure, .uwork-process-disclosure[data-open="true"],
+  .uwork-process-chevron, .uwork-turn-worked-btn svg { transition: none !important; }
+}
+
+.uwork-live-process-group { min-width: 0; }
 
 button.uwork-process-row {
   cursor: pointer;
-  transition: color 0.12s ease;
 }
 
-button.uwork-process-row:hover {
-  color: var(--text);
+.uwork-thinking-preview {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-dim);
+  font-weight: 400;
+}
+
+.uwork-thinking-duration {
+  flex: none;
+  white-space: nowrap;
+  color: var(--text-dim);
+  font-weight: 400;
+}
+
+.uwork-process-row.uwork-thinking-row {
+  color: color-mix(in srgb, var(--text-dim) 89%, transparent);
+}
+
+.uwork-process-row.uwork-thinking-row .uwork-process-icon {
+  color: inherit;
 }
 
 .uwork-process-icon {
@@ -4623,12 +4700,6 @@ button.uwork-process-row:hover .uwork-process-icon {
 
 .uwork-process-label {
   flex: none;
-  color: var(--text-muted);
-  font-weight: 400;
-}
-
-button.uwork-process-row:hover .uwork-process-label {
-  color: var(--text);
 }
 
 .uwork-process-meta {
@@ -4637,13 +4708,11 @@ button.uwork-process-row:hover .uwork-process-label {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--text-dim);
-  font-size: calc(13.5px + var(--chat-font-size-offset, 0px));
+  font-size: calc(13px + var(--chat-font-size-offset, 0px));
   line-height: 1.5;
 }
 
 .uwork-process-file {
-  color: var(--text-muted);
   text-decoration: underline;
   text-decoration-color: var(--border);
   text-underline-offset: 3px;
@@ -7721,15 +7790,16 @@ button.uwork-process-row:hover .uwork-process-label {
 .markdown-body a.uwork-inline-file-link,
 .markdown-body button.uwork-inline-file-link {
   display: inline-flex;
-  align-items: center;
+  /* Only the label contributes a baseline to the surrounding line. */
+  align-items: baseline;
   gap: 5px;
   border: 0;
   background: transparent;
   font: inherit;
   color: #2563eb;
   text-decoration: none;
-  font-weight: 450;
-  padding: 1px 5px 1px 3px;
+  font-weight: var(--font-ui-weight);
+  padding: 0 5px 0 3px;
   margin: 0 -2px;
   border-radius: 6px;
   vertical-align: baseline;
@@ -7756,14 +7826,18 @@ html.dark .markdown-body button.uwork-inline-file-link:hover {
 
 .uwork-inline-file-link-icon {
   display: inline-flex;
+  align-self: center;
   align-items: center;
   justify-content: center;
   flex: none;
-  transform: translateY(1px);
+  line-height: 1;
 }
 
 /* 3. Bottom generated file cards (ZCode style) */
+.uwork-file-cards:empty { display: none; }
+
 .uwork-file-cards {
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -7773,26 +7847,23 @@ html.dark .markdown-body button.uwork-inline-file-link:hover {
 .uwork-file-card {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 10px 14px 10px 12px;
+  gap: clamp(8px, 2cqi, 18px);
+  padding-right: clamp(10px, 3cqi, 24px);
   border-radius: 12px;
-  border: 1px solid color-mix(in srgb, var(--border) 90%, transparent);
+  border: 1px solid color-mix(in srgb, var(--border) 85%, transparent);
   background: var(--bg);
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
-  transition: border-color 0.16s ease, box-shadow 0.16s ease, background-color 0.16s ease;
+  transition: border-color 0.16s ease;
   animation: uwork-process-fade-in 0.2s ease-out;
 }
 
 .uwork-file-card:hover {
-  border-color: color-mix(in srgb, var(--text-dim) 45%, var(--border));
-  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
+  border-color: color-mix(in srgb, var(--text-dim) 30%, var(--border));
 }
 
 .uwork-file-card-main {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: clamp(10px, 2.5cqi, 20px);
   flex: 1 1 auto;
   min-width: 0;
   padding: 0;
@@ -7804,27 +7875,65 @@ html.dark .markdown-body button.uwork-inline-file-link:hover {
 }
 
 .uwork-file-card-icon-box {
-  display: inline-flex;
-  align-items: center;
+  display: flex;
   justify-content: center;
-  width: 42px;
-  height: 42px;
-  border-radius: 10px;
+  width: clamp(74px, 15cqi, 112px);
+  height: 78px;
+  overflow: hidden;
   flex: none;
-  background: color-mix(in srgb, var(--text) 4%, transparent);
+  border-radius: 11px 0 0 11px;
+}
+
+.uwork-file-card-sheet {
+  position: relative;
+  flex: none;
+  width: 62%;
+  height: 86px;
+  margin-top: 17px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+  box-shadow: 0 3px 12px color-mix(in srgb, var(--text) 5%, transparent);
+  transform: rotate(-5deg);
+  transition: transform 200ms ease;
+  overflow: hidden;
+}
+
+.uwork-file-card-sheet::before {
+  content: "";
+  position: absolute;
+  inset: 35px 9px 8px;
+  background: repeating-linear-gradient(var(--border) 0 3px, transparent 3px 8px);
+  opacity: .48;
+}
+
+.uwork-file-card-sheet img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top center;
+  background: var(--bg-panel);
+}
+
+.uwork-file-card-sheet:has(img) { height: 68px; width: 76%; }
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .uwork-file-card-main:hover .uwork-file-card-sheet { transform: translateY(-3px) rotate(-2deg); }
 }
 
 .uwork-file-card-info {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
   min-width: 0;
   flex: 1 1 auto;
 }
 
 .uwork-file-card-name {
   font-size: calc(14px + var(--chat-font-size-offset, 0px));
-  font-weight: 600;
+  font-weight: var(--font-ui-weight);
   line-height: 1.35;
   color: var(--text);
   overflow: hidden;
@@ -7833,15 +7942,39 @@ html.dark .markdown-body button.uwork-inline-file-link:hover {
 }
 
 .uwork-file-card-meta {
-  font-size: 12.5px;
-  line-height: 1.35;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 1.4;
   color: var(--text-dim);
-  overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+.uwork-file-card-type {
+  max-width: 75px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--text) 4%, transparent);
+  font-size: 11px;
+}
+
+@container (max-width: 440px) {
+  .uwork-file-card-meta .truncate { display: none; }
+  .uwork-file-card-icon-box { height: 68px; }
+  .uwork-file-card-sheet { margin-top: 12px; }
+  .uwork-file-card-main { gap: 2px; }
+}
+@container (max-width: 320px) {
+  .uwork-file-card-icon-box { width: 50px; }
+  .uwork-file-card-sheet { width: 36px; padding: 5px; }
+  .uwork-file-card-meta .shrink-0 { display: none; }
+}
+
 .uwork-file-card-action-wrap {
+  display: flex;
   position: relative;
   flex: none;
 }
@@ -8024,10 +8157,7 @@ html.dark .markdown-body button.uwork-inline-file-link:hover {
 
 /* 5. ZCode process timeline, spinner, thinking pulse & shimmer text */
 .uwork-turn-worked-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--text-dim);
+  color: var(--success);
   flex: none;
 }
 
@@ -8050,7 +8180,6 @@ button.uwork-process-row:hover .uwork-process-mcp-part {
   flex-shrink: 0;
   color: var(--text-dim);
   opacity: 0.72;
-  transition: transform 0.16s ease, opacity 0.14s ease;
 }
 
 button.uwork-process-row:hover .uwork-process-chevron {
@@ -8058,25 +8187,18 @@ button.uwork-process-row:hover .uwork-process-chevron {
 }
 
 .uwork-process-timeline {
-  margin-top: 6px;
-  margin-left: 7px;
-  padding-left: 14px;
-  border-left: 1.5px solid color-mix(in srgb, var(--border) 78%, transparent);
+  margin-top: 3px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  animation: uwork-process-fade-in 0.18s ease-out;
+  gap: 2px;
 }
 
 .uwork-process-timeline-root {
-  margin: 12px 0 18px 7px;
-  padding: 0 0 0 16px;
-  border-left: 1px solid var(--border);
-  gap: 6px;
+  margin: 5px 0 2px;
 }
 
 .uwork-process-timeline-root .uwork-process-row {
-  min-height: 24px;
+  min-height: 23px;
   padding-block: 1px;
   gap: 7px;
 }
@@ -8085,35 +8207,19 @@ button.uwork-process-row:hover .uwork-process-chevron {
   .uwork-process-row:not(:hover, :focus-visible) .uwork-process-chevron { opacity: 0; }
 }
 
+:is(.uwork-process-step-msg, .uwork-process-live-msg) [data-message-text] {
+  padding-block: 1px;
+}
+
+/* A streamed answer becomes a final message in place. Keep the same
+   typography throughout and only mute text in the process history. */
 .uwork-process-step-msg [data-message-text] .markdown-body {
-  font-size: calc(13.5px + var(--chat-font-size-offset, 0px));
-  line-height: 1.55;
-  color: var(--text-muted);
-}
-
-.uwork-process-step-msg [data-message-text] .markdown-body > :first-child {
-  margin-top: 0;
-}
-
-.uwork-process-step-msg [data-message-text] .markdown-body > :last-child {
-  margin-bottom: 0;
-}
-
-.uwork-process-step-enter {
-  animation: uwork-process-fade-in 0.18s ease-out;
-}
-
-.uwork-process-expanded-body {
-  animation: uwork-process-fade-in 0.16s ease-out;
+  color: color-mix(in srgb, var(--text) 70%, var(--text-muted));
 }
 
 .uwork-process-spinner {
   color: var(--text-dim);
   animation: uwork-spin 0.9s linear infinite;
-}
-
-.uwork-process-icon.is-thinking-pulse {
-  animation: uwork-thinking-pulse 1.8s ease-in-out infinite;
 }
 
 .uwork-shimmer-text {
@@ -8232,17 +8338,6 @@ button.uwork-process-row:hover .uwork-process-chevron {
   }
   to {
     transform: rotate(360deg);
-  }
-}
-
-@keyframes uwork-thinking-pulse {
-  0%, 100% {
-    opacity: 0.65;
-    transform: scale(0.96);
-  }
-  50% {
-    opacity: 1;
-    transform: scale(1.06);
   }
 }
 
@@ -8436,7 +8531,7 @@ button.uwork-process-row:hover .uwork-process-chevron {
   padding-top: 6px;
 }
 
-/* Final desktop home palette. Keep this after all theme and platform rules. */
+/* Keep desktop surfaces in sync with the selected theme and custom colors. */
 @media (min-width: 960px) {
   .workspace-top-bar,
   .uwork-workspace-header {
@@ -8453,32 +8548,44 @@ button.uwork-process-row:hover .uwork-process-chevron {
     height: calc(var(--top-bar-height) + env(safe-area-inset-top)) !important;
     min-height: 36px;
     flex-shrink: 0;
-    background: rgb(255, 255, 255) !important;
+    background: var(--bg) !important;
   }
 
   .app-shell-root,
   .sidebar-container,
   .sidebar-container > *,
   .uwork-sidebar,
-  .uwork-sidebar-footer {
-    --sidebar-container-bg: rgb(251, 250, 252) !important;
-    --sidebar-bg: rgb(251, 250, 252) !important;
-    --custom-sidebar: rgb(251, 250, 252) !important;
-    background-color: rgb(251, 250, 252) !important;
-  }
-
+  .uwork-sidebar-footer,
   .workspace-stage {
-    --custom-workspace: rgb(255, 255, 255) !important;
-    background-color: rgb(251, 250, 252) !important;
+    background-color: var(--workspace-shell-bg);
   }
   .workspace-chat-frame,
-  .workspace-chat-frame > *,
   .chat-content,
-  .office-home,
-  .uwork-composer-card {
-    --custom-workspace: rgb(255, 255, 255) !important;
-    --custom-input: rgb(255, 255, 255) !important;
-    --input-bg: rgb(255, 255, 255) !important;
-    background-color: rgb(255, 255, 255) !important;
+  .office-home {
+    background-color: var(--bg);
   }
 }
+
+.uwork-history-retry {
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 4px 10px;
+  color: var(--text-muted);
+  background: transparent;
+  cursor: pointer;
+}
+.uwork-history-retry:hover { color: var(--text); background: var(--bg-hover); }
+
+.uwork-detail-more {
+  display: inline-flex;
+  align-items: center;
+  margin-bottom: 6px;
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+.uwork-detail-more:hover { color: var(--text); background: var(--bg-hover); }

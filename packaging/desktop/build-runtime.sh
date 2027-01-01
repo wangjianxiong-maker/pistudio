@@ -5,7 +5,12 @@ set -euo pipefail
 src=$(cd "$1" && pwd); out=$(cd "$(dirname "$2")" && pwd)/$(basename "$2")
 cd "$src"
 test -e .next/standalone/server.js && test "${SKIP_BUILD:-}" = 1 || NEXT_PRIVATE_STANDALONE=1 NEXT_TELEMETRY_DISABLED=1 npm run build
+if [[ ! -f bin/computer-use/PiStudio-Control.zip ]]; then bash bin/computer-use/package.sh; fi
 cd .next/standalone
+node "$src/packaging/desktop/bundle-browser.cjs" .
+mkdir -p bin/computer-use bin/browser-use
+cp "$src"/bin/computer-use/{SKILL.md,PiStudio-Control.zip,PiStudio-Control.zip.sha256} bin/computer-use/
+cp "$src"/bin/browser-use/SKILL.md bin/browser-use/
 mkdir -p .next/static
 cp -R ../static/. .next/static/
 mkdir -p public

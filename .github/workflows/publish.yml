@@ -30,8 +30,22 @@ jobs:
             exit 1
           fi
 
-  npm:
+  control:
     needs: check-tag
+    runs-on: macos-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash bin/computer-use/package.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: control-macos
+          path: bin/computer-use/PiStudio-Control.zip*
+          if-no-files-found: error
+
+  npm:
+    needs: control
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -48,6 +62,10 @@ jobs:
       - run: npm ci
       - run: node --test lib/remote-plugins.test.mjs
       - run: npm run build
+      - uses: actions/download-artifact@v4
+        with:
+          name: control-macos
+          path: bin/computer-use
       - name: Publish the application
         run: |
           node scripts/stage-npm.mjs "$RUNNER_TEMP/registry"
@@ -112,7 +130,7 @@ jobs:
           cache-to: type=gha,mode=max
 
   desktop:
-    needs: check-tag
+    needs: control
     strategy:
       fail-fast: false
       matrix:
@@ -176,6 +194,13 @@ jobs:
           Copy-Item "$env:RUNNER_TEMP\$name\node.exe" "packaging/desktop/resources/Windows/node.exe" -Force
           Copy-Item "$env:RUNNER_TEMP\$name\LICENSE" "packaging/desktop/resources/Windows/NODE_LICENSE" -Force
 
+      - uses: actions/download-artifact@v4
+        if: runner.os == 'macOS'
+        with:
+          name: control-macos
+          path: bin/computer-use
+      - name: Download matching Chromium headless shell
+        run: npx --no-install playwright install --only-shell chromium
       - name: Build the server runtime (macOS)
         if: runner.os == 'macOS'
         shell: bash
@@ -227,6 +252,7 @@ jobs:
           files: |
             assets/**/*.dmg
             assets/**/*.exe
+            assets/control-macos/PiStudio-Control.zip*
 
   homebrew:
     # The tap lives in wangjianxiong-maker/homebrew-pistudio. Its write deploy

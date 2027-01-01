@@ -4,6 +4,7 @@ import { THEME_INIT_SCRIPT } from "@/lib/theme";
 import "katex/dist/katex.min.css";
 import "@fontsource-variable/noto-sans-mono";
 import "./globals.css";
+import "./compaction.css";
 import "./settings.css";
 import "./sidebar.css";
 import "./sidebar-menu.css";
@@ -11,6 +12,9 @@ import "./debug-panel.css";
 import "./system-panels.css";
 import "./session-info.css";
 import "./model-selector.css";
+import "./workspace-motion.css";
+import "./chat-typography.css";
+import "./materials.css";
 
 export const metadata: Metadata = {
   title: "PiStudio",

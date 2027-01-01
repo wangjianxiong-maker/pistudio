@@ -1,4 +1,5 @@
 import { pluginMessageTitle } from "./plugin-display-catalog";
+import { stripImagePromptHints } from "./image-prompt-hints";
 import { randomUUID } from "node:crypto";
 import type { Agent, AgentMessage, ThinkingLevel } from "@earendil-works/pi-agent-core";
 import {
@@ -125,7 +126,7 @@ function textOf(content: unknown): string {
       images += 1;
     }
   }
-  const text = parts.join("\n").trim();
+  const text = stripImagePromptHints(parts.join("\n").trim());
   if (images === 0) return text;
   const marker = images === 1 ? IMAGE_PLACEHOLDER : `${IMAGE_PLACEHOLDER} ×${images}`;
   return text ? `${text}\n${marker}` : marker;
@@ -186,7 +187,10 @@ function lineForMessage(message: AgentMessage, lastAssistant?: AgentMessage, cwd
   if (message.role !== "user" && message.role !== "assistant") return undefined;
   const text = textOf(message.content).trim();
   if (!text) return undefined;
-  if (message.role === "user") return `User: ${clip(pluginMessageTitle(text, cwd) ?? text, USER_CHARS)}`;
+  if (message.role === "user") {
+    const clean = stripImagePromptHints(text);
+    return `User: ${clip(pluginMessageTitle(clean, cwd) ?? clean, USER_CHARS)}`;
+  }
   return `Assistant: ${clip(text, message === lastAssistant ? LAST_ASSISTANT_CHARS : ASSISTANT_CHARS)}`;
 }
 

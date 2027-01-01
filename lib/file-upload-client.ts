@@ -83,6 +83,8 @@ export function uploadFiles(
       "POST",
       `/api/files/${encodeFilePathForApi(targetDirectory)}?type=upload&conflict=${strategy}`,
     );
+    // Never leave a send waiting on a stalled local request forever.
+    xhr.timeout = 30_000;
     xhr.upload.onprogress = (event) => {
       if (onProgress && event.lengthComputable && event.total > 0) {
         onProgress(Math.round((event.loaded / event.total) * 100));
@@ -90,6 +92,7 @@ export function uploadFiles(
     };
     xhr.onerror = () => reject(new Error("Network error while uploading files"));
     xhr.onabort = () => reject(new Error("Upload cancelled"));
+    xhr.ontimeout = () => reject(new Error("Upload timed out"));
     xhr.onload = () => {
       let data: UploadResponse = {};
       try {

@@ -115,7 +115,7 @@ export function remoteCatalog(agentDir: string, refresh = false): Promise<Catalo
 
 export function unavailableReason({ id, requirements }: RemotePlugin): string | undefined {
   if (id === "ios-simulator" && process.platform !== "darwin") return "需要 macOS 和 Xcode";
-  if (id === "computer-use" && (process.platform !== "darwin" || process.arch !== "arm64")) return "仅支持 Apple Silicon";
+  if (id === "computer-use" && !process.env.PI_STUDIO_PASSWORD && (process.platform !== "darwin" || process.arch !== "arm64")) return "远程连接 Mac 需要配置 Web 密码和 HTTPS";
   if (requirements.includes("授权服务地址") && !serviceOrigin()) {
     return "需设置 PISTUDIO_MCP_ORIGIN 和 PISTUDIO_MCP_AUTHORIZATION";
   }

@@ -4,6 +4,7 @@ import { createContext, Fragment, memo, useContext, useMemo, useState, type Comp
 import ReactMarkdown, { type Components, type ExtraProps } from "react-markdown";
 import type { Element, Root } from "hast";
 import { useI18n } from "@/hooks/useI18n";
+import { useStreamInk } from "@/hooks/useStreamInk";
 import { copyText } from "@/lib/clipboard";
 import { resolveLocalFileHref, resolveLocalFileLink, resolveLocalFilePath, shouldOpenLocalFileInApp, type FileLinkTarget } from "@/lib/file-links";
 import { encodeFilePathForApi, getFileName } from "@/lib/file-paths";
@@ -13,12 +14,15 @@ import { isExternalMarkdownHref, jumpToMarkdownFragment, markdownAppUrlTransform
 import { normalizeZCodeFileCitations } from "@/lib/zcode-file-citations";
 import { parseFenceBlock, splitMarkdownBlocks } from "@/lib/markdown-blocks";
 import { isPlantUmlLang } from "@/lib/plantuml";
+import { isArtifactFilePath } from "@/lib/turn-written-files";
+import { AnswerFiles, useAnswerFile } from "./answer-files";
 import { ImagePreview } from "./ImagePreview";
 import { MermaidBlock, CodeBlock } from "./MermaidBlock";
 import { PlantUmlBlock } from "./PlantUmlBlock";
 import { SvgBlock } from "./SvgBlock";
 
 const MarkdownLinkContext = createContext(false);
+
 
 interface MarkdownBodyProps {
   leadingContent?: ReactNode;
@@ -42,6 +46,7 @@ function MarkdownImage({
   ...props
 }: ComponentProps<"img"> & ExtraProps & { cwd?: string }) {
   const insideLink = useContext(MarkdownLinkContext);
+  const answer = useContext(AnswerFiles);
   delete props.node;
   const href = typeof src === "string" ? src : undefined;
   const filePath = href ? resolveLocalFileHref(href, cwd) : null;
@@ -52,6 +57,10 @@ function MarkdownImage({
   // cannot play it. The file API already streams both with range requests.
   const mediaPath = filePath ?? href?.split(/[?#]/, 1)[0] ?? "";
   const label = alt?.trim() ? alt : undefined;
+  const duplicate = !insideLink && filePath && answer?.outputs?.has(filePath) && !isAudioPath(mediaPath) && !isVideoPath(mediaPath);
+  const { meta } = useAnswerFile(duplicate ? null : filePath, answer?.cwd);
+  if (duplicate) return null;
+  if (filePath && answer && !meta) return label ?? null;
   if (isAudioPath(mediaPath)) {
     return <audio controls preload="metadata" src={mediaSrc} aria-label={label} />;
   }
@@ -152,12 +161,11 @@ const MarkdownBlock = memo(function MarkdownBlock({ markdown, remarkPlugins, url
   );
 });
 
-const INLINE_ARTIFACT_EXT_RE = /\.(?:docx|doc|pdf|pptx|ppt|xlsx|xls|csv|png|jpg|jpeg|webp|svg|gif|html|htm|ipynb|excalidraw|pcraft|vectorcraft|drawcraft|deckcraft|designcraft|scraft|typ|dxf|odt|ods|xlsm|xlsb|rtf)$/i;
 const INLINE_ANY_FILE_EXT_RE = /\.[A-Za-z0-9]{1,10}$/;
 const INLINE_COMMAND_NOISE_RE = /(?:&&|\|\||[|;$<>]|\s--?[a-zA-Z])/;
 const INLINE_GLOB_CHAR_RE = /[*?[\]]/;
 
-function resolveInlineCodeFilePath(raw: string, cwd?: string): string | null {
+function resolveInlineCodeFilePath(raw: string, cwd?: string, outputs?: ReadonlySet<string>): string | null {
   const text = raw.trim();
   if (!text || text.length > 320 || text.includes("\n")) return null;
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(text)) return null;
@@ -172,11 +180,29 @@ function resolveInlineCodeFilePath(raw: string, cwd?: string): string | null {
     return resolveLocalFilePath(text, cwd);
   }
 
-  // Relative or bare filename: only promote output document/media artifacts so ordinary
-  // code identifiers like `package.json` or `index.ts` stay inline code.
-  if (!INLINE_ARTIFACT_EXT_RE.test(text)) return null;
   if (!cwd) return null;
-  return resolveLocalFilePath(text, cwd);
+  const path = resolveLocalFilePath(text, cwd);
+  return path && (outputs?.has(path) || isArtifactFilePath(text)) ? path : null;
+}
+
+// Only chat replies opt in. Markdown documents have their own navigation policy.
+function AnswerLink({ path, open, children, fallback }: {
+  path: string; open: () => void; children: ReactNode; fallback: ReactNode;
+}) {
+  const answer = useContext(AnswerFiles);
+  const { meta, refresh } = useAnswerFile(path, answer?.cwd);
+  if (!answer) return children;
+  if (!meta) return fallback;
+  return (
+    <button type="button" className="uwork-inline-file-link" onClick={async () => {
+      if (await refresh()) open();
+    }}>
+      <span className="uwork-inline-file-link-icon" aria-hidden="true">
+        <ZCodeFileBadgeIcon fileName={getFileName(path)} size={15} />
+      </span>
+      <span>{children}</span>
+    </button>
+  );
 }
 
 function InlineCodeView({
@@ -192,9 +218,11 @@ function InlineCodeView({
 }) {
   const insideLink = useContext(MarkdownLinkContext);
   delete props.node;
-  const resolvedPath = !insideLink && onOpenFile ? resolveInlineCodeFilePath(raw, cwd) : null;
+  const answer = useContext(AnswerFiles);
+  const resolvedPath = !insideLink && onOpenFile ? resolveInlineCodeFilePath(raw, cwd, answer?.outputs) : null;
   if (resolvedPath && onOpenFile) {
     const fileName = getFileName(resolvedPath);
+    if (answer) return <AnswerLink path={resolvedPath} open={() => onOpenFile(resolvedPath)} fallback={raw}>{fileName}</AnswerLink>;
     return (
       <button
         type="button"
@@ -229,6 +257,7 @@ function renderFence(lang: string, code: string, isStreaming: boolean | undefine
 }
 
 export const MarkdownBody = memo(function MarkdownBody({ children, leadingContent, className, isStreaming, cwd, onOpenFile, onNavigateLink, keepLineBreaks, keepTextLayout }: MarkdownBodyProps) {
+  const answer = useContext(AnswerFiles);
   const normalizedMarkdown = useMemo(() => {
     const withCitations = !keepLineBreaks && !keepTextLayout
       ? normalizeZCodeFileCitations(children)
@@ -282,8 +311,13 @@ export const MarkdownBody = memo(function MarkdownBody({ children, leadingConten
           </MarkdownLinkContext.Provider>
         );
       }
-      const fileLink = onOpenFile ? resolveLocalFileLink(href, cwd) : null;
+      const fileLink = onOpenFile || answer ? resolveLocalFileLink(href, cwd) : null;
       const openFile = onOpenFile;
+      if (fileLink && answer) {
+        const label = <MarkdownLinkContext.Provider value={true}>{children}</MarkdownLinkContext.Provider>;
+        if (!openFile) return label;
+        return <AnswerLink path={fileLink.path} open={() => openFile(fileLink.path, fileLink.target)} fallback={label}>{label}</AnswerLink>;
+      }
       if (!fileLink || !openFile) {
         return (
           <MarkdownLinkContext.Provider value={true}>
@@ -348,10 +382,11 @@ export const MarkdownBody = memo(function MarkdownBody({ children, leadingConten
         </div>
       );
     },
-  }), [cwd, isStreaming, onOpenFile, onNavigateLink]);
+  }), [cwd, isStreaming, onOpenFile, onNavigateLink, answer]);
 
+  const inkRef = useStreamInk(Boolean(isStreaming), normalizedMarkdown);
   return (
-    <div className={["markdown-body", "markdown-bidi", className].filter(Boolean).join(" ")}>
+    <div ref={inkRef} className={["markdown-body", "markdown-bidi", className].filter(Boolean).join(" ")}>
       {leadingContent}
       {blocks.map((block, index) => {
         // While streaming, a block that is only a code fence skips the markdown

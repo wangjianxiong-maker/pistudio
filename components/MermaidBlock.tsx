@@ -420,14 +420,31 @@ export const CodeBlock = memo(function CodeBlock({ code, lang, headerAction, isS
   // The block's language loads as it mounts, streaming or not, so a streamed
   // reply usually finds it ready when it ends.
   const languageReady = usePrismLanguage(lang);
+  const canObserve = typeof window !== "undefined" && typeof IntersectionObserver !== "undefined";
+  const rootRef = useRef<HTMLDivElement>(null);
+  const [visible, setVisible] = useState(() => !canObserve);
   const [highlighted, setHighlighted] = useState(
-    () => !isStreaming && prismLanguageReady(lang) && takeHighlightBudget(code.length),
+    () => !isStreaming && !canObserve && prismLanguageReady(lang) && takeHighlightBudget(code.length),
   );
 
   useEffect(() => {
-    if (isStreaming || highlighted || !languageReady) return;
+    if (!canObserve || highlighted) return;
+    const element = rootRef.current;
+    if (!element) { setVisible(true); return; }
+    const observer = new IntersectionObserver((entries) => {
+      if (!entries.some((entry) => entry.isIntersecting)) return;
+      setVisible(true);
+      observer.disconnect();
+    }, { rootMargin: "500px 0px" });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [canObserve, highlighted]);
+
+  useEffect(() => {
+    if (isStreaming || highlighted || !languageReady || !visible) return;
+    if (takeHighlightBudget(code.length)) { setHighlighted(true); return; }
     return waitForHighlight(() => setHighlighted(true));
-  }, [isStreaming, highlighted, languageReady]);
+  }, [isStreaming, highlighted, languageReady, visible, code.length]);
 
   const copy = () => {
     // A refused copy is silent: no "Copied", and the rejection is handled
@@ -439,7 +456,7 @@ export const CodeBlock = memo(function CodeBlock({ code, lang, headerAction, isS
   };
 
   return (
-    <div className="markdown-code-block" dir="ltr">
+    <div ref={rootRef} className="markdown-code-block" dir="ltr">
       <div className="markdown-code-header">
         <span className="markdown-code-lang">{lang || "text"}</span>
         <div className="markdown-code-actions">

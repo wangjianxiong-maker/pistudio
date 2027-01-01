@@ -8,7 +8,11 @@ set -euo pipefail
 src=$(cd "$1" && pwd); sharp=$(cd "$2" && pwd); out=$(cd "$(dirname "$3")" && pwd)/$(basename "$3")
 stage=$(mktemp -d); trap 'rm -rf "$stage"' EXIT
 cd "$src/.next/standalone"
+mkdir -p bin/computer-use bin/browser-use
+cp "$src/bin/computer-use/SKILL.md" bin/computer-use/
 cp -R . "$stage/"; cd "$stage"
+cp "$src/bin/browser-use/SKILL.md" bin/browser-use/
+node "$src/packaging/desktop/bundle-browser.cjs" .
 mkdir -p .next/static
 cp -R "$src/.next/static/." .next/static/
 mkdir -p public

@@ -47,7 +47,7 @@ export interface SidebarMotion {
  * a phase replaces it (a fold undone halfway turns back from where it is).
  * Under prefers-reduced-motion no phase starts.
  */
-export function useSidebarMotion(): SidebarMotion {
+export function useSidebarMotion(duration = SIDEBAR_MOTION_MS): SidebarMotion {
   const [phase, setPhase] = useState<SidebarMotionPhase>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const clearTimer = useCallback(() => {
@@ -69,8 +69,8 @@ export function useSidebarMotion(): SidebarMotion {
     timerRef.current = setTimeout(() => {
       timerRef.current = null;
       setPhase(null);
-    }, SIDEBAR_MOTION_MS + SIDEBAR_MOTION_GRACE_MS);
-  }, [clearTimer]);
+    }, duration + SIDEBAR_MOTION_GRACE_MS);
+  }, [clearTimer, duration]);
   useEffect(() => clearTimer, [clearTimer]);
   return { phase, start, end };
 }

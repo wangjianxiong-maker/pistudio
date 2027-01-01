@@ -450,7 +450,7 @@ function escapeHtml(text: string): string {
     .replace(/'/g, "&#39;");
 }
 
-function wrapDocxPreviewHtml(bodyHtml: string, fileName: string): string {
+function wrapDocxPreviewHtml(bodyHtml: string, fileName: string, cover: boolean): string {
   return `<!doctype html>
 <html>
 <head>
@@ -488,11 +488,19 @@ function wrapDocxPreviewHtml(bodyHtml: string, fileName: string): string {
     body { padding: 0; background: #fff; }
     main { min-height: 100vh; padding: 28px 22px; box-shadow: none; }
   }
+  ${cover ? `
+    html, body { overflow: hidden; background: white; padding: 0; }
+    main { max-width: none; min-height: 100vh; padding: 7% 8%; box-shadow: none; }
+    main > p:has(> img:only-child),
+    main:has(> p:first-child > img:only-child) > p:nth-child(-n+3):has(~ p > img:only-child) {
+      text-align: center;
+    }
+  ` : ""}
 </style>
 </head>
 <body>
 <main>
-<div class="file-title">${escapeHtml(fileName)}</div>
+${cover ? "" : `<div class="file-title">${escapeHtml(fileName)}</div>`}
 ${bodyHtml}
 </main>
 </body>
@@ -608,6 +616,13 @@ export async function GET(
     }
 
     if (type === "meta") {
+      // Chat previews must also fit the current workspace, even when another
+      // session authorizes this path. This can only narrow the checks above.
+      const workspace = request.nextUrl.searchParams.get("workspace");
+      if (workspace !== null && (!path.isAbsolute(workspace) || !isFilePathAllowed(workspace, allowedRoots)
+        || !isExistingFilePathAllowed(filePath, new Set([workspace])))) {
+        return NextResponse.json({ error: "Access denied" }, { status: 403 });
+      }
       if (!stat?.isFile()) {
         return NextResponse.json({ error: "Not a file" }, { status: 400 });
       }
@@ -644,7 +659,7 @@ export async function GET(
           convertImage: mammoth.images.dataUri,
         }
       );
-      const html = wrapDocxPreviewHtml(result.value, path.basename(filePath));
+      const html = wrapDocxPreviewHtml(result.value, path.basename(filePath), request.nextUrl.searchParams.get("cover") === "1");
       return new Response(html, {
         headers: {
           "Content-Type": "text/html; charset=utf-8",

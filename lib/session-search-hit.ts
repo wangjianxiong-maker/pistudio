@@ -1,5 +1,6 @@
 import type { SessionInfo } from "./types";
 import { sideChatTitle } from "./session-family";
+import { sessionTitleText } from "./session-display-title";
 
 /** Where a side chat's search hit goes: its parent's chat, with this chat's tab. */
 export interface SideChatHit {
@@ -23,7 +24,7 @@ export function sideChatHit(
   if (session.relation?.kind !== "side") return null;
   const parentSessionId = session.relation.parentSessionId;
   const parent = sessions.find((item) => item.id === parentSessionId);
-  const parentTitle = parent?.name || parent?.firstMessage || undefined;
+  const parentTitle = parent ? sessionTitleText(parent) : undefined;
   // Numbered among its own parent's side chats, as the Agents switcher does. The
   // hit itself counts even when the caller's list has not listed it yet (a
   // search can read a catalogue newer than the page), so the row and its tab

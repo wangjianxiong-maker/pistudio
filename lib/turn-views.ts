@@ -67,7 +67,9 @@ export function keepWrittenFiles(views: FinalAnswerViews, next: WrittenFile[]): 
   if (
     previous
     && previous.length === next.length
-    && previous.every((file, index) => file.filePath === next[index].filePath)
+    && previous.every((file, index) => file.filePath === next[index].filePath
+      && file.modifiedDuring?.[0] === next[index].modifiedDuring?.[0]
+      && file.modifiedDuring?.[1] === next[index].modifiedDuring?.[1])
   ) return previous;
   views.writtenFiles = next;
   return next;

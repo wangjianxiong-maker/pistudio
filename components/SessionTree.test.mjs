@@ -10,7 +10,7 @@ const jiti = createJiti(import.meta.url, {
 const React = await jiti.import("react");
 const { renderToStaticMarkup } = await jiti.import("react-dom/server");
 const { I18nProvider } = await jiti.import("@/hooks/useI18n");
-const { SessionTree, sessionRowTitle } = await jiti.import("./SessionTree.tsx");
+const { SessionTree, scrollSidebarTitle, sessionRowTitle } = await jiti.import("./SessionTree.tsx");
 const { buildSessionTree, ROW_SIZES, SIDEBAR_ROW_HEIGHTS } = await jiti.import("@/lib/session-tree.ts");
 const { TOUCH_ROWS_QUERY } = await jiti.import("@/hooks/useIsMobile.ts");
 const source = await readFile(new URL("./SessionTree.tsx", import.meta.url), "utf8");
@@ -191,13 +191,13 @@ test("a group's ⋯ shows its open menu; its + starts a session at once", () => 
   assert.equal(plus, '<button type="button" class="session-tree-group-action" aria-label="New session in app" title="新建任务">');
 });
 
-test("an idle session row shows its short time, branch and both actions", () => {
+test("an idle session row shows its branch and both actions without a time", () => {
   const root = session("idle", { isWorktree: true, branch: "feat/rows" });
   const html = rowMarkup(render({ rows: [sessionRow(root)], onTogglePinFamily: noop }), "session:group:idle");
   assert.match(html, /^<div class="session-tree-row session-tree-session" style="top:0;height:32px" data-row-key="session:group:idle" draggable="true">/);
-  // Nothing before the title: it gets the room; the time sits at the right.
+  // Nothing before the title: it gets the room; no timestamp is rendered.
   // A saved session's title is a real link to it (middle-click, Ctrl/Cmd-click).
-  assert.match(html, /<a class="session-tree-main" href="\?session=idle"><span class="session-tree-title">first idle<\/span><span class="session-tree-branch"><svg width="10" height="10"[^>]*class="session-tree-branch-icon" aria-hidden="true">[\s\S]*?<\/svg>feat\/rows<\/span><span class="session-tree-meta">5m<\/span><\/a>/);
+  assert.match(html, /<a class="session-tree-main" href="\?session=idle"><span class="session-tree-title"><span class="sidebar-title-text">first idle<\/span><\/span><span class="session-tree-branch"><svg width="10" height="10"[^>]*class="session-tree-branch-icon" aria-hidden="true">[\s\S]*?<\/svg>feat\/rows<\/span><\/a>/);
   assert.doesNotMatch(html, /data-hover-card|class="session-tree-main"[^>]* title=/);
   assert.match(html, /<\/a><span class="session-tree-actions"><button[^>]*class="session-tree-pin-action"[\s\S]*?<\/button><button[^>]*class="session-tree-action session-tree-quick-action" aria-label="Archive" title="Archive"/);
   assert.doesNotMatch(html, /aria-current/);
@@ -212,7 +212,7 @@ test("a branch chip needs a linked worktree", () => {
 test("a fork's row keeps its name's suffix in view; other titles stay one span", () => {
   const fork = { kind: "fork", originSessionId: "src" };
   const named = rowMarkup(render({ rows: [sessionRow(session("copy", { name: "PR#1030 状态栏命令按钮 · 3f9a", relation: fork }))] }), "session:group:copy");
-  assert.match(named, /<span class="session-tree-title has-fork-suffix"><span class="session-tree-title-base">PR#1030 状态栏命令按钮<\/span><span class="session-tree-title-suffix"> · 3f9a<\/span><\/span><span class="session-tree-meta">/);
+  assert.match(named, /<span class="session-tree-title has-fork-suffix"><span class="session-tree-title-base"><span class="sidebar-title-text">PR#1030 状态栏命令按钮<\/span><\/span><span class="session-tree-title-suffix"> · 3f9a<\/span><\/span><\/a>/);
   assert.doesNotMatch(named, /data-hover-card|class="session-tree-main"[^>]* title=/);
   // Not a fork, no suffix, or no name: the title is cut as a whole.
   for (const extra of [
@@ -222,15 +222,15 @@ test("a fork's row keeps its name's suffix in view; other titles stay one span",
   ]) {
     const html = render({ rows: [sessionRow(session("other", extra))] });
     assert.doesNotMatch(html, /has-fork-suffix|session-tree-title-(base|suffix)/);
-    assert.match(html, /<span class="session-tree-title">[^<]+<\/span>/);
+    assert.match(html, /<span class="session-tree-title"><span class="sidebar-title-text">[^<]+<\/span><\/span>/);
   }
 });
 
-test("a running row shows the labelled leading dot and cannot be archived from the row", () => {
+test("a running row shows the labelled trailing dot and cannot be archived from the row", () => {
   const html = rowMarkup(render({ rows: [sessionRow(session("run"), { status: { running: true, unread: true } })] }), "session:group:run");
-  // The running state precedes the title and takes priority over unread.
+  // The running state follows the title and takes priority over unread.
   assert.match(html, /class="session-tree-row session-tree-session is-running"/);
-  assert.match(html, /<span class="session-activity-dot is-running" role="img" aria-label="Agent running…"[^>]*><\/span><span class="session-tree-title">/);
+  assert.match(html, /<span class="session-tree-title"><span class="sidebar-title-text">[^<]*<\/span><\/span><span class="session-activity-dot is-running" role="img" aria-label="Agent running…"[^>]*><\/span><\/a>/);
   assert.doesNotMatch(html, /session-tree-slot/);
   assert.doesNotMatch(html, /session-activity-dot is-unread/);
   assert.doesNotMatch(html, /aria-label="Archive"/);
@@ -238,17 +238,17 @@ test("a running row shows the labelled leading dot and cannot be archived from t
 
 test("an unread row shows the labelled unread dot", () => {
   const html = rowMarkup(render({ rows: [sessionRow(session("new"), { status: { unread: true } })] }), "session:group:new");
-  assert.match(html, /<span class="session-activity-dot is-unread" role="img" aria-label="New session activity"[^>]*><\/span><span class="session-tree-title">/);
+  assert.match(html, /<span class="session-tree-title"><span class="sidebar-title-text">[^<]*<\/span><\/span><span class="session-activity-dot is-unread" role="img" aria-label="New session activity"[^>]*><\/span><\/a>/);
 });
 
-test("an awaiting row shows the amber dot before its title", () => {
+test("an awaiting row shows the amber dot after its title", () => {
   const html = rowMarkup(render({
     rows: [sessionRow(session("ask"), { status: { running: true, awaiting: true, unread: true } })],
   }), "session:group:ask");
   // Awaiting wins the slot (it is the one thing worth knowing), and the row is
   // still the running row it is: same class, same actions, no archive button.
   assert.match(html, /class="session-tree-row session-tree-session is-running"/);
-  assert.match(html, /<span class="session-activity-dot is-awaiting" role="img" aria-label="Agent waiting for your input"[^>]*><\/span><span class="session-tree-title">/);
+  assert.match(html, /<span class="session-tree-title"><span class="sidebar-title-text">[^<]*<\/span><\/span><span class="session-activity-dot is-awaiting" role="img" aria-label="Agent waiting for your input"[^>]*><\/span><\/a>/);
   assert.doesNotMatch(html, /sidebar-spin/);
   assert.doesNotMatch(html, /session-activity-dot is-unread/);
   assert.doesNotMatch(html, /aria-label="Archive"/);
@@ -266,9 +266,9 @@ test("a transient row offers no actions at all", () => {
   assert.doesNotMatch(html, /session-tree-actions/);
   assert.doesNotMatch(html, /More actions/);
   assert.doesNotMatch(html, /aria-label="Archive"/);
-  assert.match(html, /session-tree-title">first tmp</);
+  assert.match(html, /sidebar-title-text">first tmp</);
   // No file yet, so no link another tab could not load: still a button.
-  assert.match(html, /<button type="button" class="session-tree-main"><span class="session-tree-title">first tmp<\/span>/);
+  assert.match(html, /<button type="button" class="session-tree-main"><span class="session-tree-title"><span class="sidebar-title-text">first tmp<\/span><\/span>/);
   assert.doesNotMatch(html, /<a |href=/);
   const selected = rowMarkup(render({ rows: [sessionRow(session("tmp"), { status: { transient: true, selected: true } })] }), "session:group:tmp");
   assert.match(selected, /<button type="button" class="session-tree-main" aria-current="true">/);
@@ -303,21 +303,28 @@ test("every saved row's title links to its session, encoded, in every context an
   assert.doesNotMatch(rowMarkup(render({ rows: [sessionRow(session("d"))], confirmDeleteRootId: "d" }), "session:group:d"), /<a /);
 });
 
-test("pinned rows name their project and archived rows offer restore with the family's time", () => {
+test("pinned rows name their project and archived rows offer restore without timestamps", () => {
   const pinned = rowMarkup(render({ rows: [sessionRow(session("pin"), { context: "pinned" })] }), "session:pinned:pin");
   assert.match(pinned, /<span class="session-tree-meta"><span class="session-tree-project">app<\/span><\/span>/);
   assert.match(pinned, /aria-label="Archive"/);
 
-  // Never the archive time: a session whose last message was two hours ago
-  // says 2h however recently it was archived (#1351).
   const archived = rowMarkup(render({
     rows: [sessionRow(session("old", { modified: new Date(NOW - 2 * 60 * MINUTE).toISOString() }), { context: "archive" })],
   }), "session:archive:old");
   assert.match(archived, /class="session-tree-row session-tree-session is-archived"/);
   assert.doesNotMatch(archived, /session-tree-slot/);
-  assert.match(archived, /<span class="session-tree-meta">2h<\/span>/);
+  assert.doesNotMatch(archived, /session-tree-meta|2h/);
   assert.match(archived, /aria-label="Restore" title="Restore"/);
   assert.doesNotMatch(archived, /aria-label="Archive"/);
+});
+
+test("flat recent rows give the title the full line and keep activity without timestamps", () => {
+  for (const context of ["recent", "pinned"]) {
+    const row = sessionRow(session("r"), { context, status: { running: true } });
+    const html = rowMarkup(render({ rows: [row], flatRecent: true }), row.key);
+    assert.match(html, /session-activity-dot is-running/);
+    assert.doesNotMatch(html, /<time|sidebar-update-time|session-tree-project/);
+  }
 });
 
 test("recent rows keep their project name alongside the leading status", () => {
@@ -364,7 +371,7 @@ test("the phone layout uses tall rows, keeps ⋯ and drops the archive quick but
 test("a summary row without details shows its name without a hover card", () => {
   const html = render({ rows: [sessionRow(session("p", { detailsPending: true, name: "Named" }))] });
   assert.doesNotMatch(html, /data-hover-card|class="session-tree-main"[^>]* title=/);
-  assert.match(html, /class="session-tree-title">Named<\/span>/);
+  assert.match(html, /class="session-tree-title"><span class="sidebar-title-text">Named<\/span><\/span>/);
 });
 
 test("rename mode swaps the row for a field seeded with the title", () => {
@@ -536,12 +543,59 @@ test("renders the model built from a catalog with unique row keys", () => {
   assert.match(rowMarkup(html, "session:pinned:b"), /<span class="session-tree-project">other<\/span>/);
 });
 
-test("row titles fall back from the name to the first message to the id", () => {
+test("row titles favor the request over pasted links and temporary clipboard files", () => {
+  const title = firstMessage => sessionRowTitle(session("x", { firstMessage }));
+  const url = "https://typst.app/universe/package/xmdjy-simple-report-template";
+  assert.equal(title(`[${url}](${url}) 用这个模版写一个实验报告`), "用这个模版写一个实验报告");
+  assert.equal(title(`[实验模板](${url})`), "实验模板");
+  assert.equal(title(`${url} 写报告`), "写报告");
+  assert.equal(title(url), "typst.app");
+  assert.equal(title(`[${url}](${url})写报告`), "写报告");
+  assert.equal(title(`${url}，写报告`), "写报告");
+  assert.equal(title(`<${url}>`), "typst.app");
+  assert.equal(title("分析 /var/folders/3w/abc/T/pi-clipboard-9bd785e2-fde4-40dd-846b-af37ea8a74a6.png"), "分析");
+  assert.equal(title("(no messages)"), "Untitled session");
+  assert.equal(sessionRowTitle(session("x", { name: url })), url);
+});
+
+test("row titles fall back from the name to the first message to a readable label", () => {
   assert.equal(sessionRowTitle(session("x", { name: "Named" })), "Named");
   assert.equal(sessionRowTitle(session("x", { firstMessage: "y".repeat(80) })), "y".repeat(50));
-  assert.equal(sessionRowTitle(session("abcdefghijklmnop", { firstMessage: "" })), "abcdefghijkl");
+  assert.equal(sessionRowTitle(session("abcdefghijklmnop", { firstMessage: "" })), "Untitled session");
   const skill = '<skill name="review" location="/skills/review/SKILL.md">\nReferences are relative to /skills/review.\n\nbody\n</skill>\n\nthe diff';
-  assert.equal(sessionRowTitle(session("x", { firstMessage: skill })), "/skill:review the diff");
+  assert.equal(sessionRowTitle(session("x", { firstMessage: skill })), "the diff");
+});
+
+test("new, expanded and reopened skill requests use the same title as the visible prompt", () => {
+  const request = "操作一下浏览器我看看";
+  const command = "/skill:control-browser";
+  for (const firstMessage of [
+    `${command} ${request}`,
+    `<skill name="control-browser" location="/skills/browser">\nReferences are relative to /skills.\n\ninstructions\n</skill>\n\n${request}`,
+    `[使用插件：Browser] ${command} ${request}`,
+    `${command} [https://example.org](https://example.org) ${request}`,
+    `${command} ${request}\n[Image converted from PNG to JPEG.]`,
+  ]) {
+    assert.equal(sessionRowTitle(session("x", { firstMessage })), request);
+  }
+  assert.equal(sessionRowTitle(session("x", { firstMessage: command })), "control-browser");
+  assert.equal(sessionRowTitle(session("x", { name: "手动命名", firstMessage: command })), "手动命名");
+});
+
+test("hover scroll measures the text independently of the clipped title", () => {
+  const properties = new Map();
+  const title = {
+    offsetWidth: 242,
+    parentElement: { clientWidth: 158 },
+    style: { setProperty: (key, value) => properties.set(key, value) },
+  };
+  const row = { querySelector: selector => selector === ".sidebar-title-text" ? title : null };
+  scrollSidebarTitle(row);
+  assert.equal(properties.get("--title-scroll-end"), "-84px");
+  assert.equal(properties.get("--title-scroll-duration"), "2s");
+  title.parentElement.clientWidth = 260;
+  scrollSidebarTitle(row);
+  assert.equal(properties.get("--title-scroll-duration"), "0s");
 });
 
 test("row CSS stays flat, themed and quiet", () => {

@@ -7,7 +7,7 @@ export interface DiscoveredModel {
   name?: string;
   // Capabilities the upstream list publishes, as models.json fields (#856).
   reasoning?: true;
-  thinkingLevelMap?: Partial<Record<EffortLevel, string | null>>;
+  thinkingLevelMap?: Partial<Record<EffortLevel | "off", string | null>>;
   input?: string[];
   contextWindow?: number;
   maxTokens?: number;
@@ -25,7 +25,7 @@ const MAX_TOKENS_FIELDS = ["max_output_tokens", "maxOutputTokens", "max_completi
 const REASONING_FIELDS = ["supports_reasoning", "supportsReasoning", "reasoning", "thinking"];
 // Every spelling of the effort list; the first one that is an array wins.
 // `effort.supported_levels` nests it beside the gateway's default level (#1791).
-const EFFORT_LIST_FIELDS = ["supported_efforts", "supportedEfforts", "reasoning_levels"];
+const EFFORT_LIST_FIELDS = ["supported_efforts", "supportedEfforts", "reasoning_levels", "supported_reasoning_levels"];
 const EFFORT_OBJECT_LIST_FIELDS = ["supported_levels", "supportedLevels"];
 
 // pi's models.json accepts `text` and `image`; a gateway may advertise more.
@@ -76,9 +76,9 @@ function inputFromValue(value: Record<string, unknown>): string[] | undefined {
  * An advertised effort list names pi's own levels, which pi sends as the
  * effort when thinkingLevelMap has no entry. Every level it leaves out is
  * marked unsupported (null), and `xhigh` / `max` need an entry to be offered at
- * all. `off` stays unmapped even when the list names `none`: the list names an
- * effort string, not whether pi should treat that string as disabled thinking.
- * A list naming none of pi's levels maps nothing.
+ * all. Missing off means the SDK omits reasoning_effort, which can activate
+ * the gateway default. Map an explicit disabled effort, or disable the option
+ * for an advertised list without it. Unknown inventories stay untouched.
  */
 function thinkingLevelMapFromEfforts(value: Record<string, unknown>): DiscoveredModel["thinkingLevelMap"] {
   const effort = value.effort;
@@ -87,9 +87,12 @@ function thinkingLevelMapFromEfforts(value: Record<string, unknown>): Discovered
     ...(isRecord(effort) ? EFFORT_OBJECT_LIST_FIELDS.map((field) => effort[field]) : []),
   ].find(Array.isArray);
   if (!list) return undefined;
-  const advertised = new Set(list.filter((effort): effort is string => typeof effort === "string"));
+  const advertised = new Set(list.map(item => isRecord(item) ? item.effort : item)
+    .filter((value): value is string => typeof value === "string"));
   if (!EFFORT_LEVELS.some((level) => advertised.has(level))) return undefined;
-  const map: NonNullable<DiscoveredModel["thinkingLevelMap"]> = {};
+  const map: NonNullable<DiscoveredModel["thinkingLevelMap"]> = {
+    off: advertised.has("none") ? "none" : advertised.has("off") ? "off" : null,
+  };
   for (const level of EFFORT_LEVELS) {
     if (!advertised.has(level)) map[level] = null;
     else if (level === "xhigh" || level === "max") map[level] = level;

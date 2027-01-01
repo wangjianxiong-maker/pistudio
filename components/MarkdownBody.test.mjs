@@ -27,6 +27,11 @@ function renderMarkdown(markdown, props = {}) {
   );
 }
 
+test("a bold inline video filename opens the workspace file", () => {
+  const html = renderMarkdown("**`daguanlou.mp4`**（位于 `/home/me/project/`）");
+  assert.match(html, /class="uwork-inline-file-link"[^>]*title="\/home\/me\/project\/daguanlou\.mp4"/);
+});
+
 test("a document reader keeps local links in the page without an href", () => {
   const local = renderMarkdown("[relative](references/setup.md#config) [anchor](#config) [outside](../outside.md) [absolute](/etc/test.md) [attachment](image.png)", { onOpenFile: undefined, onNavigateLink() {} });
   assert.equal((local.match(/<a role="link" tabindex="0">/g) ?? []).length, 5);

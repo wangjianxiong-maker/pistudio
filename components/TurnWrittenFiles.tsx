@@ -1,27 +1,40 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { formatRelativeTime } from "@/lib/i18n/format";
+import { matchesTurn, useAnswerFile, type AnswerFileMeta } from "./answer-files";
+import { ImagePreview } from "./ImagePreview";
 import { useI18n } from "@/hooks/useI18n";
 import { encodeFilePathForApi, getFileName } from "@/lib/file-paths";
 import type { WrittenFile } from "@/lib/turn-written-files";
 import { getFileTypeMeta, ZCodeFileBadgeIcon } from "./ZCodeFileIcon";
 
-function WrittenFileCard({
+function fileSize(bytes: number) {
+  if (bytes < 1024) return `${bytes} B`;
+  const unit = Math.min(3, Math.floor(Math.log(bytes) / Math.log(1024)));
+  return `${Number((bytes / 1024 ** unit).toFixed(1))} ${["B", "KB", "MB", "GB"][unit]}`;
+}
+
+export function WrittenFileCard({
   filePath,
+  meta,
   onOpenFile,
 }: {
   filePath: string;
+  meta: AnswerFileMeta;
   onOpenFile?: (filePath: string) => void;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [openAbove, setOpenAbove] = useState(false);
   const [copiedPath, setCopiedPath] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
 
   const name = getFileName(filePath);
-  const { categoryLabel, extLabel } = getFileTypeMeta(name);
-  const subtitle = `${categoryLabel} · ${extLabel}`;
-
+  const { categoryLabel, extLabel, badgeKind } = getFileTypeMeta(name);
+  const [imageFailed, setImageFailed] = useState(false);
+  const base = `/api/files/${encodeFilePathForApi(filePath)}`;
+  const image = badgeKind === "image" && !imageFailed;
   useEffect(() => {
     if (!menuOpen) return;
     const onPointerDown = (event: MouseEvent) => {
@@ -70,39 +83,50 @@ function WrittenFileCard({
     }
   };
 
+  const info = <>
+    <span className="uwork-file-card-icon-box" aria-hidden="true">
+      <span className="uwork-file-card-sheet">
+        {image ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={`${base}?type=read`} alt="" loading="lazy" onError={() => setImageFailed(true)} />
+        ) : <ZCodeFileBadgeIcon fileName={name} size={20} colored />}
+      </span>
+    </span>
+    <span className="uwork-file-card-info">
+      <span className="uwork-file-card-name">{name}</span>
+      <span className="uwork-file-card-meta">
+        <span className="uwork-file-card-type">{extLabel}</span>
+        <span className="truncate">{meta ? `更新于 ${formatRelativeTime(meta.mtime, locale)}` : categoryLabel}</span>
+        {meta && <span className="shrink-0">· {fileSize(meta.size)}</span>}
+      </span>
+    </span>
+  </>;
+  const imageDialog = image && !onOpenFile;
   return (
-    <div className="uwork-file-card" title={filePath}>
-      <button
-        type="button"
-        className="uwork-file-card-main"
-        aria-label={t("chat.openWrittenFile", { name })}
-        onClick={() => onOpenFile?.(filePath)}
-      >
-        <span className="uwork-file-card-icon-box" aria-hidden="true">
-          <ZCodeFileBadgeIcon fileName={name} size={24} colored />
-        </span>
-        <span className="uwork-file-card-info">
-          <span className="uwork-file-card-name">{name}</span>
-          <span className="uwork-file-card-meta">{subtitle}</span>
-        </span>
-      </button>
-
+    <div className="uwork-file-card">
+      {imageDialog ? <ImagePreview src={`${base}?type=read`} alt={name} className="uwork-file-card-main" style={{ display: "flex" }}>{info}</ImagePreview> : (
+        <button type="button" className="uwork-file-card-main" aria-label={t("chat.openWrittenFile", { name })}
+          onClick={() => onOpenFile ? onOpenFile(filePath) : handleDownload()}>{info}</button>
+      )}
       <div ref={wrapRef} className="uwork-file-card-action-wrap">
         <div className="uwork-file-card-open-group">
-          <button
-            type="button"
-            className="uwork-file-card-open-btn"
-            onClick={() => onOpenFile?.(filePath)}
-          >
-            <span>打开</span>
-          </button>
+          {imageDialog ? <ImagePreview src={`${base}?type=read`} alt={name} className="uwork-file-card-open-btn" style={{ display: "inline-flex", padding: "0 10px 0 12px" }}>预览</ImagePreview> : (
+            <button type="button" className="uwork-file-card-open-btn"
+              onClick={() => onOpenFile ? onOpenFile(filePath) : handleDownload()}>{onOpenFile ? "预览" : "下载"}</button>
+          )}
           <button
             type="button"
             className={`uwork-file-card-chevron-btn${menuOpen ? " is-open" : ""}`}
             aria-label="更多打开选项"
             aria-haspopup="menu"
             aria-expanded={menuOpen}
-            onClick={() => setMenuOpen((v) => !v)}
+            onClick={event => {
+              const rect = event.currentTarget.getBoundingClientRect();
+              const viewport = event.currentTarget.closest(".chat-transcript-scroll")?.getBoundingClientRect();
+              const below = (viewport?.bottom ?? window.innerHeight) - rect.bottom;
+              setOpenAbove(below < 180 && below < rect.top - (viewport?.top ?? 0));
+              setMenuOpen(v => !v);
+            }}
           >
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <polyline points="6 9 12 15 18 9" />
@@ -111,8 +135,9 @@ function WrittenFileCard({
         </div>
 
         {menuOpen && (
-          <div className="uwork-file-card-menu motion-open-down" role="menu">
-            <button
+          <div className={`uwork-file-card-menu ${openAbove ? "motion-open-up" : "motion-open-down"}`} role="menu"
+            style={openAbove ? { top: "auto", bottom: "calc(100% + 6px)" } : undefined}>
+            {onOpenFile && <button
               type="button"
               role="menuitem"
               className="uwork-file-card-menu-item"
@@ -127,7 +152,7 @@ function WrittenFileCard({
                 <path d="m10 15-3-3 3-3" />
               </svg>
               <span>在侧栏打开预览</span>
-            </button>
+            </button>}
             <button
               type="button"
               role="menuitem"
@@ -171,22 +196,30 @@ function WrittenFileCard({
   );
 }
 
-/**
- * Renders files produced or opened during a turn as ZCode-style file cards
- * with colored file-type badges, category metadata, and an "打开 v" action button.
- */
-export function TurnWrittenFiles({ files, onOpenFile }: {
+export function TurnWrittenFiles({ files, cwd, onOpenFile }: {
   files: WrittenFile[];
+  cwd?: string;
   onOpenFile?: (filePath: string) => void;
 }) {
   const { t } = useI18n();
   if (files.length === 0) return null;
-
   return (
     <div className="uwork-file-cards" aria-label={t("chat.filesWritten")}>
-      {files.map(({ filePath }) => (
-        <WrittenFileCard key={filePath} filePath={filePath} onOpenFile={onOpenFile} />
+      {files.map(file => (
+        <CheckedCard key={file.filePath} file={file} cwd={cwd} onOpenFile={onOpenFile} />
       ))}
     </div>
   );
+}
+
+function CheckedCard({ file, cwd, onOpenFile }: {
+  file: WrittenFile; cwd?: string; onOpenFile?: (filePath: string) => void;
+}) {
+  const { filePath } = file;
+  const { meta, refresh } = useAnswerFile(filePath, cwd);
+  if (!meta || !matchesTurn(file, meta)) return null;
+  return <WrittenFileCard filePath={filePath} meta={meta} onOpenFile={onOpenFile && (async path => {
+    const latest = await refresh();
+    if (latest && matchesTurn(file, latest)) onOpenFile(path);
+  })} />;
 }

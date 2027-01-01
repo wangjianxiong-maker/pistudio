@@ -1,0 +1,119 @@
+.compaction-message {
+  margin-bottom: 12px;
+  font-size: var(--chat-content-font-size, 14px);
+}
+
+.compaction-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  line-height: 1.5;
+  text-align: start;
+  cursor: pointer;
+}
+
+.compaction-toggle:is(:hover, :focus-visible, [aria-expanded="true"]) {
+  color: var(--text);
+}
+
+.compaction-labels {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 12px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.compaction-count,
+.compaction-time {
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.compaction-rule {
+  flex: 1 0 0;
+  height: 1px;
+  background: var(--border);
+}
+
+.compaction-time { white-space: nowrap; }
+
+.compaction-summary {
+  margin: 6px 0 4px 6px;
+  border-inline-start: 1px solid var(--border);
+  padding-inline-start: 14px;
+  overflow-wrap: anywhere;
+}
+
+@media (pointer: coarse) {
+  .compaction-toggle { min-height: 44px; }
+}
+
+.markdown-compaction-message {
+  line-height: 1.5;
+}
+.markdown-compaction-message p { margin: 0 0 7px; }
+.markdown-compaction-message h1,
+.markdown-compaction-message h2,
+.markdown-compaction-message h3,
+.markdown-compaction-message h4,
+.markdown-compaction-message h5,
+.markdown-compaction-message h6 {
+  margin: 8px 0 3px;
+  line-height: 1.25;
+}
+.markdown-compaction-message ul,
+.markdown-compaction-message ol {
+  margin: 4px 0 8px;
+}
+.markdown-compaction-message li { margin: 2px 0; }
+.markdown-compaction-message .markdown-table-frame,
+.markdown-compaction-message .markdown-code-block {
+  margin: 6px 0;
+}
+
+.compaction-file-details {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  color: var(--text-muted);
+  font: inherit;
+}
+.compaction-file-details summary {
+  cursor: pointer;
+  line-height: 1.4;
+}
+.compaction-file-section {
+  margin-top: 8px;
+}
+.compaction-file-title {
+  margin-bottom: 4px;
+  color: var(--text);
+}
+.compaction-file-list {
+  max-height: 180px;
+  margin: 0;
+  padding: 7px 8px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-panel);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.45;
+  list-style: none;
+}
+.compaction-file-list li {
+  overflow-wrap: anywhere;
+}
+.compaction-file-list li + li {
+  margin-top: 3px;
+}

@@ -34,8 +34,8 @@ import {
 import type { SessionInfo } from "@/lib/types";
 import { isPlainActivation, sessionDeepLink } from "@/lib/session-links";
 import { SESSION_DRAG_MIME, sessionDragData } from "@/lib/session-drag";
-import { formatShortRelativeTime } from "@/lib/i18n/format";
-import { skillExpansionToCommand } from "@/lib/slash-display";
+import { sessionDisplayTitle as sessionRowTitle } from "@/lib/session-display-title";
+export { sessionRowTitle };
 import { useGroupDrag, type GroupDragHandlers } from "@/hooks/useGroupDrag";
 import { useI18n } from "@/hooks/useI18n";
 import { useScrollbarVisibility } from "@/hooks/useScrollbarVisibility";
@@ -105,6 +105,7 @@ export interface SessionTreeReveal {
 }
 
 export interface SessionTreeProps {
+  flatRecent?: boolean;
   /** Share the task list viewport with the sections above and below the tree. */
   sharedScroll?: boolean;
   rows: SidebarRow[];
@@ -175,20 +176,7 @@ export interface SessionTreeProps {
 
 /** Rows rendered beyond each edge of the viewport. */
 const OVERSCAN_PX = 240;
-/** How often relative times ("5m") move on while nothing else re-renders. */
-const CLOCK_TICK_MS = 60_000;
 const DELETE_TITLE_MAX = 22;
-
-/**
- * A session's display title: its stored name, else its first message (an
- * SDK-expanded <skill> block collapsed back to the /skill:name command the
- * user typed, as MessageView shows it), else its id.
- */
-export function sessionRowTitle(session: SessionInfo): string {
-  const displayFirstMessage = skillExpansionToCommand(session.firstMessage) ?? session.firstMessage;
-  // 50 code points: a cut through an emoji would end the title with half of it.
-  return session.name || Array.from(displayFirstMessage).slice(0, 50).join("") || session.id.slice(0, 12);
-}
 
 function isImeKey(event: ReactKeyboardEvent): boolean {
   return event.nativeEvent.isComposing || event.keyCode === 229;
@@ -199,6 +187,17 @@ function anchorOf(button: HTMLElement): SidebarMenuAnchor {
   return { kind: "rect", rect: { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom }, align: "end" };
 }
 
+// Measure just the hovered title, after the actions take their share of the row.
+export function scrollSidebarTitle(row: HTMLElement) {
+  const title = row.querySelector<HTMLElement>(".sidebar-title-text");
+  const viewport = title?.parentElement;
+  if (!title || !viewport) return;
+  // Transforms never change offsetWidth, even on a quick re-entry.
+  const overflow = Math.max(0, title.offsetWidth - viewport.clientWidth);
+  title.style.setProperty("--title-scroll-end", `-${overflow}px`);
+  title.style.setProperty("--title-scroll-duration", `${overflow / 42}s`);
+}
+
 export function SessionActivityDot({ running, awaiting, unread }: {
   running: boolean; awaiting: boolean; unread: boolean;
 }) {
@@ -206,7 +205,7 @@ export function SessionActivityDot({ running, awaiting, unread }: {
   const state = awaiting ? "awaiting" : running ? "running" : unread ? "unread" : null;
   if (!state) return null;
   const label = t(awaiting ? "sidebar.agentAwaitingInput" : running ? "sidebar.agentRunning" : "sidebar.newSessionActivity");
-  return <span className={`session-activity-dot is-${state}`} role="img" aria-label={label} title={label} />;
+  return <span className={`session-activity-dot is-${state}`} role="img" aria-label={label} />;
 }
 
 export function SessionTree(props: SessionTreeProps): ReactNode {
@@ -248,7 +247,6 @@ export function SessionTree(props: SessionTreeProps): ReactNode {
   const [scrollTop, setScrollTop] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(0);
   const [focusedRowKey, setFocusedRowKey] = useState<string | null>(null);
-  const [now, setNow] = useState(() => Date.now());
   const scrollFrameRef = useRef<number | null>(null);
 
   const handleScroll = useCallback(() => {
@@ -297,11 +295,6 @@ export function SessionTree(props: SessionTreeProps): ReactNode {
 
   useEffect(() => () => {
     if (scrollFrameRef.current !== null) cancelAnimationFrame(scrollFrameRef.current);
-  }, []);
-
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), CLOCK_TICK_MS);
-    return () => window.clearInterval(timer);
   }, []);
 
   // Focus is tracked by row key, so a focused row stays mounted while it is
@@ -491,10 +484,10 @@ export function SessionTree(props: SessionTreeProps): ReactNode {
                   <SessionRowView
                     key={row.key}
                     row={row}
+                    flatRecent={props.flatRecent}
                     layout={layout}
                     top={top}
                     height={height}
-                    now={now}
                     renaming={row.family.root.id === renamingRootId}
                     confirming={row.family.root.id === confirmDeleteRootId}
                     archiveConfirming={row.family.root.id === props.archiveConfirmingRootId}
@@ -556,10 +549,9 @@ type Handlers = RefObject<SessionTreeProps>;
 /** A session row dragged into the composer quotes that session (#1716). The row
  *  writes it under our own type, so the drop tells it apart from a file, and a
  *  link dragged in from another app never looks like one. */
-function startSessionDrag(event: ReactDragEvent<HTMLElement>, root: SessionInfo) {
+function startSessionDrag(event: ReactDragEvent<HTMLElement>, root: SessionInfo, title: string) {
   const dataTransfer = event.dataTransfer;
   if (!dataTransfer) return;
-  const title = root.name || root.firstMessage || root.id;
   dataTransfer.effectAllowed = "copy";
   dataTransfer.setData(SESSION_DRAG_MIME, sessionDragData({
     id: root.id,
@@ -573,10 +565,10 @@ function startSessionDrag(event: ReactDragEvent<HTMLElement>, root: SessionInfo)
 
 const SessionRowView = memo(function SessionRowView({
   row,
+  flatRecent,
   layout,
   top,
   height,
-  now,
   renaming,
   confirming,
   archiveConfirming,
@@ -584,21 +576,20 @@ const SessionRowView = memo(function SessionRowView({
   handlers,
 }: {
   row: SessionRow;
+  flatRecent?: boolean;
   layout: SidebarLayout;
   top: number;
   height: number;
-  now: number;
   renaming: boolean;
   confirming: boolean;
   archiveConfirming: boolean;
   menuOpen: boolean;
   handlers: Handlers;
 }) {
-  const { locale, t } = useI18n();
+  const { t } = useI18n();
   const { family, context, status } = row;
   const root = family.root;
-  const title = sessionRowTitle(root);
-  const nowDate = new Date(now);
+  const title = sessionRowTitle(root, t);
   const className = [
     "session-tree-row session-tree-session",
     status.selected ? "is-selected" : "",
@@ -660,9 +651,9 @@ const SessionRowView = memo(function SessionRowView({
   // A fork named by the sidebar's Fork: the ellipsis cuts its title before
   // the suffix that tells it from its source, never the suffix.
   const forkTitle = root.name && root.relation?.kind === "fork" ? splitForkSuffix(root.name) : null;
-  const meta = context === "pinned" || context === "recent"
+  const meta = !flatRecent && (context === "pinned" || context === "recent")
     ? <span className="session-tree-project">{row.project.name}</span>
-    : formatShortRelativeTime(family.latestModified, locale, nowDate);
+    : null;
 
   // Archive (or restore) one click away: desktop only, never for a running
   // family, which would come straight back.
@@ -670,14 +661,13 @@ const SessionRowView = memo(function SessionRowView({
 
   const mainContent = (
     <>
-      <SessionActivityDot running={status.running} awaiting={status.awaiting} unread={status.unread} />
       {forkTitle ? (
         <span className="session-tree-title has-fork-suffix">
-          <span className="session-tree-title-base">{forkTitle.base}</span>
+          <span className="session-tree-title-base"><span className="sidebar-title-text">{forkTitle.base}</span></span>
           <span className="session-tree-title-suffix">{forkTitle.suffix}</span>
         </span>
       ) : (
-        <span className="session-tree-title">{title}</span>
+        <span className="session-tree-title"><span className="sidebar-title-text">{title}</span></span>
       )}
       {branch && (
         <span className="session-tree-branch">
@@ -685,7 +675,8 @@ const SessionRowView = memo(function SessionRowView({
           {branch}
         </span>
       )}
-      {!archiveConfirming && <span className="session-tree-meta">{meta}</span>}
+      {!archiveConfirming && meta && <span className="session-tree-meta">{meta}</span>}
+      <SessionActivityDot running={status.running} awaiting={status.awaiting} unread={status.unread} />
     </>
   );
 
@@ -696,12 +687,16 @@ const SessionRowView = memo(function SessionRowView({
       data-row-key={row.key}
       data-archive-confirming={archiveConfirming ? "true" : undefined}
       draggable={!status.transient}
-      onDragStart={(event) => startSessionDrag(event, root)}
+      onDragStart={(event) => startSessionDrag(event, root, title)}
       onClick={() => handlers.current.onSelectFamily(family)}
       onContextMenu={(event) => handlers.current.onRowContextMenu(row, event)}
       // Read ahead for a mouse or pen only: a finger lands on a row at the
       // start of every scroll, and its tap still reads before switching.
-      onPointerEnter={status.transient ? undefined : (event) => { if (event.pointerType !== "touch") handlers.current.onPrefetchFamily(family, false); }}
+      onPointerEnter={(event) => {
+        if (event.pointerType === "touch") return;
+        scrollSidebarTitle(event.currentTarget);
+        if (!status.transient) handlers.current.onPrefetchFamily(family, false);
+      }}
       onPointerLeave={status.transient ? undefined : () => handlers.current.onPrefetchCancel()}
       onPointerDown={status.transient ? undefined : (event) => { if (event.pointerType !== "touch") handlers.current.onPrefetchFamily(family, true); }}
     >

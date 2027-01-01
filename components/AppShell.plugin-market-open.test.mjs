@@ -46,6 +46,13 @@ function mountComposer() {
   return { context, added, connected, state };
 }
 
+test("opening a material does not start a task or stage a composer insertion", () => {
+  const page = source.slice(source.indexOf("<MaterialsPanel"), source.indexOf(") : pluginMarketViewOpen ? ("));
+  assert.match(page, /onSource=\{openSessionInPage\}/);
+  assert.doesNotMatch(page, /onUse=|openDefaultDirectoryForNewSession|startNewSessionIn/);
+  assert.doesNotMatch(callbackBody("handleComposerReady", "selectComposerApp"), /pendingMaterials/);
+});
+
 test("a plugin opened from the market waits for the new task's composer, never the old chat's", () => {
   const { context, added, state } = mountComposer();
   const plugin = {
@@ -70,6 +77,23 @@ test("a plugin opened from the market waits for the new task's composer, never t
   assert.equal(state.rightPanelOpen, true);
   assert.equal(state.pluginTabs.length, 1);
   assert.equal(state.pluginTabs[0].id, "writer");
+  assert.equal(context.pendingNewSessionPlugin.current, null);
+});
+
+test("computer control attaches once to the requested draft without opening a side panel", () => {
+  const { context, added, connected, state } = mountComposer();
+  const plugin = { id: "computer-use", hasUi: false, mcpServers: [] };
+  context.pendingNewSessionPlugin.current = { plugin, draftId: "target" };
+  const ready = () => context.api.handleComposerReady(context.chatInputRef.current, async () => null);
+  context.activeNewSessionDraftKeyRef.current = "new:old:/work";
+  ready();
+  assert.deepEqual(added, []);
+  context.activeNewSessionDraftKeyRef.current = "new:target:/work";
+  ready();
+  ready();
+  assert.deepEqual(added, [["computer-use", undefined]]);
+  assert.deepEqual(connected, []);
+  assert.equal(state.rightPanelOpen, false);
   assert.equal(context.pendingNewSessionPlugin.current, null);
 });
 

@@ -2,6 +2,7 @@ import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
 import { createInterface } from "node:readline";
 import type { SessionInfo } from "./types";
+import { sessionTitleText } from "./session-display-title";
 
 // Kept as literals: this module imports nothing at run time, so its test loads
 // it with Node's type stripping alone. Canonical definitions: session-family.ts.
@@ -350,7 +351,7 @@ export async function searchSessionContents(
       // may still be the app's placeholder: neither stands in for a title hit.
       const title = session.relation?.kind === "side"
         ? (session.name && session.name !== SIDE_SESSION_NAME ? session.name : "")
-        : session.name || session.firstMessage || "";
+        : sessionTitleText(session);
       // Every term has to be in the title too: half the terms there and half in the body is no hit.
       const titleHit = matchers.every((matcher) => matcher.test(title)) ? matchers[0].exec(title) : null;
       if (titleHit) {

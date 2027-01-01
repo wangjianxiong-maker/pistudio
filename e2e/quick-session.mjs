@@ -21,7 +21,6 @@ try {
     ? route.fulfill({ contentType: "text/event-stream", body: 'data: {"type":"connected","isStreaming":false}\n\n' })
     : route.fulfill({ json: { success: true, data: {} } }));
   await page.goto(`${base}/?cwd=${encodeURIComponent(process.cwd())}`, { waitUntil: "domcontentloaded" });
-  await page.locator(".quick-launch").waitFor();
   const main = page.locator(".workspace-stage .chat-input-textarea").first();
   await page.waitForResponse(response => response.url().includes("/api/agent/running"));
   await main.fill("主会话草稿");

@@ -2,6 +2,7 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import { useI18n } from "@/hooks/useI18n";
+import { sessionDisplayTitle } from "@/lib/session-display-title";
 import { formatRelativeTime } from "@/lib/i18n/format";
 import { projectNameOf } from "@/lib/session-tree";
 import { sideChatHit } from "@/lib/session-search-hit";
@@ -74,7 +75,7 @@ export function SessionSearch({ open, query, children, selectedSessionId, onSele
         const side = session.relation?.kind === "side" ? session.relation : null;
         // A side chat's own title: its first message is the parent's question.
         const sideHit = side ? sideChatHit(session, sessions, t("agentSwitcher.sideChat")) : null;
-        const title = sideHit ? sideHit.label : session.name || session.firstMessage;
+        const title = sideHit ? sideHit.label : sessionDisplayTitle(session, t);
         return (
           <button
             key={session.id}

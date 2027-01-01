@@ -1,0 +1,117 @@
+/* Keep menus anchored to their trigger. Use individual transforms so a
+   popover's positioning transform stays intact. */
+@media (prefers-reduced-motion: no-preference) {
+  .uwork-plus-menu,
+  .uwork-project-popover,
+  .uwork-model-popover,
+  .new-session-context .motion-open-down,
+  .uwork-view-menu-popover,
+  .uwork-header-more-popover {
+    transform-origin: bottom left;
+    animation: workspace-menu-in 210ms cubic-bezier(.22, .8, .24, 1);
+  }
+  .uwork-model-popover { transform-origin: bottom right; }
+  .uwork-model-popover.motion-open-down,
+  .new-session-context .motion-open-down,
+  .uwork-view-menu-popover,
+  .uwork-header-more-popover {
+    --menu-offset: -6px;
+    transform-origin: top right;
+  }
+  .uwork-model-provider-view {
+    animation: motion-open-dialog 180ms var(--motion-ease);
+  }
+  .uwork-model-provider-view[data-side="right"] { transform-origin: left top; }
+  .uwork-model-provider-view[data-side="left"] { transform-origin: right top; }
+  .uwork-command-dialog,
+  .uwork-dialog-backdrop { --motion-dialog: 220ms; }
+  .automations-page,
+  .office-home .uwork-draft-empty-state,
+  .office-suggestions > div > button {
+    animation: motion-open-up 240ms var(--motion-ease);
+  }
+}
+
+/* Fade only newly streamed characters, including headings and emphasis. */
+@media (prefers-reduced-motion: no-preference) {
+  ::highlight(pi-ink-1) { color: color-mix(in srgb, var(--text) 12%, transparent); }
+  ::highlight(pi-ink-2) { color: color-mix(in srgb, var(--text) 34%, transparent); }
+  ::highlight(pi-ink-3) { color: color-mix(in srgb, var(--text) 58%, transparent); }
+  ::highlight(pi-ink-4) { color: color-mix(in srgb, var(--text) 78%, transparent); }
+  ::highlight(pi-ink-5) { color: color-mix(in srgb, var(--text) 92%, transparent); }
+}
+
+/* The live turn reserves a single baseline for the current activity. */
+.process-live .uwork-live-process-group[data-stage] > button,
+.process-live > .process-activity {
+  display: flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 0;
+  gap: 9px;
+  font-size: var(--chat-content-font-size, 14px);
+  font-weight: 400;
+  color: color-mix(in srgb, var(--text) 54%, var(--bg));
+  margin-bottom: var(--chat-stage-gap, 8px);
+}
+.process-live .uwork-live-process-group[data-stage] > button > .uwork-process-icon {
+  color: inherit;
+}
+.process-live .uwork-live-process-group[data-stage] .process-activity {
+  min-width: 0;
+}
+.process-live .uwork-process-live-msg [data-message-text] { padding-block: 0; }
+.uwork-turn-worked-block {
+  margin-bottom: var(--chat-stage-gap, 8px);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.uwork-turn-worked-block .uwork-turn-worked-btn {
+  gap: 5px;
+  padding: 0;
+  min-height: 24px;
+  font-size: var(--chat-content-font-size, 14px);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .process-live .process-activity {
+    animation: process-fade-in 115ms ease-out;
+  }
+  .process-live .process-activity.uwork-shimmer-text {
+    background-image: linear-gradient(90deg,
+      color-mix(in srgb, var(--text) 55%, var(--bg)) 37%,
+      color-mix(in srgb, var(--text) 24%, var(--bg)) 50%,
+      color-mix(in srgb, var(--text) 55%, var(--bg)) 63%);
+    animation: process-fade-in 115ms ease-out, uwork-shimmer 2.3s linear infinite;
+  }
+}
+@keyframes process-fade-in { from { opacity: .25; } }
+
+/* One disclosure rhythm for tool details and the finished turn. */
+@media (prefers-reduced-motion: no-preference) {
+  .uwork-process-disclosure[data-open] {
+    opacity: 0;
+    transition: grid-template-rows 190ms cubic-bezier(.25, .1, .22, 1), opacity 125ms ease-out;
+  }
+  .uwork-process-disclosure[data-open="true"] {
+    opacity: 1;
+    transition-duration: 220ms, 160ms;
+  }
+  .uwork-process-chevron {
+    transition: transform 200ms cubic-bezier(.25, .1, .22, 1), opacity 150ms ease;
+  }
+  .uwork-process-icon.is-thinking-pulse {
+    animation: process-pulse 1.8s ease-in-out infinite;
+  }
+}
+@keyframes process-pulse {
+  0%, 100% { opacity: .6; }
+  50% { opacity: 1; }
+}
+
+@keyframes workspace-menu-in {
+  from {
+    opacity: 0;
+    translate: 0 var(--menu-offset, 6px);
+    scale: .975;
+  }
+}

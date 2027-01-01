@@ -1,7 +1,7 @@
 import { stripAnsi } from "./ansi";
 import type { AgentMessage, ExtensionWidgetItem, ExtensionStatusItem } from "./types";
 
-function planRequest(message: AgentMessage) {
+export function planRequest(message: AgentMessage) {
   if (message.role !== "custom" || message.customType !== "plan-context" || message.display) return;
   const text = typeof message.content === "string" ? message.content : message.content.map(b => b.type === "text" ? b.text : "").join("\n");
   const match = /^\[PLAN MODE\] Entered plan mode\.\n\nRequirement: ([\s\S]*?)\nPlan manifest file: ([^\n]+)\/\.tmp\/plans\/([^/\n]+)\/plan\.md(?:\n|$)/.exec(text.replace(/\r\n/g, "\n"));

@@ -2,7 +2,7 @@
 html:has(.quick-session.standalone), html:has(.quick-session.standalone) body {
   background: transparent !important;
 }
-html[data-pistudio] .quick-launch, .quick-session[hidden] { display: none !important; }
+.quick-session[hidden] { display: none !important; }
 .app-shell-root.quick-session {
   position: fixed;
   z-index: 900;

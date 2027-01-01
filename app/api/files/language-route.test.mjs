@@ -90,3 +90,23 @@ test("a binary file without a preview answers binary, never its bytes as text (#
   const png = await read("pixel.png", Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00]));
   assert.equal(png.headers.get("content-type"), "image/png");
 });
+
+test("optional workspace metadata checks narrow existing authorization to real files in that workspace", async () => {
+  const cwd = path.join(root, "workspace");
+  fs.mkdirSync(cwd);
+  const own = path.join(cwd, "大模型介绍.pptx");
+  const other = path.join(root, "other.pdf");
+  fs.writeFileSync(own, "pptx");
+  fs.writeFileSync(other, "pdf");
+  const meta = async (file, workspace) => (await GET(new NextRequest(`http://localhost/api/files/x?type=meta${workspace ? `&workspace=${encodeURIComponent(workspace)}` : ""}`),
+    { params: Promise.resolve({ path: file.replaceAll("\\", "/").split("/").filter(Boolean) }) })).status;
+  assert.equal(await meta(own, cwd), 200);
+  assert.equal(await meta(other), 200);
+  assert.equal(await meta(other, cwd), 403);
+  assert.notEqual(await meta(cwd, cwd), 200);
+  if (process.platform !== "win32") {
+    const link = path.join(cwd, "link.pdf");
+    fs.symlinkSync(other, link);
+    assert.equal(await meta(link, cwd), 403);
+  }
+});

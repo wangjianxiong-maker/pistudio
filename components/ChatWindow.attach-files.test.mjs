@@ -3,7 +3,7 @@ import test from "node:test";
 import { createJiti } from "jiti";
 
 const jiti = createJiti(import.meta.url);
-const { attachFilesToChat, dropIntoChat } = await jiti.import("../lib/chat-drop.ts");
+const { attachFilesToChat, dropIntoChat, uploadPendingFiles } = await jiti.import("../lib/chat-drop.ts");
 
 const photo = new File(["x"], "photo.png", { type: "image/png" });
 const report = new File(["x"], "report.pdf", { type: "application/pdf" });
@@ -11,12 +11,13 @@ const log = new File(["x"], "server.log", { type: "" });
 
 /** Runs ChatWindow's real drop path, as the composer's attach button or a drop does. */
 async function drop(items, { cwd = "/project", response } = {}) {
-  const calls = { images: [], uploads: [], mentions: [], notices: [], refreshed: 0 };
+  const calls = { images: [], files: [], uploads: [], mentions: [], notices: [], refreshed: 0 };
   const target = {
     cwd,
     composerRef: {
       current: {
         addImages: (images) => calls.images.push(...images),
+        addFiles: (files) => calls.files.push(...files),
         insertText: (text) => calls.mentions.push(text),
       },
     },
@@ -32,6 +33,22 @@ async function drop(items, { cwd = "/project", response } = {}) {
   else dropIntoChat(items, target);
   await new Promise((resolve) => setImmediate(resolve));
   return calls;
+}
+
+async function uploadPending(files, { cwd = "/project", response } = {}) {
+  const calls = { uploads: [], notices: [], refreshed: 0 };
+  const target = {
+    cwd,
+    addNotice: (notice) => calls.notices.push([notice.type, notice.message]),
+    t: (key, vars) => (vars ? `${key} ${JSON.stringify(vars)}` : key),
+    onFilesUploaded: () => { calls.refreshed += 1; },
+    upload: async (target, uploads, strategy) => {
+      calls.uploads.push([target, uploads.map((item) => item.path), strategy]);
+      return response;
+    },
+  };
+  const mentions = await uploadPendingFiles(files, target);
+  return { ...calls, mentions };
 }
 
 /** Picks files with the composer's attach button. */
@@ -53,31 +70,67 @@ function folder(name, children) {
   };
 }
 
-test("the attach button sends picked files down the chat drop path (#1101)", async () => {
+test("picked images and files wait in the composer as attachments", async () => {
   const mixed = await attach([photo, report, log], {
     response: { status: 207, data: { uploaded: ["report.pdf"], skipped: ["server.log"] } },
   });
-  // Images attach to the prompt; the rest are uploaded like a drop: never replacing a file, then mentioned.
+  // Images attach to the prompt; other files stay in the composer beside images until sent.
   assert.deepEqual(mixed.images, [photo]);
-  assert.deepEqual(mixed.uploads, [["/project", ["report.pdf", "server.log"], "skip"]]);
-  assert.deepEqual(mixed.mentions, ["@report.pdf @server.log "]);
-  assert.deepEqual(mixed.notices, [
-    ["success", 'chat.dropUploaded {"count":1}'],
-    ["warning", 'chat.dropAlreadyExists {"names":"server.log"}'],
-  ]);
-  assert.equal(mixed.refreshed, 1);
+  assert.deepEqual(mixed.files, [report, log]);
+  assert.deepEqual(mixed.uploads, []);
+  assert.deepEqual(mixed.mentions, []);
+  assert.deepEqual(mixed.notices, []);
+  assert.equal(mixed.refreshed, 0);
 
   const imagesOnly = await attach([photo]);
   assert.deepEqual(imagesOnly.images, [photo]);
+  assert.deepEqual(imagesOnly.files, []);
   assert.deepEqual(imagesOnly.uploads, []);
   assert.deepEqual(imagesOnly.notices, []);
 });
 
-test("without a working directory, picked files behave like a drop there (#1101)", async () => {
+test("sending uploads pending files and returns their @mentions", async () => {
+  const result = await uploadPending([report, log], {
+    response: { status: 207, data: { uploaded: ["report.pdf"], skipped: ["server.log"] } },
+  });
+  // Never replace an existing file; both uploaded and already-present files are mentioned.
+  assert.equal(result.mentions, "@report.pdf @server.log ");
+  assert.deepEqual(result.uploads, [["/project", ["report.pdf", "server.log"], "skip"]]);
+  assert.deepEqual(result.notices, []);
+  assert.equal(result.refreshed, 1);
+});
+
+test("existing documents are referenced silently without overwriting them", async () => {
+  const result = await uploadPending([report], {
+    response: { status: 200, data: { skipped: ["report.pdf"] } },
+  });
+  assert.equal(result.mentions, "@report.pdf ");
+  assert.deepEqual(result.notices, []);
+  assert.equal(result.refreshed, 0);
+});
+
+test("without a working directory, picked files wait and sending reports the missing cwd (#1101)", async () => {
   const calls = await attach([photo, report], { cwd: null });
   assert.deepEqual(calls.images, [photo]);
+  assert.deepEqual(calls.files, [report]);
   assert.deepEqual(calls.uploads, []);
-  assert.deepEqual(calls.notices, [["warning", "chat.dropNeedsCwd"]]);
+  assert.deepEqual(calls.notices, []);
+
+  const sent = await uploadPending([report], { cwd: null });
+  assert.equal(sent.mentions, null);
+  assert.deepEqual(sent.uploads, []);
+  assert.deepEqual(sent.notices, [["warning", "chat.dropNeedsCwd"]]);
+});
+
+test("a failed pending upload keeps the send from proceeding", async () => {
+  const failed = await uploadPending([report], { response: { status: 500, data: { error: "disk full" } } });
+  assert.equal(failed.mentions, null);
+  assert.deepEqual(failed.notices, [["error", 'chat.dropFailed {"message":"disk full"}']]);
+
+  const tooBig = await uploadPending([new File([new Uint8Array(101 * 1024 * 1024)], "big.bin")]);
+  assert.equal(tooBig.mentions, null);
+  assert.deepEqual(tooBig.uploads, []);
+  assert.equal(tooBig.notices[0][0], "error");
 });
 
 test("a dropped folder uploads with its subfolders and is mentioned once (#1786)", async () => {

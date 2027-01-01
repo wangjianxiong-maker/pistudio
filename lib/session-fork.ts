@@ -2,7 +2,8 @@ import { randomBytes, randomUUID } from "crypto";
 import { existsSync, readFileSync, statSync, writeFileSync } from "fs";
 import { dirname } from "path";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
-import { forkSessionName, sessionDisplayTitle } from "./session-fork-name";
+import { forkSessionName } from "./session-fork-name";
+import { sessionTitleText } from "./session-display-title";
 import { scanSessionFileInfo } from "./session-list-scanner";
 import { readSubagentRun } from "./subagents";
 import { SIDE_SESSION_NAME } from "./session-family";
@@ -42,7 +43,7 @@ export async function readForkSourceTitle(sourcePath: string): Promise<string | 
   const scanned = await scanSessionFileInfo(sourcePath);
   if (!scanned) return undefined;
   if (!scanned.name && scanned.firstMessage === NO_USER_TEXT) return null;
-  return sessionDisplayTitle(scanned).trim() || undefined;
+  return sessionTitleText(scanned).trim() || undefined;
 }
 
 /**

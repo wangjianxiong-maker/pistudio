@@ -3,11 +3,15 @@
 import "./quick-session.css";
 import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps } from "react";
 import { useRouter } from "next/navigation";
-import { MessageSquarePlus } from "lucide-react";
+import { BrowserPanel } from "./BrowserPanel";
+import browserStyles from "./BrowserPanel.module.css";
+import { closeBrowser, useBrowserPanel } from "@/lib/browser-panel-client";
+import { Globe2, MessageSquare, MessageSquarePlus } from "lucide-react";
 import { useGlobalKeyboardShortcuts } from "@/hooks/useKeyboardShortcuts";
 import { useTheme } from "@/hooks/useTheme";
 import { useFontPreferences } from "@/hooks/useFontPreferences";
 import { ChatWindow } from "./ChatWindow";
+import { PanelErrorBoundary } from "./PanelErrorBoundary";
 import type { ChatInputHandle } from "./ChatInput";
 import type { SessionInfo } from "@/lib/types";
 
@@ -78,7 +82,11 @@ export function QuickSessionOverlay({ cwd, visible, standalone, runningIds, onDi
   const root = useRef<HTMLDivElement>(null);
   const [draftId] = useState(() => crypto.getRandomValues(new Uint32Array(4)).join("-"));
   const ready = Boolean(session || cwd);
+  const panel = useBrowserPanel(session?.id);
+  const [hiddenPanel, setHiddenPanel] = useState<typeof panel>();
+  const showing = panel && panel !== hiddenPanel;
   const reset = () => {
+    if (session) closeBrowser(session.id);
     setSession(null);
     setGeneration(n => n + 1);
   };
@@ -113,7 +121,6 @@ export function QuickSessionOverlay({ cwd, visible, standalone, runningIds, onDi
       if (!root.current?.querySelector(".chat-transcript-scroll, [role=dialog]")) onDismiss();
     };
     const outside = (event: PointerEvent) => {
-      if (event.target instanceof Element && event.target.closest(".quick-launch")) return;
       if (root.current && !event.composedPath().includes(root.current)) dismiss();
     };
     document.addEventListener("pointerdown", outside, true);
@@ -131,6 +138,7 @@ export function QuickSessionOverlay({ cwd, visible, standalone, runningIds, onDi
       {session && <header data-tauri-drag-region="">
         <strong data-tauri-drag-region="">PiStudio</strong>
         <div className="quick-actions">
+          {panel && <button type="button" aria-label={showing ? "返回对话" : "查看网页"} onClick={() => setHiddenPanel(showing ? panel : undefined)}>{showing ? <MessageSquare size={18}/> : <Globe2 size={18}/>}</button>}
           <button type="button" aria-label="新建临时会话" data-tip="新对话" onClick={reset}><MessageSquarePlus size={18} /></button>
           <button type="button" aria-label="在主窗口打开" onClick={() => onOpenMain(session)}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round">
             <rect x="3" y="11" width="10" height="10" rx="2" />
@@ -138,12 +146,15 @@ export function QuickSessionOverlay({ cwd, visible, standalone, runningIds, onDi
           </svg></button>
         </div>
       </header>}
+      {panel && <div className={browserStyles.quick} style={{ display: showing && visible ? undefined : "none" }}><BrowserPanel panel={panel} key={panel.session} active={Boolean(showing && visible)}/></div>}
       {session || cwd ? (
-        <ChatWindow key={generation} {...chatProps} panel quick session={session}
-          sessionRunning={session ? runningIds?.has(session.id) : undefined}
-          newSessionCwd={session ? null : cwd}
-          newSessionDraftKey={session ? null : `quick-session:${draftId}:${generation}`}
-          chatInputRef={input} onSessionCreated={setSession} onSessionEnded={reset} />
+        <PanelErrorBoundary area="quick-chat" label="快捷对话" sessionId={session?.id} resetKey={generation}>
+          <ChatWindow key={generation} {...chatProps} panel quick session={session}
+            sessionRunning={session ? runningIds?.has(session.id) : undefined}
+            newSessionCwd={session ? null : cwd}
+            newSessionDraftKey={session ? null : `quick-session:${draftId}:${generation}`}
+            chatInputRef={input} onSessionCreated={setSession} onSessionEnded={reset} />
+        </PanelErrorBoundary>
       ) : <div className="quick-no-project" role="status">请先在主窗口选择工作目录</div>}
     </div>
   );

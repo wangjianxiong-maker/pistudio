@@ -553,6 +553,7 @@ export function ModelSelector({
                           className={`uwork-model-option-row${active ? " is-active" : ""}`}
                           onClick={() => choose(option)}
                         >
+                          <ProviderIcon id={option.provider} modelId={option.modelId} size={15} />
                           <OptionLabel label={option.name} />
                           <span className="uwork-model-option-trailing">
                             {option.supportsVision && <VisionIcon />}

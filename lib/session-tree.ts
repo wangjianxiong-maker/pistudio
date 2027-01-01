@@ -16,9 +16,8 @@
  * a project that has a place in it. Pinned projects come first, then the
  * rest; in each band the projects without a place come first.
  *
- * The recent list (`listMode: "recent"`) shows the same pinned section, then
- * every project's other families in one list, newest first, under date
- * sections, the running families on top (recentSectionOf(), pushRecentRows()).
+ * The recent list follows family activity across all projects. Passing an
+ * explicit date-section configuration opts into the grouped variant.
  */
 
 import { getSessionFamily, listSessionFamilies, type SessionFamily } from "./session-family";
@@ -525,7 +524,8 @@ export function buildSessionTree(input: SessionTreeInput): SessionTreeModel {
   const rows: SidebarRow[] = [{ kind: "spacer", key: "top-spacer" }];
 
   // Pinned section: newest pin first; ties keep family activity order.
-  if (pinnedFamilies.length > 0) {
+  const flatRecent = input.listMode === "recent" && !input.recent;
+  if (!flatRecent && pinnedFamilies.length > 0) {
     const pinnedAt = (family: SessionFamily) => finiteNumber(familyEntry(uiState, family.root.id)?.pinnedAt) ?? 0;
     const sorted = pinnedFamilies
       .map((family, index) => ({ family, index }))
@@ -593,9 +593,18 @@ export function buildSessionTree(input: SessionTreeInput): SessionTreeModel {
     .filter((project) => !rank.has(project.key) && recordable(project))
     .map((project) => project.key);
 
-  if (input.listMode === "recent" && input.recent) {
-    const shown = pushRecentRows(rows, otherFamilies, input, input.recent, (family) => resolver.get(familyProjectKey(family)));
-    if (shown) rows.push({ kind: "spacer", key: "footer-spacer" });
+  if (input.listMode === "recent") {
+    if (input.recent) {
+      pushRecentRows(rows, otherFamilies, input, input.recent, (family) => resolver.get(familyProjectKey(family)));
+    } else {
+      // listSessionFamilies already orders by the latest activity of any member.
+      for (const family of families) {
+        if (isFamilyArchived(family, uiState, runningIds)) continue;
+        const context = isFamilyPinned(family, uiState, runningIds) ? "pinned" : "recent";
+        rows.push(sessionRow(family, context, resolver.get(familyProjectKey(family)), input));
+      }
+    }
+    if (otherFamilies.length || (flatRecent && pinnedFamilies.length)) rows.push({ kind: "spacer", key: "footer-spacer" });
     rows.push({ kind: "footer-open", key: "footer-open" });
     if (archivedCount > 0) rows.push({ kind: "footer-archived", key: "footer-archived", count: archivedCount });
     return { rows, projects: orderedProjects, archivedCount, unorderedKeysByBand, projectKeysToRecord };
@@ -1130,12 +1139,12 @@ export function locateSessionRow(
   if (!family || isFamilyArchived(family, input.uiState, input.runningIds)) return null;
   const projectKey = familyProjectKey(family);
   if (isFamilyPinned(family, input.uiState, input.runningIds)) {
-    return { rowKey: `session:pinned:${family.root.id}`, projectKey, unfoldPinned: input.pinnedCollapsed, unfoldGroup: false, unfoldRecent: null };
+    return { rowKey: `session:pinned:${family.root.id}`, projectKey, unfoldPinned: (input.listMode !== "recent" || !!input.recent) && input.pinnedCollapsed, unfoldGroup: false, unfoldRecent: null };
   }
   const recent = input.listMode === "recent" ? input.recent : undefined;
-  if (recent) {
-    const section = recentSectionOf(family, input.runningIds, recent.today);
-    return { rowKey: `session:recent:${family.root.id}`, projectKey, unfoldPinned: false, unfoldGroup: false, unfoldRecent: recent.collapsed.has(section) ? section : null };
+  if (input.listMode === "recent") {
+    const section = recent && recentSectionOf(family, input.runningIds, recent.today);
+    return { rowKey: `session:recent:${family.root.id}`, projectKey, unfoldPinned: false, unfoldGroup: false, unfoldRecent: section && recent?.collapsed.has(section) ? section : null };
   }
   const unfoldGroup = Object.hasOwn(input.groupExpansion, projectKey) && input.groupExpansion[projectKey] === false;
   return { rowKey: `session:group:${family.root.id}`, projectKey, unfoldPinned: false, unfoldGroup, unfoldRecent: null };

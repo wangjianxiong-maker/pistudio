@@ -54,6 +54,8 @@ export type ImageContent = InlineImageContent | SourceImageContent;
 export interface ThinkingContent {
   type: "thinking";
   thinking: string;
+  /** Client-only marker between thinking_end and the next streamed block. */
+  finished?: boolean;
   /** Historical content is a short preview; full reasoning is loaded on demand. */
   deferred?: boolean;
 }
@@ -321,6 +323,10 @@ export interface SessionContext {
   hasMore: boolean;
   /** Turns on the branch before `oldestEntryId`, not loaded (the minimap numbers from it). */
   turnsBefore: number;
+  /** Present for a bounded window around an anchor: entries after this page exist. */
+  hasNewer?: boolean;
+  newestEntryId?: string | null;
+  anchorEntryId?: string | null;
   thinkingLevel: string;
   model: { provider: string; modelId: string } | null;
 }

@@ -57,7 +57,7 @@ interface ResumePoint {
 	offset: number;
 	headerEnd: number;
 	check: string;
-	/** False while no user message had text: the row shows "(no messages)". */
+	/** False while the row still uses a plan requirement or placeholder. */
 	hasFirstMessage: boolean;
 	lastActivityTime?: number;
 }
@@ -72,7 +72,7 @@ type RawEntry = Record<string, unknown>;
 
 // Bump on any change to what foldEntry() counts: a resumed scan adds to totals
 // counted under the rules its prefix was scanned with.
-const INDEX_FORMAT_VERSION = 1;
+const INDEX_FORMAT_VERSION = 2;
 /** A trailing throttle: a run's rescans rewrite the index once per window. */
 const INDEX_PERSIST_DELAY_MS = 5_000;
 const RESUME_SAMPLE_BYTES = 512;
@@ -80,7 +80,7 @@ const NEWLINE = Buffer.from("\n");
 
 declare global {
 	var __piStudioScanIndex: Map<string, IndexEntry> | undefined;
-	var __piStudioScanIndexLoaded: boolean | undefined;
+	var __piStudioScanIndexLoaded: number | undefined;
 	var __piStudioScanIndexSave: PendingIndexSave | undefined;
 }
 
@@ -237,6 +237,7 @@ interface SessionHeader {
 
 interface ScanTotals {
 	name?: string;
+	planRequirement?: string;
 	messageCount: number;
 	firstMessage: string;
 	lastActivityTime?: number;
@@ -263,6 +264,11 @@ function foldEntry(totals: ScanTotals, entry: RawEntry): void {
 			typeof entry.name === "string" && entry.name.trim()
 				? entry.name.trim()
 				: undefined;
+	}
+	// Plan-only sessions can start with a custom entry and never emit a user turn.
+	if (!totals.firstMessage && !totals.planRequirement && entry.type === "custom" &&
+		entry.customType === "plan-state" && isRecord(entry.data) && typeof entry.data.requirement === "string") {
+		totals.planRequirement = entry.data.requirement.trim();
 	}
 	if (entry.type !== "message") return;
 	totals.messageCount++;
@@ -419,7 +425,8 @@ async function scanSessionFile(
 			headerEnd = resume.headerEnd;
 			totals.name = info.name;
 			totals.messageCount = info.messageCount;
-			totals.firstMessage = resume.hasFirstMessage ? info.firstMessage : "";
+			if (resume.hasFirstMessage) totals.firstMessage = info.firstMessage;
+			else if (info.firstMessage !== "(no messages)") totals.planRequirement = info.firstMessage;
 			totals.lastActivityTime = resume.lastActivityTime;
 		}
 
@@ -466,7 +473,7 @@ async function scanSessionFile(
 				created,
 				modified,
 				messageCount: totals.messageCount,
-				firstMessage: totals.firstMessage || "(no messages)",
+				firstMessage: totals.firstMessage || totals.planRequirement || "(no messages)",
 			},
 			// An inode of 0 (no stable one on this filesystem) never resumes.
 			resume: head && headerEnd > 0 && !restCounted && stats.ino > 0
@@ -563,8 +570,10 @@ function readResumePoint(value: unknown): ResumePoint | undefined {
 }
 
 function loadPersistedIndex(): void {
-	if (globalThis.__piStudioScanIndexLoaded) return;
-	globalThis.__piStudioScanIndexLoaded = true;
+	if (globalThis.__piStudioScanIndexLoaded === INDEX_FORMAT_VERSION) return;
+	// A development reload can retain in-memory rows from an older index.
+	globalThis.__piStudioScanIndex?.clear();
+	globalThis.__piStudioScanIndexLoaded = INDEX_FORMAT_VERSION;
 	const path = indexFilePath();
 	if (!existsSync(path)) return;
 	try {

@@ -21,7 +21,8 @@
   padding: 1px;
   background: color-mix(in srgb, var(--text) 3%, transparent);
 }
-.office-suggestion-icon img { border-radius: 4px; object-fit: contain; }
+.office-suggestion-icon { color: var(--text-muted); }
+.office-suggestions > div > button:is(:hover, :focus-visible) .office-suggestion-icon { color: var(--text); }
 .office-suggestion-label { min-width: 0; overflow-wrap: anywhere; }
 .chat-content:has(.office-home) { overflow-y: auto; }
 .chat-content .office-home { flex: none; padding-top: 72px; }

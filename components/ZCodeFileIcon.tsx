@@ -1,6 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
+import { isAudioPath, isImagePath, VIDEO_FILE_EXTENSIONS } from "@/lib/file-types";
 import { getFileIcon, languageFileIcon } from "./FileIcons";
 
 export interface FileTypeMeta {
@@ -33,9 +34,6 @@ const CODE_EXTS = new Set([
   "toml", "xml", "css", "scss", "sass", "less", "tf", "hcl", "vue", "svelte",
 ]);
 
-const IMAGE_EXTS = new Set(["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "ico", "avif"]);
-const VIDEO_EXTS = new Set(["mp4", "mov", "webm", "mkv", "avi"]);
-const AUDIO_EXTS = new Set(["mp3", "wav", "ogg", "m4a", "flac", "aac"]);
 const ARCHIVE_EXTS = new Set(["zip", "tar", "gz", "tgz", "7z", "rar"]);
 
 export function getFileExtension(fileName: string): string {
@@ -73,13 +71,13 @@ export function getFileTypeMeta(fileName: string): FileTypeMeta {
   if (ext === "excalidraw") {
     return { categoryLabel: "白板", extLabel: "EXCALIDRAW", badgeKind: "excalidraw" };
   }
-  if (IMAGE_EXTS.has(ext)) {
+  if (isImagePath(fileName)) {
     return { categoryLabel: "图片", extLabel, badgeKind: "image" };
   }
-  if (VIDEO_EXTS.has(ext)) {
+  if (VIDEO_FILE_EXTENSIONS.has(ext)) {
     return { categoryLabel: "视频", extLabel, badgeKind: "video" };
   }
-  if (AUDIO_EXTS.has(ext)) {
+  if (isAudioPath(fileName)) {
     return { categoryLabel: "音频", extLabel, badgeKind: "audio" };
   }
   if (ARCHIVE_EXTS.has(ext)) {

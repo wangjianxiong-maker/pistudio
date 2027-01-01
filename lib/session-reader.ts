@@ -16,6 +16,7 @@ import { sessionPathKey } from "./session-path";
 import { pluginMessageTitle } from "./plugin-display-catalog";
 import { skillExpansionToCommand } from "./slash-display";
 import { sessionReferencesAsMentions } from "./session-reference-block";
+import { stripImagePromptHints } from "./image-prompt-hints";
 import { MAX_TOOL_RESULT_IMAGE_BYTES, TOOL_RESULT_IMAGE_MIMES } from "./tool-result-images";
 import { resolveProject, type ProjectInfo } from "./worktree";
 import { readSubagentRun, SUBAGENT_META_TYPE } from "./subagents";
@@ -239,7 +240,8 @@ function resolveScannedSessionRelation(
 const CATALOG_FIRST_MESSAGE_MAX = 500;
 
 export function catalogFirstMessage(text: string, cwd?: string | null): string {
-  const display = pluginMessageTitle(text, cwd) ?? skillExpansionToCommand(text) ?? sessionReferencesAsMentions(text);
+  const clean = stripImagePromptHints(text);
+  const display = pluginMessageTitle(clean, cwd) ?? skillExpansionToCommand(clean) ?? sessionReferencesAsMentions(clean);
   if (display.length <= CATALOG_FIRST_MESSAGE_MAX) return display;
   const last = display.charCodeAt(CATALOG_FIRST_MESSAGE_MAX - 1);
   return display.slice(0, last >= 0xd800 && last <= 0xdbff ? CATALOG_FIRST_MESSAGE_MAX - 1 : CATALOG_FIRST_MESSAGE_MAX);
@@ -870,6 +872,62 @@ export function buildSessionContext(
     hasMore,
     turnsBefore,
     ...getSessionSettings(entries, leafId, byId),
+  };
+}
+
+/**
+ * A bounded page of the active branch around one entry. Used when restoring a
+ * saved scroll anchor: the client learns the window and its older/newer
+ * cursors in one request instead of paging back through the entire history.
+ * Returns null when the anchor is not on the active branch.
+ */
+export function buildSessionContextAround(
+  entries: readonly SessionEntry[],
+  leafId: string | null | undefined,
+  anchorId: string,
+  options: BuildSessionContextOptions = {},
+): SessionContext | null {
+  const byId = indexEntries(entries);
+  const leaf = leafId ? byId.get(leafId) : entries[entries.length - 1];
+  if (!leaf) return null;
+  const branch: SessionEntry[] = [];
+  let current: SessionEntry | undefined = leaf;
+  while (current && branch.length < byId.size) {
+    branch.push(current);
+    current = current.parentId ? byId.get(current.parentId) : undefined;
+  }
+  branch.reverse();
+  const anchorIndex = branch.findIndex((entry) => entry.id === anchorId);
+  if (anchorIndex === -1) return null;
+  const count = options.tail && options.tail > 0 ? Math.min(options.tail, 200) : 50;
+  let start = Math.max(0, anchorIndex - Math.floor(count / 3));
+  let end = Math.min(branch.length, start + count);
+  if (end - start < count) start = Math.max(0, end - count);
+  if (start > anchorIndex) start = anchorIndex;
+  if (end <= anchorIndex) end = Math.min(branch.length, anchorIndex + 1);
+  const sliced = branch.slice(start, end);
+  const hasMore = start > 0;
+  const hasNewer = end < branch.length;
+  const turnsBefore = hasMore ? countTurnsBefore(byId, sliced) : 0;
+  const messages: AgentMessage[] = [];
+  const entryIds: string[] = [];
+  for (const entry of sliced) {
+    const message = entryToUiMessage(entry, options);
+    if (message) {
+      messages.push(message);
+      entryIds.push(entry.id);
+    }
+  }
+  return {
+    messages,
+    entryIds,
+    oldestEntryId: sliced[0]?.id ?? null,
+    hasMore,
+    turnsBefore,
+    hasNewer,
+    newestEntryId: sliced.at(-1)?.id ?? null,
+    anchorEntryId: anchorId,
+    ...getSessionSettings(entries, leafId ?? null, byId),
   };
 }
 

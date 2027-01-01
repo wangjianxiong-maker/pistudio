@@ -28,6 +28,16 @@ function between(startAnchor, endAnchor) {
   return source.slice(start, end);
 }
 
+test("tasks and projects share the same fold below their headers", () => {
+  for (const name of ["projects", "tasks"]) {
+    const section = between('className="uwork-purpose-section is-' + name + '"', "</section>");
+    assert.ok(section.includes("data-folded="));
+    assert.match(section, /uwork-purpose-header[\s\S]*className="uwork-section-clip" inert=/);
+  }
+  assert.match(sidebarStyles, /\.uwork-purpose-section\[data-folded="true"\]\s*\{\s*grid-template-rows: auto minmax\(0, 0fr\)/);
+  assert.match(sidebarStyles, /\.uwork-purpose-section\s*\{\s*--fold-motion: 240ms/);
+});
+
 /** A sidebar callback's body: from its declaration to the next `const` of the component. */
 function callbackBody(name) {
   return between(`const ${name} = `, "\n  const ");
@@ -71,6 +81,20 @@ function render(props = {}) {
     ...props,
   })));
 }
+
+test("navigation pages own the highlight while the conversation stays open", () => {
+  const selectedSessionId = "previous";
+  for (const page of ["materialsActive", "automationsActive", "pluginsActive"]) {
+    const html = render({ selectedSessionId, [page]: true });
+    assert.equal(html.match(/class="uwork-nav-item is-active"/g)?.length, 1);
+  }
+  assert.match(source, /const activeSessionId = materialsActive || automationsActive \|\| pluginsActive \? null : selectedSessionId;/);
+  for (const builder of ["buildSessionTree", "buildArchiveRows"]) {
+    assert.match(between(`${builder}({`, "})"), /selectedSessionId: activeSessionId/);
+  }
+  assert.match(source, /selectedSessionId=\{activeSessionId\}/);
+  assert.match(source, /ids\.includes\(activeSessionId\)/);
+});
 
 /** The opening tag of the element with this id. */
 function openingTag(html, id) {

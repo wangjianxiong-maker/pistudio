@@ -238,7 +238,7 @@ export function useSessionModels(options: SessionModelsOptions) {
   const currentThinkingLevel = currentThinkingOverride ?? liveThinkingLevel ?? contextThinkingLevel;
   // A level the session has yet to start with shows as pi will run it on the shown
   // model: a level the model does not offer (a `null` in its thinkingLevelMap) moves to
-  // the nearest it does (#1986). A live session's level is already pi's.
+  // the nearest it does (#1986). Stored sessions can predate a capability refresh.
   const displayModelLevels = displayModel
     ? modelThinkingLevels[`${displayModel.provider}:${displayModel.modelId}`]
     : undefined;
@@ -246,7 +246,7 @@ export function useSessionModels(options: SessionModelsOptions) {
     level && displayModelLevels ? clampThinkingLevel(level, displayModelLevels) : level;
   const displayThinkingLevel = isNew
     ? startingThinkingLevel(newSessionThinkingLevel ?? "off")
-    : currentThinkingLevel ?? (context?.messageCount === 0 ? startingThinkingLevel(newSessionDefaultThinkingLevel ?? "off") : null);
+    : startingThinkingLevel(currentThinkingLevel ?? (context?.messageCount === 0 ? newSessionDefaultThinkingLevel : null) ?? "off");
 
   const syncLiveModel = useCallback((state?: LiveModelState) => {
     setLiveModel(state?.model

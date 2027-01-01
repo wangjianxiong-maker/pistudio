@@ -126,9 +126,9 @@ function iconForName(name: string) {
   return getSpecialFileIcon(lower) ?? (Object.hasOwn(EXTENSION_ICONS, ext) ? EXTENSION_ICONS[ext] : undefined);
 }
 
-export function getFileIcon(name: string, size = 14): React.ReactNode {
+export function getFileIcon(name: string, size = 14, colored = false): React.ReactNode {
   const icon = iconForName(name);
-  return icon ? <CatppuccinIcon name={icon} size={size} /> : <GenericFileIcon size={size} />;
+  return icon ? <CatppuccinIcon name={icon} size={size} colored={colored} /> : <GenericFileIcon size={size} />;
 }
 
 export function languageFileIcon(name: string, size: number) {

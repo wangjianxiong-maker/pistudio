@@ -4,8 +4,8 @@ import { historyTurnStarts, historyWindow } from "@/lib/chat-lazy-load";
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import { useCallback, useLayoutEffect, useMemo, useRef, type ReactNode, type RefObject } from "react";
 
-/** Keep the stable transcript in a measured window. The live reply is a sibling
- * outside this list, so its growth never invalidates the historical heights. */
+/** Keep the stable transcript in a measured window. The pinned last turn
+ * also hosts the streaming reply and is measured as its contents grow. */
 export function TurnWindow({ scroller, anchors, keys, target, renderTurn }: {
   scroller: RefObject<HTMLDivElement | null>;
   anchors: readonly boolean[];

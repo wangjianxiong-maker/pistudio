@@ -177,12 +177,15 @@ function normalizeRegistryEntry(
     id,
     name,
     displayName: typeof raw.displayName === "string" && raw.displayName.trim() ? raw.displayName.trim() : name,
-    description: typeof raw.description === "string" ? raw.description : "",
+    description: id === "browser-use"
+      ? "在 PiStudio 内置浏览器中操作网页，检查并验证交互。"
+      : typeof raw.description === "string" ? raw.description : "",
     version: typeof raw.version === "string" && raw.version.trim() ? raw.version.trim() : "1.0.0",
     author: typeof raw.author === "string" ? raw.author : "",
     category: typeof raw.category === "string" && raw.category.trim() ? raw.category.trim() : "utilities",
     marketplace: typeof raw.marketplace === "string" && raw.marketplace.trim() ? raw.marketplace.trim() : "local-import",
-    icon: typeof raw.icon === "string" && raw.icon.trim() ? raw.icon.trim() : undefined,
+    icon: typeof raw.icon === "string" && raw.icon.trim() ? raw.icon.trim()
+      : id === "computer-use" ? "/icons/computer-use.png" : undefined,
     homepage: typeof raw.homepage === "string" && raw.homepage.trim() ? raw.homepage.trim() : undefined,
     installPath: expectedInstallPath,
     sourceLabel: typeof raw.sourceLabel === "string" ? raw.sourceLabel : "",

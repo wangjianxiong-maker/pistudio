@@ -1,4 +1,9 @@
-import { remoteCatalog, remoteIcon, extractRemotePlugin, unavailableReason } from "./remote-plugins";
+import {
+  remoteCatalog,
+  remoteIcon,
+  extractRemotePlugin,
+  unavailableReason,
+} from "./remote-plugins";
 import { parseFrontmatter } from "./frontmatter";
 import { cp } from "node:fs/promises";
 import {
@@ -20,7 +25,18 @@ import {
   writeWorkspacePluginOverrides,
 } from "./plugin-display-catalog";
 import { execFile, execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -47,7 +63,9 @@ import { isRecord } from "./is-record";
 import { errorMessage, refusal } from "./errors";
 
 const execFileAsync = promisify(execFile);
-const PLUGIN_WRITE_QUEUE_KEY = Symbol.for("pistudio:claude-plugins-write-queue");
+const PLUGIN_WRITE_QUEUE_KEY = Symbol.for(
+  "pistudio:claude-plugins-write-queue",
+);
 
 export type ClaudePluginScope = "global" | "project";
 /** ZCode two-tier configuration scope: user (global default) or workspace (per-project override). */
@@ -96,7 +114,10 @@ export interface InstalledClaudePlugin {
   installedAt: string;
   resources: ClaudePluginResourceSummary;
   /** Skill and command descriptions read from the plugin's own files, for the detail page. */
-  resourceDetails?: { skills: ClaudePluginResourceItem[]; commands: ClaudePluginResourceItem[] };
+  resourceDetails?: {
+    skills: ClaudePluginResourceItem[];
+    commands: ClaudePluginResourceItem[];
+  };
   registeredMcpNames: string[];
   registeredMcpFingerprints?: Record<string, string>;
   scope?: ClaudePluginScope;
@@ -163,13 +184,18 @@ export interface ClaudePluginOwnership {
  * The installed plugins and how they are enabled for a folder, for Settings
  * pages that label plugin-provided MCP servers, skills and Pi packages.
  */
-export function readClaudePluginOwnership(options: {
-  agentDir?: string;
-  cwd?: string | null;
-  allowedRoots?: Set<string>;
-} = {}): ClaudePluginOwnership[] {
+export function readClaudePluginOwnership(
+  options: {
+    agentDir?: string;
+    cwd?: string | null;
+    allowedRoots?: Set<string>;
+  } = {},
+): ClaudePluginOwnership[] {
   const agentDir = options.agentDir ?? getAgentDir();
-  const cwd = typeof options.cwd === "string" && options.cwd.trim() ? options.cwd.trim() : null;
+  const cwd =
+    typeof options.cwd === "string" && options.cwd.trim()
+      ? options.cwd.trim()
+      : null;
   let plugins: InstalledClaudePlugin[];
   try {
     plugins = resolveScopedPlugins({
@@ -186,7 +212,11 @@ export function readClaudePluginOwnership(options: {
     name: plugin.displayName || plugin.name || plugin.id,
     description: plugin.description || "",
     ...(plugin.icon
-      ? { icon: plugin.icon.startsWith("/plugin-icons/") ? remoteIcon(plugin.id) : plugin.icon }
+      ? {
+          icon: plugin.icon.startsWith("/plugin-icons/")
+            ? remoteIcon(plugin.id)
+            : plugin.icon,
+        }
       : {}),
     installPath: plugin.installPath,
     enabled: plugin.enabled,
@@ -205,7 +235,8 @@ export function claudePluginOwnerOfPath(
   for (const candidate of owners) {
     const root = path.resolve(candidate.installPath);
     const relative = path.relative(root, resolved);
-    if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) continue;
+    if (!relative || relative.startsWith("..") || path.isAbsolute(relative))
+      continue;
     if (root.length > bestLength) {
       owner = candidate;
       bestLength = root.length;
@@ -223,11 +254,13 @@ export function projectPackageSource(id: string): string {
 }
 
 function sanitizeId(raw: string): string {
-  return raw
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9._-]+/g, "-")
-    .replace(/^-+|-+$/g, "") || `plugin-${Date.now()}`;
+  return (
+    raw
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9._-]+/g, "-")
+      .replace(/^-+|-+$/g, "") || `plugin-${Date.now()}`
+  );
 }
 
 function readJsonSafe(filePath: string): Record<string, unknown> | null {
@@ -242,7 +275,10 @@ function readJsonSafe(filePath: string): Record<string, unknown> | null {
   }
 }
 
-function writeScopedRegistry(rootDir: string, plugins: InstalledClaudePlugin[]): void {
+function writeScopedRegistry(
+  rootDir: string,
+  plugins: InstalledClaudePlugin[],
+): void {
   mkdirSync(rootDir, { recursive: true });
   const file = path.join(rootDir, "registry.json");
   const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
@@ -254,7 +290,11 @@ function writeScopedRegistry(rootDir: string, plugins: InstalledClaudePlugin[]):
     delete copy.projectCwd;
     return copy;
   });
-  writeFileSync(tmp, JSON.stringify({ version: 1, plugins: persisted }, null, 2) + "\n", "utf8");
+  writeFileSync(
+    tmp,
+    JSON.stringify({ version: 1, plugins: persisted }, null, 2) + "\n",
+    "utf8",
+  );
   renameSync(tmp, file);
 }
 
@@ -279,7 +319,10 @@ function resolveGlobalWritableTarget(agentDir: string): WritableGlobalTarget {
   };
 }
 
-function resolveWorkspaceTarget(cwd: string | null | undefined, allowedRoots?: Set<string>): { realCwd: string; queueKey: string } {
+function resolveWorkspaceTarget(
+  cwd: string | null | undefined,
+  allowedRoots?: Set<string>,
+): { realCwd: string; queueKey: string } {
   const trimmed = typeof cwd === "string" ? cwd.trim() : "";
   if (!trimmed) {
     throw refusal("项目级配置必须提供有效的项目目录 cwd", 400);
@@ -306,12 +349,17 @@ function resolveWorkspaceTarget(cwd: string | null | undefined, allowedRoots?: S
   };
 }
 
-function resolveSafePluginInstallDir(target: WritableGlobalTarget, id: string): string {
+function resolveSafePluginInstallDir(
+  target: WritableGlobalTarget,
+  id: string,
+): string {
   if (!isValidPluginId(id)) {
     throw refusal(`非法的插件 ID：${id}`, 400);
   }
   const installPath = path.join(target.rootDir, id);
-  if (isDanglingOrEscapingLink(installPath, new Set<string>([target.rootDir]))) {
+  if (
+    isDanglingOrEscapingLink(installPath, new Set<string>([target.rootDir]))
+  ) {
     throw refusal(`插件目录「${id}」是失效或越界的符号链接`, 403);
   }
   return installPath;
@@ -319,11 +367,12 @@ function resolveSafePluginInstallDir(target: WritableGlobalTarget, id: string): 
 
 function mcpWriteErrorToRefusal(err: unknown): never {
   if (err instanceof McpConfigWriteError) {
-    const status = err.reason === "name-taken" || err.reason === "locked"
-      ? 409
-      : err.reason === "link-outside" || err.reason === "link-dangling"
-        ? 403
-        : 400;
+    const status =
+      err.reason === "name-taken" || err.reason === "locked"
+        ? 409
+        : err.reason === "link-outside" || err.reason === "link-dangling"
+          ? 403
+          : 400;
     throw refusal(err.message, status);
   }
   throw err;
@@ -331,14 +380,20 @@ function mcpWriteErrorToRefusal(err: unknown): never {
 
 function readAuthor(raw: unknown): string {
   if (typeof raw === "string") return raw.trim();
-  if (raw && typeof raw === "object" && typeof (raw as { name?: unknown }).name === "string") {
+  if (
+    raw &&
+    typeof raw === "object" &&
+    typeof (raw as { name?: unknown }).name === "string"
+  ) {
     return (raw as { name: string }).name.trim();
   }
   return "";
 }
 
 /** Read plugin manifest from .claude-plugin / .zcode-plugin / .uwork-plugin if present. */
-export function readPluginManifest(pluginDir: string): Record<string, unknown> | null {
+export function readPluginManifest(
+  pluginDir: string,
+): Record<string, unknown> | null {
   for (const segs of MANIFEST_CANDIDATES) {
     const candidate = path.join(pluginDir, ...segs);
     const parsed = readJsonSafe(candidate);
@@ -367,7 +422,10 @@ function replacePluginRootVars(value: unknown, installPath: string): unknown {
   return value;
 }
 
-function collectSkillEntries(pluginDir: string, manifest: Record<string, unknown> | null): { paths: string[]; names: string[] } {
+function collectSkillEntries(
+  pluginDir: string,
+  manifest: Record<string, unknown> | null,
+): { paths: string[]; names: string[] } {
   const skillRoots = new Set<string>();
   for (const relCandidate of ["skills", ".claude/skills"]) {
     const absCandidate = path.join(pluginDir, relCandidate);
@@ -379,7 +437,12 @@ function collectSkillEntries(pluginDir: string, manifest: Record<string, unknown
     skillRoots.add(".");
   }
   const declared = manifest?.skills;
-  const declaredList = typeof declared === "string" ? [declared] : Array.isArray(declared) ? declared : [];
+  const declaredList =
+    typeof declared === "string"
+      ? [declared]
+      : Array.isArray(declared)
+        ? declared
+        : [];
   for (const entry of declaredList) {
     if (typeof entry !== "string") continue;
     const rel = entry.replace(/^\.\//, "");
@@ -396,7 +459,10 @@ function collectSkillEntries(pluginDir: string, manifest: Record<string, unknown
           names.push(path.basename(abs));
         } else {
           for (const entry of readdirSync(abs, { withFileTypes: true })) {
-            if (entry.isDirectory() && existsSync(path.join(abs, entry.name, "SKILL.md"))) {
+            if (
+              entry.isDirectory() &&
+              existsSync(path.join(abs, entry.name, "SKILL.md"))
+            ) {
               names.push(entry.name);
             }
           }
@@ -409,7 +475,10 @@ function collectSkillEntries(pluginDir: string, manifest: Record<string, unknown
   return { paths: [...skillRoots], names };
 }
 
-function collectCommandEntries(pluginDir: string, manifest: Record<string, unknown> | null): { paths: string[]; names: string[] } {
+function collectCommandEntries(
+  pluginDir: string,
+  manifest: Record<string, unknown> | null,
+): { paths: string[]; names: string[] } {
   const promptRoots = new Set<string>();
   for (const relCandidate of ["commands", ".claude/commands"]) {
     const absCandidate = path.join(pluginDir, relCandidate);
@@ -418,7 +487,12 @@ function collectCommandEntries(pluginDir: string, manifest: Record<string, unkno
     }
   }
   const declared = manifest?.commands;
-  const declaredList = typeof declared === "string" ? [declared] : Array.isArray(declared) ? declared : [];
+  const declaredList =
+    typeof declared === "string"
+      ? [declared]
+      : Array.isArray(declared)
+        ? declared
+        : [];
   for (const entry of declaredList) {
     if (typeof entry !== "string") continue;
     const rel = entry.replace(/^\.\//, "");
@@ -456,15 +530,23 @@ function collectMcpServers(
     if (!obj || typeof obj !== "object" || Array.isArray(obj)) return;
     const rec = obj as Record<string, unknown>;
     const servers =
-      rec.mcpServers && typeof rec.mcpServers === "object" && !Array.isArray(rec.mcpServers)
+      rec.mcpServers &&
+      typeof rec.mcpServers === "object" &&
+      !Array.isArray(rec.mcpServers)
         ? (rec.mcpServers as Record<string, unknown>)
         : rec;
     for (const [name, cfg] of Object.entries(servers)) {
       if (cfg && typeof cfg === "object" && !Array.isArray(cfg)) {
         const entry = cfg as Record<string, unknown>;
-        if (typeof entry.command === "string" || typeof entry.url === "string") {
+        if (
+          typeof entry.command === "string" ||
+          typeof entry.url === "string"
+        ) {
           result[name] = normalizePluginMcpServerConfig(
-            replacePluginRootVars(entry, rootPathForVars) as Record<string, unknown>,
+            replacePluginRootVars(entry, rootPathForVars) as Record<
+              string,
+              unknown
+            >,
             pluginDir,
             rootPathForVars,
           );
@@ -499,23 +581,48 @@ export function writePiBridgeManifest(
   const pkgPath = path.join(installPath, "package.json");
   const existing = readJsonSafe(pkgPath) ?? {};
   const existingPi =
-    existing.pi && typeof existing.pi === "object" && !Array.isArray(existing.pi)
+    existing.pi &&
+    typeof existing.pi === "object" &&
+    !Array.isArray(existing.pi)
       ? (existing.pi as Record<string, unknown>)
       : {};
 
   const nextPi: Record<string, unknown> = {
     ...existingPi,
-    ...(skills.paths.length > 0 ? { skills: skills.paths.map((p) => (p.startsWith("./") ? p : `./${p}`)) } : {}),
-    ...(commands.paths.length > 0 ? { prompts: commands.paths.map((p) => (p.startsWith("./") ? p : `./${p}`)) } : {}),
+    ...(skills.paths.length > 0
+      ? { skills: skills.paths.map((p) => (p.startsWith("./") ? p : `./${p}`)) }
+      : {}),
+    ...(commands.paths.length > 0
+      ? {
+          prompts: commands.paths.map((p) =>
+            p.startsWith("./") ? p : `./${p}`,
+          ),
+        }
+      : {}),
   };
 
   const nextPkg = {
     ...existing,
-    name: typeof existing.name === "string" ? existing.name : `pi-claude-plugin-${pluginId}`,
-    version: typeof existing.version === "string" ? existing.version : (typeof manifest?.version === "string" ? manifest.version : "1.0.0"),
-    description: typeof existing.description === "string" ? existing.description : (typeof manifest?.description === "string" ? manifest.description : ""),
+    name:
+      typeof existing.name === "string"
+        ? existing.name
+        : `pi-claude-plugin-${pluginId}`,
+    version:
+      typeof existing.version === "string"
+        ? existing.version
+        : typeof manifest?.version === "string"
+          ? manifest.version
+          : "1.0.0",
+    description:
+      typeof existing.description === "string"
+        ? existing.description
+        : typeof manifest?.description === "string"
+          ? manifest.description
+          : "",
     keywords: Array.isArray(existing.keywords)
-      ? Array.from(new Set([...existing.keywords, "pi-package", "claude-plugin"]))
+      ? Array.from(
+          new Set([...existing.keywords, "pi-package", "claude-plugin"]),
+        )
       : ["pi-package", "claude-plugin"],
     pi: nextPi,
   };
@@ -541,15 +648,22 @@ function syncGlobalPackageSetting(
   installPath: string,
   mode: "enable" | "disable" | "remove",
 ): Promise<PackageSource[]> {
-  const settingsManager = SettingsManager.create(process.cwd(), target.agentDir);
+  const settingsManager = SettingsManager.create(
+    process.cwd(),
+    target.agentDir,
+  );
   const current = settingsManager.getGlobalSettings().packages ?? [];
-  const matchSources = new Set<string>([installPath, path.resolve(installPath)]);
+  const matchSources = new Set<string>([
+    installPath,
+    path.resolve(installPath),
+  ]);
   const matches = (entry: PackageSource) => {
     const src = typeof entry === "string" ? entry : entry.source;
     return matchSources.has(src);
   };
 
-  const effectiveMode = mode === "enable" && !hasPiPackageResources(installPath) ? "remove" : mode;
+  const effectiveMode =
+    mode === "enable" && !hasPiPackageResources(installPath) ? "remove" : mode;
 
   let next: PackageSource[];
   if (effectiveMode === "remove") {
@@ -595,14 +709,23 @@ function syncGlobalPackageSetting(
   return settingsManager.flush().then(() => current);
 }
 
-async function restoreGlobalPackageSetting(target: WritableGlobalTarget, previous: PackageSource[]): Promise<void> {
-  const settingsManager = SettingsManager.create(process.cwd(), target.agentDir);
+async function restoreGlobalPackageSetting(
+  target: WritableGlobalTarget,
+  previous: PackageSource[],
+): Promise<void> {
+  const settingsManager = SettingsManager.create(
+    process.cwd(),
+    target.agentDir,
+  );
   settingsManager.setPackages(previous);
   await settingsManager.flush();
 }
 
 /** Discover Claude / iWork plugins from local ~/.claude/plugins/marketplaces & cache. */
-export function discoverMarketplacePlugins(home = homedir(), installed: InstalledClaudePlugin[] = []): {
+export function discoverMarketplacePlugins(
+  home = homedir(),
+  installed: InstalledClaudePlugin[] = [],
+): {
   entries: MarketplacePluginEntry[];
   marketplaces: Array<{ id: string; name: string; count: number }>;
 } {
@@ -614,12 +737,17 @@ export function discoverMarketplacePlugins(home = homedir(), installed: Installe
   // 1. Scan ~/.claude/plugins/marketplaces/*/.claude-plugin/marketplace.json
   const marketplacesDir = path.join(home, ".claude", "plugins", "marketplaces");
   if (existsSync(marketplacesDir)) {
-    for (const dirEntry of readdirSync(marketplacesDir, { withFileTypes: true })) {
+    for (const dirEntry of readdirSync(marketplacesDir, {
+      withFileTypes: true,
+    })) {
       if (!dirEntry.isDirectory()) continue;
       const marketRoot = path.join(marketplacesDir, dirEntry.name);
-      const marketJson = readJsonSafe(path.join(marketRoot, ".claude-plugin", "marketplace.json"));
+      const marketJson = readJsonSafe(
+        path.join(marketRoot, ".claude-plugin", "marketplace.json"),
+      );
       if (!marketJson || !Array.isArray(marketJson.plugins)) continue;
-      const marketId = typeof marketJson.name === "string" ? marketJson.name : dirEntry.name;
+      const marketId =
+        typeof marketJson.name === "string" ? marketJson.name : dirEntry.name;
       let count = 0;
 
       for (const rawPlugin of marketJson.plugins) {
@@ -670,7 +798,9 @@ export function discoverMarketplacePlugins(home = homedir(), installed: Installe
         const existing = installedById.get(id);
         const localized = localizePluginMeta(
           id,
-          typeof p.displayName === "string" && p.displayName.trim() ? p.displayName.trim() : name,
+          typeof p.displayName === "string" && p.displayName.trim()
+            ? p.displayName.trim()
+            : name,
           typeof p.description === "string" ? p.description.trim() : "",
         );
         entries.push({
@@ -680,10 +810,15 @@ export function discoverMarketplacePlugins(home = homedir(), installed: Installe
           description: localized.description,
           version: typeof p.version === "string" ? p.version : undefined,
           author: readAuthor(p.author),
-          category: typeof p.category === "string" && p.category.trim() ? p.category.trim() : "general",
+          category:
+            typeof p.category === "string" && p.category.trim()
+              ? p.category.trim()
+              : "general",
           marketplace: marketId,
           origin: "claude",
-          keywords: Array.isArray(p.keywords) ? p.keywords.filter((k): k is string => typeof k === "string") : undefined,
+          keywords: Array.isArray(p.keywords)
+            ? p.keywords.filter((k): k is string => typeof k === "string")
+            : undefined,
           homepage: typeof p.homepage === "string" ? p.homepage : undefined,
           source,
           localReady,
@@ -703,7 +838,9 @@ export function discoverMarketplacePlugins(home = homedir(), installed: Installe
     for (const marketEntry of readdirSync(cacheDir, { withFileTypes: true })) {
       if (!marketEntry.isDirectory()) continue;
       const marketPath = path.join(cacheDir, marketEntry.name);
-      for (const pluginEntry of readdirSync(marketPath, { withFileTypes: true })) {
+      for (const pluginEntry of readdirSync(marketPath, {
+        withFileTypes: true,
+      })) {
         if (!pluginEntry.isDirectory()) continue;
         const pluginBase = path.join(marketPath, pluginEntry.name);
         const versions = readdirSync(pluginBase, { withFileTypes: true })
@@ -711,10 +848,13 @@ export function discoverMarketplacePlugins(home = homedir(), installed: Installe
           .map((v) => v.name)
           .sort()
           .reverse();
-        const latestDir = versions[0] ? path.join(pluginBase, versions[0]) : pluginBase;
+        const latestDir = versions[0]
+          ? path.join(pluginBase, versions[0])
+          : pluginBase;
         const manifest = readPluginManifest(latestDir);
         if (!manifest) continue;
-        const name = typeof manifest.name === "string" ? manifest.name : pluginEntry.name;
+        const name =
+          typeof manifest.name === "string" ? manifest.name : pluginEntry.name;
         const id = sanitizeId(name);
         if (seenIds.has(id)) {
           // Upgrade existing marketplace entry to localReady since it's already cached locally!
@@ -724,7 +864,10 @@ export function discoverMarketplacePlugins(home = homedir(), installed: Installe
               ...entries[idx],
               source: { type: "local", path: latestDir },
               localReady: true,
-              version: typeof manifest.version === "string" ? manifest.version : entries[idx].version,
+              version:
+                typeof manifest.version === "string"
+                  ? manifest.version
+                  : entries[idx].version,
             };
           }
           continue;
@@ -734,7 +877,9 @@ export function discoverMarketplacePlugins(home = homedir(), installed: Installe
         const existing = installedById.get(id);
         const localized = localizePluginMeta(
           id,
-          typeof manifest.displayName === "string" ? manifest.displayName : name,
+          typeof manifest.displayName === "string"
+            ? manifest.displayName
+            : name,
           typeof manifest.description === "string" ? manifest.description : "",
         );
         entries.push({
@@ -742,12 +887,18 @@ export function discoverMarketplacePlugins(home = homedir(), installed: Installe
           name,
           displayName: localized.displayName,
           description: localized.description,
-          version: typeof manifest.version === "string" ? manifest.version : versions[0],
+          version:
+            typeof manifest.version === "string"
+              ? manifest.version
+              : versions[0],
           author: readAuthor(manifest.author),
           category: "cached",
           marketplace: "local-cache",
           origin: "claude",
-          homepage: typeof manifest.homepage === "string" ? manifest.homepage : undefined,
+          homepage:
+            typeof manifest.homepage === "string"
+              ? manifest.homepage
+              : undefined,
           source: { type: "local", path: latestDir },
           localReady: true,
           installed: Boolean(existing),
@@ -756,7 +907,10 @@ export function discoverMarketplacePlugins(home = homedir(), installed: Installe
       }
     }
     if (cacheCount > 0) {
-      marketplaceCounts.set("local-cache", { name: "本机已缓存", count: cacheCount });
+      marketplaceCounts.set("local-cache", {
+        name: "本机已缓存",
+        count: cacheCount,
+      });
     }
   }
 
@@ -776,18 +930,29 @@ export function discoverMarketplacePlugins(home = homedir(), installed: Installe
   };
 }
 
-function frontmatterSummary(filePath: string): { name?: string; description: string } {
+function frontmatterSummary(filePath: string): {
+  name?: string;
+  description: string;
+} {
   try {
     const text = readFileSync(filePath, "utf8").slice(0, 256 * 1024);
     const { data, rest } = parseFrontmatter(text);
     const rawName = typeof data?.name === "string" ? data.name.trim() : "";
-    const rawDescription = typeof data?.description === "string" ? data.description.trim() : "";
-    if (rawDescription) return { ...(rawName ? { name: rawName } : {}), description: rawDescription };
+    const rawDescription =
+      typeof data?.description === "string" ? data.description.trim() : "";
+    if (rawDescription)
+      return {
+        ...(rawName ? { name: rawName } : {}),
+        description: rawDescription,
+      };
     const paragraph = rest
       .split(/\r?\n/)
       .map((line) => line.trim())
       .find((line) => line && !line.startsWith("#"));
-    return { ...(rawName ? { name: rawName } : {}), description: paragraph ? paragraph.slice(0, 240) : "" };
+    return {
+      ...(rawName ? { name: rawName } : {}),
+      description: paragraph ? paragraph.slice(0, 240) : "",
+    };
   } catch {
     return { description: "" };
   }
@@ -799,7 +964,8 @@ function markdownFiles(root: string): string[] {
     const stats = statSync(root);
     if (stats.isDirectory()) {
       for (const entry of readdirSync(root, { withFileTypes: true })) {
-        if (entry.isFile() && entry.name.endsWith(".md")) files.push(path.join(root, entry.name));
+        if (entry.isFile() && entry.name.endsWith(".md"))
+          files.push(path.join(root, entry.name));
       }
     } else if (stats.isFile() && root.endsWith(".md")) {
       files.push(root);
@@ -810,7 +976,10 @@ function markdownFiles(root: string): string[] {
   return files;
 }
 
-function pluginResourceDetails(installPath: string, manifest: Record<string, unknown> | null): {
+function pluginResourceDetails(
+  installPath: string,
+  manifest: Record<string, unknown> | null,
+): {
   skills: ClaudePluginResourceItem[];
   commands: ClaudePluginResourceItem[];
 } {
@@ -859,9 +1028,14 @@ function pluginResourceDetails(installPath: string, manifest: Record<string, unk
   return { skills, commands };
 }
 
-const pluginDetailsCache = new Map<string, { skills: ClaudePluginResourceItem[]; commands: ClaudePluginResourceItem[] }>();
+const pluginDetailsCache = new Map<
+  string,
+  { skills: ClaudePluginResourceItem[]; commands: ClaudePluginResourceItem[] }
+>();
 
-function withPluginResourceDetails(plugin: InstalledClaudePlugin): InstalledClaudePlugin {
+function withPluginResourceDetails(
+  plugin: InstalledClaudePlugin,
+): InstalledClaudePlugin {
   if (plugin.resourceDetails) return plugin;
   if (!existsSync(plugin.installPath)) return plugin;
   const key = `${plugin.installPath}\0${plugin.version}\0${plugin.resources.skills.length}\0${plugin.resources.commands.length}`;
@@ -869,7 +1043,10 @@ function withPluginResourceDetails(plugin: InstalledClaudePlugin): InstalledClau
   if (!details) {
     const manifest = readPluginManifest(plugin.installPath);
     details = pluginResourceDetails(plugin.installPath, manifest);
-    if (pluginDetailsCache.size >= 64) pluginDetailsCache.delete(pluginDetailsCache.keys().next().value as string);
+    if (pluginDetailsCache.size >= 64)
+      pluginDetailsCache.delete(
+        pluginDetailsCache.keys().next().value as string,
+      );
     pluginDetailsCache.set(key, details);
   }
   return { ...plugin, resourceDetails: details };
@@ -878,17 +1055,28 @@ function withPluginResourceDetails(plugin: InstalledClaudePlugin): InstalledClau
 export function listClaudePluginsOverview(
   agentDir = getAgentDir(),
   home = homedir(),
-  options: { cwd?: string | null; configScope?: ClaudePluginConfigScope; allowedRoots?: Set<string> } = {},
+  options: {
+    cwd?: string | null;
+    configScope?: ClaudePluginConfigScope;
+    allowedRoots?: Set<string>;
+  } = {},
 ): ClaudePluginsOverview {
-  const trimmedCwd = typeof options.cwd === "string" && options.cwd.trim() ? options.cwd.trim() : null;
-  const configScope: ClaudePluginConfigScope = options.configScope ?? (trimmedCwd ? "workspace" : "user");
+  const trimmedCwd =
+    typeof options.cwd === "string" && options.cwd.trim()
+      ? options.cwd.trim()
+      : null;
+  const configScope: ClaudePluginConfigScope =
+    options.configScope ?? (trimmedCwd ? "workspace" : "user");
   const resolved = resolveScopedPlugins({
     cwd: configScope === "workspace" ? trimmedCwd : null,
     agentDir,
     configScope,
     allowedRoots: options.allowedRoots,
   });
-  const { entries, marketplaces } = discoverMarketplacePlugins(home, resolved.effectiveInstalled);
+  const { entries, marketplaces } = discoverMarketplacePlugins(
+    home,
+    resolved.effectiveInstalled,
+  );
   return {
     installed: resolved.effectiveInstalled.map(withPluginResourceDetails),
     configScope,
@@ -898,16 +1086,31 @@ export function listClaudePluginsOverview(
   };
 }
 
-const DOCUMENT_OPENERS = new Set(["documents", "spreadsheets", "presentations", "pdf"]);
+const DOCUMENT_OPENERS = new Set([
+  "documents",
+  "spreadsheets",
+  "presentations",
+  "pdf",
+]);
 
 export async function listAllPluginsOverview(
   agentDir = getAgentDir(),
   _home = homedir(),
   forceRefresh = false,
-  options: { cwd?: string | null; configScope?: ClaudePluginConfigScope; allowedRoots?: Set<string>; installedOnly?: boolean; opener?: string } = {},
+  options: {
+    cwd?: string | null;
+    configScope?: ClaudePluginConfigScope;
+    allowedRoots?: Set<string>;
+    installedOnly?: boolean;
+    opener?: string;
+  } = {},
 ): Promise<ClaudePluginsOverview> {
-  const trimmedCwd = typeof options.cwd === "string" && options.cwd.trim() ? options.cwd.trim() : null;
-  const configScope: ClaudePluginConfigScope = options.configScope ?? (trimmedCwd ? "workspace" : "user");
+  const trimmedCwd =
+    typeof options.cwd === "string" && options.cwd.trim()
+      ? options.cwd.trim()
+      : null;
+  const configScope: ClaudePluginConfigScope =
+    options.configScope ?? (trimmedCwd ? "workspace" : "user");
   const resolved = resolveScopedPlugins({
     cwd: configScope === "workspace" ? trimmedCwd : null,
     agentDir,
@@ -918,34 +1121,70 @@ export async function listAllPluginsOverview(
     const plugin = withPluginResourceDetails(raw);
     return {
       ...plugin,
-      icon: plugin.icon?.startsWith("/plugin-icons/") ? remoteIcon(plugin.id) : plugin.icon,
+      icon: plugin.icon?.startsWith("/plugin-icons/")
+        ? remoteIcon(plugin.id)
+        : plugin.icon,
       resources: {
         ...plugin.resources,
-        hasUi: plugin.resources.mcpServers.length > 0 && Boolean(readPluginManifest(plugin.installPath)?.ui),
+        hasUi:
+          plugin.resources.mcpServers.length > 0 &&
+          Boolean(readPluginManifest(plugin.installPath)?.ui),
       },
     };
   });
   const overview: ClaudePluginsOverview = {
-    installed, configScope, cwd: trimmedCwd ? normalizePluginProjectCwd(trimmedCwd) : null,
-    marketplace: [], marketplaces: [],
+    installed,
+    configScope,
+    cwd: trimmedCwd ? normalizePluginProjectCwd(trimmedCwd) : null,
+    marketplace: [],
+    marketplaces: [],
   };
-  const installedById = new Map(installed.map(p => [p.id, p]));
-  const canInstallOnDemand = (id: string) => DOCUMENT_OPENERS.has(id) && !installedById.has(id)
-    && resolved.workspaceOverrides[id] !== false && !existsSync(path.join(globalPluginsRoot(agentDir), `.removed-${id}`));
-  if (options.installedOnly || (options.opener && !canInstallOnDemand(options.opener))) return overview;
+  const installedById = new Map(installed.map((p) => [p.id, p]));
+  const canInstallOnDemand = (id: string) =>
+    DOCUMENT_OPENERS.has(id) &&
+    !installedById.has(id) &&
+    resolved.workspaceOverrides[id] !== false &&
+    !existsSync(path.join(globalPluginsRoot(agentDir), `.removed-${id}`));
+  if (
+    options.installedOnly ||
+    (options.opener && !canInstallOnDemand(options.opener))
+  )
+    return overview;
   const { entries, warning } = await remoteCatalog(agentDir, forceRefresh);
   overview.marketWarning = warning;
-  overview.marketplace = entries.map(entry => ({
-    id: entry.id, name: entry.name, displayName: entry.displayName,
-    description: [entry.description, entry.requirements].filter(Boolean).join(" · "),
-    author: entry.author, version: entry.version, category: entry.category,
-    componentTypes: entry.componentTypes, keywords: entry.keywords, homepage: entry.homepage,
-    icon: entry.iconSha256 ? remoteIcon(entry.id) : undefined, marketplace: "pistudio", origin: "iwork",
-    source: { type: "remote", id: entry.id }, localReady: false,
-    installed: installedById.has(entry.id), enabled: installedById.get(entry.id)?.enabled ?? false,
-    unavailableReason: unavailableReason(entry), onDemand: canInstallOnDemand(entry.id),
+  overview.marketplace = entries.map((entry) => ({
+    id: entry.id,
+    name: entry.name,
+    displayName: entry.displayName,
+    description: entry.id === "browser-use"
+      ? "在 PiStudio 内置浏览器中操作网页，检查并验证交互。"
+      : entry.id === "computer-use"
+        ? "选择后使用 Cua Driver 操作本机应用，仅对本轮任务生效。"
+        : [entry.description, entry.requirements]
+          .filter(Boolean)
+          .join(" · "),
+    author: entry.author,
+    version: entry.version,
+    category: entry.category,
+    componentTypes: entry.componentTypes,
+    keywords: entry.keywords,
+    homepage: entry.homepage,
+    icon: entry.iconSha256 ? remoteIcon(entry.id) : undefined,
+    marketplace: "pistudio",
+    origin: "iwork",
+    source: { type: "remote", id: entry.id },
+    localReady: false,
+    installed: installedById.has(entry.id),
+    enabled: installedById.get(entry.id)?.enabled ?? false,
+    unavailableReason: unavailableReason(entry),
+    onDemand: canInstallOnDemand(entry.id),
   }));
-  if (entries.length) overview.marketplaces.push({ id: "pistudio", name: "PiStudio 插件市场", count: entries.length });
+  if (entries.length)
+    overview.marketplaces.push({
+      id: "pistudio",
+      name: "PiStudio 插件市场",
+      count: entries.length,
+    });
   return overview;
 }
 
@@ -973,7 +1212,10 @@ export interface InstallClaudePluginInput {
   homepage?: string;
 }
 
-function locateExtractedPluginRoot(extractDir: string, preferredSubdir?: string): string {
+function locateExtractedPluginRoot(
+  extractDir: string,
+  preferredSubdir?: string,
+): string {
   const isPluginRoot = (dir: string) =>
     Boolean(readPluginManifest(dir)) ||
     existsSync(path.join(dir, "skills")) ||
@@ -982,7 +1224,11 @@ function locateExtractedPluginRoot(extractDir: string, preferredSubdir?: string)
 
   if (preferredSubdir) {
     const candidate = path.join(extractDir, preferredSubdir);
-    if (existsSync(candidate) && statSync(candidate).isDirectory() && isPluginRoot(candidate)) {
+    if (
+      existsSync(candidate) &&
+      statSync(candidate).isDirectory() &&
+      isPluginRoot(candidate)
+    ) {
       return candidate;
     }
   }
@@ -990,20 +1236,31 @@ function locateExtractedPluginRoot(extractDir: string, preferredSubdir?: string)
 
   // Check one level down (common for zip archives with a single wrapper directory)
   const children = readdirSync(extractDir, { withFileTypes: true }).filter(
-    (d) => d.isDirectory() && !d.name.startsWith("__MACOSX") && !d.name.startsWith("."),
+    (d) =>
+      d.isDirectory() &&
+      !d.name.startsWith("__MACOSX") &&
+      !d.name.startsWith("."),
   );
   for (const child of children) {
     const childPath = path.join(extractDir, child.name);
     if (isPluginRoot(childPath)) return childPath;
   }
-  return children.length === 1 ? path.join(extractDir, children[0].name) : extractDir;
+  return children.length === 1
+    ? path.join(extractDir, children[0].name)
+    : extractDir;
 }
 
-async function extractZipToTemp(zipFilePath: string, tempRoot: string, preferredSubdir?: string): Promise<string> {
+async function extractZipToTemp(
+  zipFilePath: string,
+  tempRoot: string,
+  preferredSubdir?: string,
+): Promise<string> {
   const extractDir = path.join(tempRoot, "extracted");
   mkdirSync(extractDir, { recursive: true });
   try {
-    await execFileAsync("unzip", ["-q", "-o", zipFilePath, "-d", extractDir], { timeout: 60_000 });
+    await execFileAsync("unzip", ["-q", "-o", zipFilePath, "-d", extractDir], {
+      timeout: 60_000,
+    });
   } catch (err) {
     throw refusal(`解压插件包失败：${errorMessage(err)}`, 400);
   }
@@ -1016,14 +1273,19 @@ async function extractZipToTemp(zipFilePath: string, tempRoot: string, preferred
  * skills/<slug>.zip. Expand those into plugin skill folders so the regular
  * plugin installer can take it.
  */
-function expandSkillHubExpertPackage(sourceDir: string): { slug?: string; displayName?: string; summary?: string } | null {
+function expandSkillHubExpertPackage(
+  sourceDir: string,
+): { slug?: string; displayName?: string; summary?: string } | null {
   const manifest = readJsonSafe(path.join(sourceDir, "manifest.json"));
   if (!manifest || manifest.type !== "skillhub-expert-package") return null;
   const skillsRoot = path.join(sourceDir, "skills");
   const zipRoot = path.join(sourceDir, ".skillhub-nested");
   const entries = Array.isArray(manifest.skills)
-    ? manifest.skills.filter((item): item is { slug: string; namespace?: string | null } =>
-        Boolean(item) && typeof (item as { slug?: unknown }).slug === "string")
+    ? manifest.skills.filter(
+        (item): item is { slug: string; namespace?: string | null } =>
+          Boolean(item) &&
+          typeof (item as { slug?: unknown }).slug === "string",
+      )
     : [];
   if (entries.length > 0) {
     mkdirSync(skillsRoot, { recursive: true });
@@ -1037,10 +1299,17 @@ function expandSkillHubExpertPackage(sourceDir: string): { slug?: string; displa
         mkdirSync(target, { recursive: true });
         const movedZip = path.join(zipRoot, `${index}-${slug}.zip`);
         renameSync(nestedZip, movedZip);
-        execFileSync("unzip", ["-q", "-o", movedZip, "-d", target], { timeout: 60_000 });
+        execFileSync("unzip", ["-q", "-o", movedZip, "-d", target], {
+          timeout: 60_000,
+        });
         if (!existsSync(path.join(target, "SKILL.md"))) {
-          const dirs = readdirSync(target, { withFileTypes: true }).filter((item) => item.isDirectory());
-          if (dirs.length === 1 && existsSync(path.join(target, dirs[0].name, "SKILL.md"))) {
+          const dirs = readdirSync(target, { withFileTypes: true }).filter(
+            (item) => item.isDirectory(),
+          );
+          if (
+            dirs.length === 1 &&
+            existsSync(path.join(target, dirs[0].name, "SKILL.md"))
+          ) {
             const inner = path.join(target, dirs[0].name);
             for (const item of readdirSync(inner)) {
               renameSync(path.join(inner, item), path.join(target, item));
@@ -1054,34 +1323,63 @@ function expandSkillHubExpertPackage(sourceDir: string): { slug?: string; displa
     }
     rmSync(zipRoot, { recursive: true, force: true });
   }
-  if (!existsSync(path.join(sourceDir, ".claude-plugin", "plugin.json")) && !existsSync(path.join(sourceDir, ".zcode-plugin", "plugin.json"))) {
+  if (
+    !existsSync(path.join(sourceDir, ".claude-plugin", "plugin.json")) &&
+    !existsSync(path.join(sourceDir, ".zcode-plugin", "plugin.json"))
+  ) {
     const manifestDir = path.join(sourceDir, ".claude-plugin");
     mkdirSync(manifestDir, { recursive: true });
-    writeFileSync(path.join(manifestDir, "plugin.json"), JSON.stringify({
-      name: typeof manifest.slug === "string" && manifest.slug ? manifest.slug : "skillhub-expert-package",
-      displayName: typeof manifest.displayName === "string" ? manifest.displayName : undefined,
-      version: "1.0.0",
-      description: typeof manifest.summary === "string" ? manifest.summary : "",
-      author: { name: "SkillHub" },
-      skills: "skills",
-    }, null, 2));
+    writeFileSync(
+      path.join(manifestDir, "plugin.json"),
+      JSON.stringify(
+        {
+          name:
+            typeof manifest.slug === "string" && manifest.slug
+              ? manifest.slug
+              : "skillhub-expert-package",
+          displayName:
+            typeof manifest.displayName === "string"
+              ? manifest.displayName
+              : undefined,
+          version: "1.0.0",
+          description:
+            typeof manifest.summary === "string" ? manifest.summary : "",
+          author: { name: "SkillHub" },
+          skills: "skills",
+        },
+        null,
+        2,
+      ),
+    );
   }
   return {
-    ...(typeof manifest.slug === "string" && manifest.slug ? { slug: manifest.slug } : {}),
-    ...(typeof manifest.displayName === "string" ? { displayName: manifest.displayName } : {}),
-    ...(typeof manifest.summary === "string" ? { summary: manifest.summary } : {}),
+    ...(typeof manifest.slug === "string" && manifest.slug
+      ? { slug: manifest.slug }
+      : {}),
+    ...(typeof manifest.displayName === "string"
+      ? { displayName: manifest.displayName }
+      : {}),
+    ...(typeof manifest.summary === "string"
+      ? { summary: manifest.summary }
+      : {}),
   };
 }
 
 function parseSkillHubSlug(raw: string): string {
   const trimmed = raw.trim();
-  const fromUrl = trimmed.match(/skillhub\.cn\/skillspackage\/([a-zA-Z0-9._-]+)/i);
-  const slug = fromUrl?.[1] ?? (/^[a-zA-Z0-9._-]+$/.test(trimmed) ? trimmed : "");
+  const fromUrl = trimmed.match(
+    /skillhub\.cn\/skillspackage\/([a-zA-Z0-9._-]+)/i,
+  );
+  const slug =
+    fromUrl?.[1] ?? (/^[a-zA-Z0-9._-]+$/.test(trimmed) ? trimmed : "");
   if (!slug) throw refusal("请输入 SkillHub 专家包链接或标识", 400);
   return slug;
 }
 
-async function downloadSkillHubPack(rawSlug: string, destDir: string): Promise<{
+async function downloadSkillHubPack(
+  rawSlug: string,
+  destDir: string,
+): Promise<{
   slug: string;
   displayName?: string;
   summary?: string;
@@ -1096,8 +1394,9 @@ async function downloadSkillHubPack(rawSlug: string, destDir: string): Promise<{
   } catch (error) {
     throw refusal(`无法访问 SkillHub：${errorMessage(error)}`, 400);
   }
-  if (!detailRes.ok) throw refusal(`读取 SkillHub 专家包失败（HTTP ${detailRes.status}）`, 400);
-  const detail = await detailRes.json() as {
+  if (!detailRes.ok)
+    throw refusal(`读取 SkillHub 专家包失败（HTTP ${detailRes.status}）`, 400);
+  const detail = (await detailRes.json()) as {
     slug?: string;
     displayName?: string;
     summary?: string;
@@ -1105,35 +1404,58 @@ async function downloadSkillHubPack(rawSlug: string, destDir: string): Promise<{
     scene?: string;
     skills?: Array<{ slug?: string; namespace?: string | null }>;
   };
-  const skills = (detail.skills ?? []).filter((item): item is { slug: string; namespace?: string | null } =>
-    typeof item?.slug === "string" && item.slug.length > 0);
-  if (skills.length === 0) throw refusal("该 SkillHub 专家包没有可安装的技能", 400);
+  const skills = (detail.skills ?? []).filter(
+    (item): item is { slug: string; namespace?: string | null } =>
+      typeof item?.slug === "string" && item.slug.length > 0,
+  );
+  if (skills.length === 0)
+    throw refusal("该 SkillHub 专家包没有可安装的技能", 400);
   mkdirSync(path.join(destDir, "skills"), { recursive: true });
   const zipDir = path.join(destDir, ".skillhub-zips");
   mkdirSync(zipDir, { recursive: true });
   for (const [index, skill] of skills.entries()) {
     const params = new URLSearchParams({ slug: skill.slug });
-    if (typeof skill.namespace === "string" && skill.namespace) params.set("namespace", skill.namespace);
+    if (typeof skill.namespace === "string" && skill.namespace)
+      params.set("namespace", skill.namespace);
     const downloadUrl = `https://api.skillhub.cn/api/v1/download?${params.toString()}`;
     let response: Response;
     try {
-      response = await fetch(downloadUrl, { signal: AbortSignal.timeout(60_000) });
+      response = await fetch(downloadUrl, {
+        signal: AbortSignal.timeout(60_000),
+      });
     } catch (error) {
-      throw refusal(`下载 SkillHub 技能「${skill.slug}」失败：${errorMessage(error)}`, 400);
+      throw refusal(
+        `下载 SkillHub 技能「${skill.slug}」失败：${errorMessage(error)}`,
+        400,
+      );
     }
-    if (!response.ok) throw refusal(`下载 SkillHub 技能「${skill.slug}」失败（HTTP ${response.status}）`, 400);
+    if (!response.ok)
+      throw refusal(
+        `下载 SkillHub 技能「${skill.slug}」失败（HTTP ${response.status}）`,
+        400,
+      );
     const zipFile = path.join(zipDir, `${index}-${skill.slug}.zip`);
     writeFileSync(zipFile, Buffer.from(await response.arrayBuffer()));
     const target = path.join(destDir, "skills", skill.slug);
     mkdirSync(target, { recursive: true });
     try {
-      await execFileAsync("unzip", ["-q", "-o", zipFile, "-d", target], { timeout: 60_000 });
+      await execFileAsync("unzip", ["-q", "-o", zipFile, "-d", target], {
+        timeout: 60_000,
+      });
     } catch (error) {
-      throw refusal(`解压 SkillHub 技能「${skill.slug}」失败：${errorMessage(error)}`, 400);
+      throw refusal(
+        `解压 SkillHub 技能「${skill.slug}」失败：${errorMessage(error)}`,
+        400,
+      );
     }
     if (!existsSync(path.join(target, "SKILL.md"))) {
-      const dirs = readdirSync(target, { withFileTypes: true }).filter((entry) => entry.isDirectory());
-      if (dirs.length === 1 && existsSync(path.join(target, dirs[0].name, "SKILL.md"))) {
+      const dirs = readdirSync(target, { withFileTypes: true }).filter(
+        (entry) => entry.isDirectory(),
+      );
+      if (
+        dirs.length === 1 &&
+        existsSync(path.join(target, dirs[0].name, "SKILL.md"))
+      ) {
         const inner = path.join(target, dirs[0].name);
         for (const entry of readdirSync(inner)) {
           renameSync(path.join(inner, entry), path.join(target, entry));
@@ -1145,14 +1467,21 @@ async function downloadSkillHubPack(rawSlug: string, destDir: string): Promise<{
   rmSync(zipDir, { recursive: true, force: true });
   const manifestDir = path.join(destDir, ".claude-plugin");
   mkdirSync(manifestDir, { recursive: true });
-  writeFileSync(path.join(manifestDir, "plugin.json"), JSON.stringify({
-    name: slug,
-    displayName: detail.displayName || slug,
-    version: "1.0.0",
-    description: detail.summary || "",
-    author: { name: "SkillHub" },
-    skills: "skills",
-  }, null, 2));
+  writeFileSync(
+    path.join(manifestDir, "plugin.json"),
+    JSON.stringify(
+      {
+        name: slug,
+        displayName: detail.displayName || slug,
+        version: "1.0.0",
+        description: detail.summary || "",
+        author: { name: "SkillHub" },
+        skills: "skills",
+      },
+      null,
+      2,
+    ),
+  );
   return {
     slug,
     displayName: detail.displayName,
@@ -1177,20 +1506,32 @@ export async function installClaudePlugin(
       tempDir = mkdtempSync(path.join(tmpdir(), "pistudio-remote-"));
       sourceDir = tempDir;
       const entry = await extractRemotePlugin(id, sourceDir, agentDir);
-      input = { ...entry, id, source: input.source, marketplace: "pistudio", icon: entry.iconSha256 ? remoteIcon(id) : undefined };
+      input = {
+        ...entry,
+        id,
+        source: input.source,
+        marketplace: "pistudio",
+        icon: entry.iconSha256 ? remoteIcon(id) : undefined,
+      };
       sourceLabel = `remote:${id}@${entry.version}`;
     } else if (input.source.type === "local") {
       const localTarget = expandHome(input.source.path);
       if (!existsSync(localTarget)) {
         throw refusal(`插件路径不存在：${localTarget}`, 400);
       }
-      if (statSync(localTarget).isFile() && localTarget.toLowerCase().endsWith(".zip")) {
+      if (
+        statSync(localTarget).isFile() &&
+        localTarget.toLowerCase().endsWith(".zip")
+      ) {
         tempDir = mkdtempSync(path.join(tmpdir(), "pi-claude-zip-"));
         sourceDir = await extractZipToTemp(localTarget, tempDir);
       } else if (statSync(localTarget).isDirectory()) {
         sourceDir = localTarget;
       } else {
-        throw refusal(`请提供插件文件夹或 .zip 压缩包路径：${localTarget}`, 400);
+        throw refusal(
+          `请提供插件文件夹或 .zip 压缩包路径：${localTarget}`,
+          400,
+        );
       }
       sourceLabel = localTarget;
     } else if (input.source.type === "zip") {
@@ -1239,14 +1580,22 @@ export async function installClaudePlugin(
       } catch (err) {
         throw refusal(`克隆插件仓库失败：${errorMessage(err)}`, 400);
       }
-      sourceDir = input.source.subdir ? path.join(tempDir, input.source.subdir) : tempDir;
+      sourceDir = input.source.subdir
+        ? path.join(tempDir, input.source.subdir)
+        : tempDir;
       if (!existsSync(sourceDir) || !statSync(sourceDir).isDirectory()) {
         throw refusal(`仓库中未找到子目录：${input.source.subdir ?? ""}`, 400);
       }
-      sourceLabel = input.source.subdir ? `${gitUrl}#${input.source.subdir}` : gitUrl;
+      sourceLabel = input.source.subdir
+        ? `${gitUrl}#${input.source.subdir}`
+        : gitUrl;
     }
 
-    if ((input.source.type === "zip" || (input.source.type === "local" && tempDir)) && tempDir) {
+    if (
+      (input.source.type === "zip" ||
+        (input.source.type === "local" && tempDir)) &&
+      tempDir
+    ) {
       const pack = expandSkillHubExpertPackage(sourceDir);
       if (pack) {
         sourceLabel = `skillhub:${pack.slug ?? path.basename(sourceDir)}`;
@@ -1266,7 +1615,10 @@ export async function installClaudePlugin(
     const hasCommands = existsSync(path.join(sourceDir, "commands"));
     const hasMcp = existsSync(path.join(sourceDir, ".mcp.json"));
     if (!manifest && !hasSkills && !hasCommands && !hasMcp) {
-      throw refusal("该目录不是有效的 Claude / iWork 插件（未找到 plugin.json、skills/、commands/ 或 .mcp.json）", 400);
+      throw refusal(
+        "该目录不是有效的 Claude / iWork 插件（未找到 plugin.json、skills/、commands/ 或 .mcp.json）",
+        400,
+      );
     }
 
     const rawName =
@@ -1276,181 +1628,295 @@ export async function installClaudePlugin(
     const id = sanitizeId(input.id?.trim() || rawName);
     const target = resolveGlobalWritableTarget(agentDir);
 
-    return await serializeByKey(PLUGIN_WRITE_QUEUE_KEY, target.queueKey, async () => {
-      const installPath = resolveSafePluginInstallDir(target, id);
-      const registry = readRegistry(agentDir);
-      const previous = registry.find((p) => p.id === id);
-      if (!previous && input.source.type === "remote" && existsSync(installPath)) {
-        throw refusal("已有同名插件目录，请先检查本地文件", 409);
-      }
-      if (previous && input.source.type === "skillhub" && previous.sourceLabel === sourceLabel && existsSync(previous.installPath)) {
-        return previous;
-      }
-      if (previous && input.source.type === "remote") {
-        if (previous.sourceLabel === sourceLabel && existsSync(previous.installPath)) return previous;
-        if ((!previous.sourceLabel?.startsWith(`builtin:${id}@`) && !previous.sourceLabel?.startsWith(`remote:${id}@`)) || !previous.enabled) {
-          throw refusal("请先处理已有插件或已停用的版本", 409);
+    return await serializeByKey(
+      PLUGIN_WRITE_QUEUE_KEY,
+      target.queueKey,
+      async () => {
+        const installPath = resolveSafePluginInstallDir(target, id);
+        const registry = readRegistry(agentDir);
+        const previous = registry.find((p) => p.id === id);
+        if (
+          !previous &&
+          input.source.type === "remote" &&
+          existsSync(installPath)
+        ) {
+          throw refusal("已有同名插件目录，请先检查本地文件", 409);
         }
-      }
-
-      mkdirSync(target.rootDir, { recursive: true });
-      const stagingDir = path.join(target.rootDir, `.staging-${id}-${process.pid}-${Date.now()}`);
-      const backupDir = path.join(target.rootDir, `.backup-${id}-${process.pid}-${Date.now()}`);
-      let movedOldToBackup = false;
-      let movedStagingToInstall = false;
-      let mcpRollback: Map<string, { existed: boolean; value: unknown }> | null = null;
-      let previousPackages: PackageSource[] | null = null;
-
-      try {
-        mkdirSync(stagingDir, { recursive: true });
-        await cp(sourceDir, stagingDir, {
-          recursive: true,
-          filter: (src) => path.basename(src) !== ".git",
-        });
-
-        const installedManifest = readPluginManifest(stagingDir);
-        const { skills, commands } = writePiBridgeManifest(stagingDir, id, installedManifest);
-        const mcpServers = collectMcpServers(stagingDir, installedManifest, installPath);
-        const desiredMcpEntries: Array<{ name: string; config: Record<string, unknown>; fingerprint: string }> = [];
-        for (const [serverKey, serverConfig] of Object.entries(mcpServers)) {
-          const qualifiedName = pluginServerName(id, serverKey);
-          const cfg = pluginServerConfig(serverConfig, agentDir, id);
-          desiredMcpEntries.push({
-            name: qualifiedName,
-            config: cfg,
-            fingerprint: pluginMcpEntryFingerprint(cfg),
-          });
+        if (
+          previous &&
+          input.source.type === "skillhub" &&
+          previous.sourceLabel === sourceLabel &&
+          existsSync(previous.installPath)
+        ) {
+          return previous;
         }
-
-        const previousOwnedNames = new Set(previous?.registeredMcpNames ?? []);
-        const desiredNames = new Set(desiredMcpEntries.map((entry) => entry.name));
-        const affectedNames = new Set([...previousOwnedNames, ...desiredNames]);
-
-        if (affectedNames.size > 0) {
-          try {
-            const outcome = await editMcpConfigFile(target.mcpTarget, ({ document, servers }) => {
-              const snapshot = new Map<string, { existed: boolean; value: unknown }>();
-              for (const name of affectedNames) {
-                const existed = Boolean(servers && Object.hasOwn(servers, name));
-                snapshot.set(name, { existed, value: existed ? structuredClone(servers![name]) : undefined });
-              }
-
-              for (const name of previousOwnedNames) {
-                if (servers && Object.hasOwn(servers, name)) {
-                  if (!isMcpEntryOwnedByPlugin(name, servers[name], previous!, target.agentDir)) {
-                    throw refusal(`MCP 服务「${name}」已被手动修改或所有权不明确，已停止写入以避免覆盖`, 409);
-                  }
-                }
-              }
-              for (const entry of desiredMcpEntries) {
-                if (!previousOwnedNames.has(entry.name) && servers && Object.hasOwn(servers, entry.name)) {
-                  throw refusal(`MCP 服务名「${entry.name}」已被手动配置或其他插件占用，请先处理冲突`, 409);
-                }
-              }
-
-              let mcpServersObj = servers;
-              if (!mcpServersObj && desiredMcpEntries.length > 0) {
-                mcpServersObj = {};
-                document.mcpServers = mcpServersObj;
-              }
-              let changed = false;
-              if (mcpServersObj) {
-                for (const oldName of previousOwnedNames) {
-                  if (!desiredNames.has(oldName) && Object.hasOwn(mcpServersObj, oldName)) {
-                    delete mcpServersObj[oldName];
-                    changed = true;
-                  }
-                }
-                for (const entry of desiredMcpEntries) {
-                  mcpServersObj[entry.name] = entry.config;
-                  changed = true;
-                }
-              }
-              return { changed, value: snapshot };
-            });
-            if (outcome.written) mcpRollback = outcome.value;
-          } catch (err) {
-            mcpWriteErrorToRefusal(err);
+        if (previous && input.source.type === "remote") {
+          if (
+            previous.sourceLabel === sourceLabel &&
+            existsSync(previous.installPath)
+          )
+            return previous;
+          if (
+            (!previous.sourceLabel?.startsWith(`builtin:${id}@`) &&
+              !previous.sourceLabel?.startsWith(`remote:${id}@`)) ||
+            !previous.enabled
+          ) {
+            throw refusal("请先处理已有插件或已停用的版本", 409);
           }
         }
 
-        if (existsSync(installPath)) {
-          renameSync(installPath, backupDir);
-          movedOldToBackup = true;
-        }
-        renameSync(stagingDir, installPath);
-        movedStagingToInstall = true;
-
-        previousPackages = await syncGlobalPackageSetting(target, installPath, "enable");
-
-        const registeredMcpNames = desiredMcpEntries.map((entry) => entry.name);
-        const registeredMcpFingerprints = Object.fromEntries(
-          desiredMcpEntries.map((entry) => [entry.name, entry.fingerprint]),
+        mkdirSync(target.rootDir, { recursive: true });
+        const stagingDir = path.join(
+          target.rootDir,
+          `.staging-${id}-${process.pid}-${Date.now()}`,
         );
+        const backupDir = path.join(
+          target.rootDir,
+          `.backup-${id}-${process.pid}-${Date.now()}`,
+        );
+        let movedOldToBackup = false;
+        let movedStagingToInstall = false;
+        let mcpRollback: Map<
+          string,
+          { existed: boolean; value: unknown }
+        > | null = null;
+        let previousPackages: PackageSource[] | null = null;
 
-        const record: InstalledClaudePlugin = {
-          id,
-          name: rawName,
-          displayName:
-            input.displayName?.trim() ||
-            (typeof installedManifest?.displayName === "string" ? installedManifest.displayName.trim() : "") ||
-            rawName,
-          description:
-            input.description?.trim() ||
-            (typeof installedManifest?.description === "string" ? installedManifest.description.trim() : ""),
-          version:
-            input.version?.trim() ||
-            (typeof installedManifest?.version === "string" ? installedManifest.version.trim() : "1.0.0"),
-          author: input.author?.trim() || readAuthor(installedManifest?.author) || "Community",
-          category: input.category?.trim() || "imported",
-          marketplace:
-            input.marketplace?.trim()
-            || (input.source.type === "local" ? "local-import" : input.source.type === "zip" ? "zcode-plugins-official" : "git-import"),
-          icon: input.icon,
-          homepage:
-            input.homepage ||
-            (typeof installedManifest?.homepage === "string" ? installedManifest.homepage : undefined),
-          installPath,
-          sourceLabel,
-          enabled: true,
-          userEnabled: true,
-          enabledSource: "user",
-          hasWorkspaceOverride: false,
-          installedAt: new Date().toISOString(),
-          resources: {
-            skills,
-            commands,
-            mcpServers: Object.keys(mcpServers),
-          },
-          registeredMcpNames,
-          ...(Object.keys(registeredMcpFingerprints).length > 0 ? { registeredMcpFingerprints } : {}),
-          scope: "global",
-        };
+        try {
+          mkdirSync(stagingDir, { recursive: true });
+          await cp(sourceDir, stagingDir, {
+            recursive: true,
+            filter: (src) => path.basename(src) !== ".git",
+          });
 
-        const nextRegistry = [record, ...registry.filter((p) => p.id !== id)];
-        writeScopedRegistry(target.rootDir, nextRegistry);
-        if (movedOldToBackup) rmSync(backupDir, { recursive: true, force: true });
-        invalidatePluginDisplayCatalogCache();
-        invalidateModelRuntimeWithExtensions();
-        return record;
-      } catch (err) {
-        if (previousPackages !== null) {
-          await restoreGlobalPackageSetting(target, previousPackages).catch(() => {});
+          const installedManifest = readPluginManifest(stagingDir);
+          const { skills, commands } = writePiBridgeManifest(
+            stagingDir,
+            id,
+            installedManifest,
+          );
+          const mcpServers = collectMcpServers(
+            stagingDir,
+            installedManifest,
+            installPath,
+          );
+          const desiredMcpEntries: Array<{
+            name: string;
+            config: Record<string, unknown>;
+            fingerprint: string;
+          }> = [];
+          for (const [serverKey, serverConfig] of Object.entries(mcpServers)) {
+            const qualifiedName = pluginServerName(id, serverKey);
+            const cfg = pluginServerConfig(serverConfig, agentDir, id);
+            desiredMcpEntries.push({
+              name: qualifiedName,
+              config: cfg,
+              fingerprint: pluginMcpEntryFingerprint(cfg),
+            });
+          }
+
+          const previousOwnedNames = new Set(
+            previous?.registeredMcpNames ?? [],
+          );
+          const desiredNames = new Set(
+            desiredMcpEntries.map((entry) => entry.name),
+          );
+          const affectedNames = new Set([
+            ...previousOwnedNames,
+            ...desiredNames,
+          ]);
+
+          if (affectedNames.size > 0) {
+            try {
+              const outcome = await editMcpConfigFile(
+                target.mcpTarget,
+                ({ document, servers }) => {
+                  const snapshot = new Map<
+                    string,
+                    { existed: boolean; value: unknown }
+                  >();
+                  for (const name of affectedNames) {
+                    const existed = Boolean(
+                      servers && Object.hasOwn(servers, name),
+                    );
+                    snapshot.set(name, {
+                      existed,
+                      value: existed
+                        ? structuredClone(servers![name])
+                        : undefined,
+                    });
+                  }
+
+                  for (const name of previousOwnedNames) {
+                    if (servers && Object.hasOwn(servers, name)) {
+                      if (
+                        !isMcpEntryOwnedByPlugin(
+                          name,
+                          servers[name],
+                          previous!,
+                          target.agentDir,
+                        )
+                      ) {
+                        throw refusal(
+                          `MCP 服务「${name}」已被手动修改或所有权不明确，已停止写入以避免覆盖`,
+                          409,
+                        );
+                      }
+                    }
+                  }
+                  for (const entry of desiredMcpEntries) {
+                    if (
+                      !previousOwnedNames.has(entry.name) &&
+                      servers &&
+                      Object.hasOwn(servers, entry.name)
+                    ) {
+                      throw refusal(
+                        `MCP 服务名「${entry.name}」已被手动配置或其他插件占用，请先处理冲突`,
+                        409,
+                      );
+                    }
+                  }
+
+                  let mcpServersObj = servers;
+                  if (!mcpServersObj && desiredMcpEntries.length > 0) {
+                    mcpServersObj = {};
+                    document.mcpServers = mcpServersObj;
+                  }
+                  let changed = false;
+                  if (mcpServersObj) {
+                    for (const oldName of previousOwnedNames) {
+                      if (
+                        !desiredNames.has(oldName) &&
+                        Object.hasOwn(mcpServersObj, oldName)
+                      ) {
+                        delete mcpServersObj[oldName];
+                        changed = true;
+                      }
+                    }
+                    for (const entry of desiredMcpEntries) {
+                      mcpServersObj[entry.name] = entry.config;
+                      changed = true;
+                    }
+                  }
+                  return { changed, value: snapshot };
+                },
+              );
+              if (outcome.written) mcpRollback = outcome.value;
+            } catch (err) {
+              mcpWriteErrorToRefusal(err);
+            }
+          }
+
+          if (existsSync(installPath)) {
+            renameSync(installPath, backupDir);
+            movedOldToBackup = true;
+          }
+          renameSync(stagingDir, installPath);
+          movedStagingToInstall = true;
+
+          previousPackages = await syncGlobalPackageSetting(
+            target,
+            installPath,
+            "enable",
+          );
+
+          const registeredMcpNames = desiredMcpEntries.map(
+            (entry) => entry.name,
+          );
+          const registeredMcpFingerprints = Object.fromEntries(
+            desiredMcpEntries.map((entry) => [entry.name, entry.fingerprint]),
+          );
+
+          const record: InstalledClaudePlugin = {
+            id,
+            name: rawName,
+            displayName:
+              input.displayName?.trim() ||
+              (typeof installedManifest?.displayName === "string"
+                ? installedManifest.displayName.trim()
+                : "") ||
+              rawName,
+            description:
+              input.description?.trim() ||
+              (typeof installedManifest?.description === "string"
+                ? installedManifest.description.trim()
+                : ""),
+            version:
+              input.version?.trim() ||
+              (typeof installedManifest?.version === "string"
+                ? installedManifest.version.trim()
+                : "1.0.0"),
+            author:
+              input.author?.trim() ||
+              readAuthor(installedManifest?.author) ||
+              "Community",
+            category: input.category?.trim() || "imported",
+            marketplace:
+              input.marketplace?.trim() ||
+              (input.source.type === "local"
+                ? "local-import"
+                : input.source.type === "zip"
+                  ? "zcode-plugins-official"
+                  : "git-import"),
+            icon: input.icon,
+            homepage:
+              input.homepage ||
+              (typeof installedManifest?.homepage === "string"
+                ? installedManifest.homepage
+                : undefined),
+            installPath,
+            sourceLabel,
+            enabled: true,
+            userEnabled: true,
+            enabledSource: "user",
+            hasWorkspaceOverride: false,
+            installedAt: new Date().toISOString(),
+            resources: {
+              skills,
+              commands,
+              mcpServers: Object.keys(mcpServers),
+            },
+            registeredMcpNames,
+            ...(Object.keys(registeredMcpFingerprints).length > 0
+              ? { registeredMcpFingerprints }
+              : {}),
+            scope: "global",
+          };
+
+          const nextRegistry = [record, ...registry.filter((p) => p.id !== id)];
+          writeScopedRegistry(target.rootDir, nextRegistry);
+          if (movedOldToBackup)
+            rmSync(backupDir, { recursive: true, force: true });
+          invalidatePluginDisplayCatalogCache();
+          invalidateModelRuntimeWithExtensions();
+          return record;
+        } catch (err) {
+          if (previousPackages !== null) {
+            await restoreGlobalPackageSetting(target, previousPackages).catch(
+              () => {},
+            );
+          }
+          if (mcpRollback !== null) {
+            await rollbackMcpSnapshot(target.mcpTarget, mcpRollback).catch(
+              () => {},
+            );
+          }
+          if (movedStagingToInstall) {
+            rmSync(installPath, { recursive: true, force: true });
+          }
+          if (movedOldToBackup && existsSync(backupDir)) {
+            try {
+              renameSync(backupDir, installPath);
+            } catch {
+              /* ignore */
+            }
+          }
+          rmSync(stagingDir, { recursive: true, force: true });
+          rmSync(backupDir, { recursive: true, force: true });
+          throw err;
         }
-        if (mcpRollback !== null) {
-          await rollbackMcpSnapshot(target.mcpTarget, mcpRollback).catch(() => {});
-        }
-        if (movedStagingToInstall) {
-          rmSync(installPath, { recursive: true, force: true });
-        }
-        if (movedOldToBackup && existsSync(backupDir)) {
-          try { renameSync(backupDir, installPath); } catch { /* ignore */ }
-        }
-        rmSync(stagingDir, { recursive: true, force: true });
-        rmSync(backupDir, { recursive: true, force: true });
-        throw err;
-      }
-    });
+      },
+    );
   } finally {
     if (tempDir) rmSync(tempDir, { recursive: true, force: true });
   }
@@ -1463,18 +1929,35 @@ function isMcpEntryOwnedByPlugin(
   agentDir: string,
 ): boolean {
   if (!isRecord(existingEntry)) return false;
-  const normalizedExisting = normalizePluginMcpServerConfig(existingEntry, plugin.installPath, plugin.installPath);
+  const normalizedExisting = normalizePluginMcpServerConfig(
+    existingEntry,
+    plugin.installPath,
+    plugin.installPath,
+  );
   const existingFp = pluginMcpEntryFingerprint(normalizedExisting);
   const storedFp = plugin.registeredMcpFingerprints?.[name];
-  if (storedFp) return existingFp === storedFp || pluginMcpEntryFingerprint(existingEntry) === storedFp;
+  if (storedFp)
+    return (
+      existingFp === storedFp ||
+      pluginMcpEntryFingerprint(existingEntry) === storedFp
+    );
 
   // Legacy global record without stored fingerprints: verify against installed manifest.
   if (existsSync(plugin.installPath)) {
     const manifest = readPluginManifest(plugin.installPath);
-    const mcpServers = collectMcpServers(plugin.installPath, manifest, plugin.installPath);
+    const mcpServers = collectMcpServers(
+      plugin.installPath,
+      manifest,
+      plugin.installPath,
+    );
     for (const [serverKey, serverConfig] of Object.entries(mcpServers)) {
       if (pluginServerName(plugin.id, serverKey) === name) {
-        const expected = pluginServerConfig(serverConfig, agentDir, plugin.id, plugin.projectCwd);
+        const expected = pluginServerConfig(
+          serverConfig,
+          agentDir,
+          plugin.id,
+          plugin.projectCwd,
+        );
         if (pluginMcpEntryFingerprint(expected) === existingFp) return true;
       }
     }
@@ -1502,23 +1985,39 @@ function withPreservedMcpSwitches(
  */
 const reconciledMcpRoots = new Set<string>();
 
-export async function reconcilePluginMcpCommands(agentDir = getAgentDir()): Promise<void> {
+export async function reconcilePluginMcpCommands(
+  agentDir = getAgentDir(),
+): Promise<void> {
   const target = resolveGlobalWritableTarget(agentDir);
   if (reconciledMcpRoots.has(target.queueKey)) return;
   await serializeByKey(PLUGIN_WRITE_QUEUE_KEY, target.queueKey, async () => {
     if (reconciledMcpRoots.has(target.queueKey)) return;
     const registry = readRegistry(agentDir);
-    const desired: Array<{ name: string; config: Record<string, unknown>; plugin: InstalledClaudePlugin }> = [];
+    const desired: Array<{
+      name: string;
+      config: Record<string, unknown>;
+      plugin: InstalledClaudePlugin;
+    }> = [];
     for (const plugin of registry) {
-      if (!plugin.registeredMcpNames?.length || !existsSync(plugin.installPath)) continue;
+      if (!plugin.registeredMcpNames?.length || !existsSync(plugin.installPath))
+        continue;
       const manifest = readPluginManifest(plugin.installPath);
-      const mcpServers = collectMcpServers(plugin.installPath, manifest, plugin.installPath);
+      const mcpServers = collectMcpServers(
+        plugin.installPath,
+        manifest,
+        plugin.installPath,
+      );
       for (const [serverKey, serverConfig] of Object.entries(mcpServers)) {
         const name = pluginServerName(plugin.id, serverKey);
         if (!plugin.registeredMcpNames.includes(name)) continue;
         desired.push({
           name,
-          config: pluginServerConfig(serverConfig, agentDir, plugin.id, plugin.projectCwd),
+          config: pluginServerConfig(
+            serverConfig,
+            agentDir,
+            plugin.id,
+            plugin.projectCwd,
+          ),
           plugin,
         });
       }
@@ -1534,8 +2033,13 @@ export async function reconcilePluginMcpCommands(agentDir = getAgentDir()): Prom
         for (const { name, config, plugin } of desired) {
           const existing = servers[name];
           if (!isRecord(existing)) continue;
-          if (pluginMcpEntryFingerprint(existing) === pluginMcpEntryFingerprint(config)) continue;
-          if (!isMcpEntryOwnedByPlugin(name, existing, plugin, agentDir)) continue;
+          if (
+            pluginMcpEntryFingerprint(existing) ===
+            pluginMcpEntryFingerprint(config)
+          )
+            continue;
+          if (!isMcpEntryOwnedByPlugin(name, existing, plugin, agentDir))
+            continue;
           servers[name] = withPreservedMcpSwitches(config, existing);
           changed = true;
         }
@@ -1553,7 +2057,10 @@ export async function reconcilePluginMcpCommands(agentDir = getAgentDir()): Prom
       let localChanged = false;
       for (const entry of owned) {
         const fingerprint = pluginMcpEntryFingerprint(entry.config);
-        if (nextFp[entry.name] !== undefined && nextFp[entry.name] !== fingerprint) {
+        if (
+          nextFp[entry.name] !== undefined &&
+          nextFp[entry.name] !== fingerprint
+        ) {
           nextFp[entry.name] = fingerprint;
           localChanged = true;
         }
@@ -1594,7 +2101,12 @@ async function rollbackMcpSnapshot(
 function normalizeScopeArgs(
   agentDirOrOpts?: string | ClaudePluginScopeOptions,
   maybeOpts?: ClaudePluginScopeOptions,
-): { agentDir: string; configScope: ClaudePluginConfigScope; cwd?: string | null; allowedRoots?: Set<string> } {
+): {
+  agentDir: string;
+  configScope: ClaudePluginConfigScope;
+  cwd?: string | null;
+  allowedRoots?: Set<string>;
+} {
   if (typeof agentDirOrOpts === "string" || agentDirOrOpts === undefined) {
     return {
       agentDir: agentDirOrOpts ?? maybeOpts?.agentDir ?? getAgentDir(),
@@ -1617,7 +2129,10 @@ export async function setClaudePluginEnabled(
   agentDirOrOpts?: string | ClaudePluginScopeOptions,
   maybeOpts?: ClaudePluginScopeOptions,
 ): Promise<InstalledClaudePlugin> {
-  const { agentDir, configScope, cwd, allowedRoots } = normalizeScopeArgs(agentDirOrOpts, maybeOpts);
+  const { agentDir, configScope, cwd, allowedRoots } = normalizeScopeArgs(
+    agentDirOrOpts,
+    maybeOpts,
+  );
 
   if (configScope === "workspace") {
     const ws = resolveWorkspaceTarget(cwd, allowedRoots);
@@ -1651,12 +2166,15 @@ export async function setClaudePluginEnabled(
     if (index === -1) throw refusal("未找到该插件", 404);
 
     const plugin = { ...registry[index], installPath: safeInstallPath };
-    let mcpRollback: Map<string, { existed: boolean; value: unknown }> | null = null;
+    let mcpRollback: Map<string, { existed: boolean; value: unknown }> | null =
+      null;
     let previousPackages: PackageSource[] | null = null;
 
     try {
       if (plugin.registeredMcpNames.length > 0) {
-        const manifest = existsSync(safeInstallPath) ? readPluginManifest(safeInstallPath) : null;
+        const manifest = existsSync(safeInstallPath)
+          ? readPluginManifest(safeInstallPath)
+          : null;
         const manifestMcps = existsSync(safeInstallPath)
           ? collectMcpServers(safeInstallPath, manifest, safeInstallPath)
           : {};
@@ -1668,47 +2186,82 @@ export async function setClaudePluginEnabled(
           );
         }
         try {
-          const outcome = await editMcpConfigFile(target.mcpTarget, ({ document, servers }) => {
-            const snapshot = new Map<string, { existed: boolean; value: unknown }>();
-            let changed = false;
-            for (const mcpName of plugin.registeredMcpNames) {
-              const existed = Boolean(servers && Object.hasOwn(servers, mcpName));
-              if (existed && !isMcpEntryOwnedByPlugin(mcpName, servers![mcpName], plugin, agentDir)) {
-                throw refusal(`全局 MCP 服务「${mcpName}」已被手动修改或所有权不明确，已停止修改以避免覆盖`, 409);
+          const outcome = await editMcpConfigFile(
+            target.mcpTarget,
+            ({ document, servers }) => {
+              const snapshot = new Map<
+                string,
+                { existed: boolean; value: unknown }
+              >();
+              let changed = false;
+              for (const mcpName of plugin.registeredMcpNames) {
+                const existed = Boolean(
+                  servers && Object.hasOwn(servers, mcpName),
+                );
+                if (
+                  existed &&
+                  !isMcpEntryOwnedByPlugin(
+                    mcpName,
+                    servers![mcpName],
+                    plugin,
+                    agentDir,
+                  )
+                ) {
+                  throw refusal(
+                    `全局 MCP 服务「${mcpName}」已被手动修改或所有权不明确，已停止修改以避免覆盖`,
+                    409,
+                  );
+                }
+                snapshot.set(mcpName, {
+                  existed,
+                  value: existed
+                    ? structuredClone(servers![mcpName])
+                    : undefined,
+                });
               }
-              snapshot.set(mcpName, { existed, value: existed ? structuredClone(servers![mcpName]) : undefined });
-            }
-            let mcpServersObj = servers;
-            for (const mcpName of plugin.registeredMcpNames) {
-              if (mcpServersObj && Object.hasOwn(mcpServersObj, mcpName) && isRecord(mcpServersObj[mcpName])) {
-                const entry = mcpServersObj[mcpName] as Record<string, unknown>;
-                if (enabled) {
-                  if ("enabled" in entry) {
-                    delete entry.enabled;
+              let mcpServersObj = servers;
+              for (const mcpName of plugin.registeredMcpNames) {
+                if (
+                  mcpServersObj &&
+                  Object.hasOwn(mcpServersObj, mcpName) &&
+                  isRecord(mcpServersObj[mcpName])
+                ) {
+                  const entry = mcpServersObj[mcpName] as Record<
+                    string,
+                    unknown
+                  >;
+                  if (enabled) {
+                    if ("enabled" in entry) {
+                      delete entry.enabled;
+                      changed = true;
+                    }
+                  } else if (entry.enabled !== false) {
+                    entry.enabled = false;
                     changed = true;
                   }
-                } else if (entry.enabled !== false) {
-                  entry.enabled = false;
+                } else if (enabled && manifestByQualified.has(mcpName)) {
+                  if (!mcpServersObj) {
+                    mcpServersObj = {};
+                    document.mcpServers = mcpServersObj;
+                  }
+                  mcpServersObj[mcpName] = manifestByQualified.get(mcpName)!;
                   changed = true;
                 }
-              } else if (enabled && manifestByQualified.has(mcpName)) {
-                if (!mcpServersObj) {
-                  mcpServersObj = {};
-                  document.mcpServers = mcpServersObj;
-                }
-                mcpServersObj[mcpName] = manifestByQualified.get(mcpName)!;
-                changed = true;
               }
-            }
-            return { changed, value: snapshot };
-          });
+              return { changed, value: snapshot };
+            },
+          );
           if (outcome.written) mcpRollback = outcome.value;
         } catch (err) {
           mcpWriteErrorToRefusal(err);
         }
       }
 
-      previousPackages = await syncGlobalPackageSetting(target, safeInstallPath, enabled ? "enable" : "disable");
+      previousPackages = await syncGlobalPackageSetting(
+        target,
+        safeInstallPath,
+        enabled ? "enable" : "disable",
+      );
 
       const updated: InstalledClaudePlugin = {
         ...plugin,
@@ -1724,10 +2277,14 @@ export async function setClaudePluginEnabled(
       return updated;
     } catch (err) {
       if (previousPackages !== null) {
-        await restoreGlobalPackageSetting(target, previousPackages).catch(() => {});
+        await restoreGlobalPackageSetting(target, previousPackages).catch(
+          () => {},
+        );
       }
       if (mcpRollback !== null) {
-        await rollbackMcpSnapshot(target.mcpTarget, mcpRollback).catch(() => {});
+        await rollbackMcpSnapshot(target.mcpTarget, mcpRollback).catch(
+          () => {},
+        );
       }
       throw err;
     }
@@ -1737,7 +2294,11 @@ export async function setClaudePluginEnabled(
 /** Removes the explicit workspace override for a plugin so it inherits the user (global) default. */
 export async function resetClaudePluginWorkspaceOverride(
   id: string,
-  options: { cwd?: string | null; allowedRoots?: Set<string>; agentDir?: string },
+  options: {
+    cwd?: string | null;
+    allowedRoots?: Set<string>;
+    agentDir?: string;
+  },
 ): Promise<InstalledClaudePlugin> {
   const agentDir = options.agentDir ?? getAgentDir();
   const ws = resolveWorkspaceTarget(options.cwd, options.allowedRoots);
@@ -1746,10 +2307,17 @@ export async function resetClaudePluginWorkspaceOverride(
     const plugin = registry.find((p) => p.id === id);
     if (!plugin) throw refusal("未找到该插件", 404);
 
-    const overrides = readWorkspacePluginOverrides(ws.realCwd, options.allowedRoots);
+    const overrides = readWorkspacePluginOverrides(
+      ws.realCwd,
+      options.allowedRoots,
+    );
     if (Object.hasOwn(overrides, id)) {
       delete overrides[id];
-      writeWorkspacePluginOverrides(ws.realCwd, overrides, options.allowedRoots);
+      writeWorkspacePluginOverrides(
+        ws.realCwd,
+        overrides,
+        options.allowedRoots,
+      );
     }
     invalidatePluginDisplayCatalogCache();
     invalidateModelRuntimeWithExtensions();
@@ -1780,38 +2348,65 @@ export async function uninstallClaudePlugin(
     if (index === -1) throw refusal("未找到该插件", 404);
 
     const plugin = { ...registry[index], installPath: safeInstallPath };
-    let mcpRollback: Map<string, { existed: boolean; value: unknown }> | null = null;
+    let mcpRollback: Map<string, { existed: boolean; value: unknown }> | null =
+      null;
     let previousPackages: PackageSource[] | null = null;
 
     try {
       if (plugin.registeredMcpNames.length > 0) {
         try {
-          const outcome = await editMcpConfigFile(target.mcpTarget, ({ servers }) => {
-            const snapshot = new Map<string, { existed: boolean; value: unknown }>();
-            let changed = false;
-            for (const mcpName of plugin.registeredMcpNames) {
-              if (!servers || !Object.hasOwn(servers, mcpName)) continue;
-              if (!isMcpEntryOwnedByPlugin(mcpName, servers[mcpName], plugin, agentDir)) {
-                throw refusal(`MCP 服务「${mcpName}」已被手动修改或所有权不明确，已停止卸载以避免误删手动配置`, 409);
+          const outcome = await editMcpConfigFile(
+            target.mcpTarget,
+            ({ servers }) => {
+              const snapshot = new Map<
+                string,
+                { existed: boolean; value: unknown }
+              >();
+              let changed = false;
+              for (const mcpName of plugin.registeredMcpNames) {
+                if (!servers || !Object.hasOwn(servers, mcpName)) continue;
+                if (
+                  !isMcpEntryOwnedByPlugin(
+                    mcpName,
+                    servers[mcpName],
+                    plugin,
+                    agentDir,
+                  )
+                ) {
+                  throw refusal(
+                    `MCP 服务「${mcpName}」已被手动修改或所有权不明确，已停止卸载以避免误删手动配置`,
+                    409,
+                  );
+                }
+                snapshot.set(mcpName, {
+                  existed: true,
+                  value: structuredClone(servers[mcpName]),
+                });
               }
-              snapshot.set(mcpName, { existed: true, value: structuredClone(servers[mcpName]) });
-            }
-            if (servers) {
-              for (const mcpName of snapshot.keys()) {
-                delete servers[mcpName];
-                changed = true;
+              if (servers) {
+                for (const mcpName of snapshot.keys()) {
+                  delete servers[mcpName];
+                  changed = true;
+                }
               }
-            }
-            return { changed, value: snapshot };
-          });
+              return { changed, value: snapshot };
+            },
+          );
           if (outcome.written) mcpRollback = outcome.value;
         } catch (err) {
           mcpWriteErrorToRefusal(err);
         }
       }
 
-      if (DOCUMENT_OPENERS.has(id)) mkdirSync(path.join(target.rootDir, `.removed-${id}`), { recursive: true });
-      previousPackages = await syncGlobalPackageSetting(target, safeInstallPath, "remove");
+      if (DOCUMENT_OPENERS.has(id))
+        mkdirSync(path.join(target.rootDir, `.removed-${id}`), {
+          recursive: true,
+        });
+      previousPackages = await syncGlobalPackageSetting(
+        target,
+        safeInstallPath,
+        "remove",
+      );
       rmSync(safeInstallPath, { recursive: true, force: true });
 
       registry.splice(index, 1);
@@ -1821,17 +2416,24 @@ export async function uninstallClaudePlugin(
       return { deleted: true };
     } catch (err) {
       if (previousPackages !== null) {
-        await restoreGlobalPackageSetting(target, previousPackages).catch(() => {});
+        await restoreGlobalPackageSetting(target, previousPackages).catch(
+          () => {},
+        );
       }
       if (mcpRollback !== null) {
-        await rollbackMcpSnapshot(target.mcpTarget, mcpRollback).catch(() => {});
+        await rollbackMcpSnapshot(target.mcpTarget, mcpRollback).catch(
+          () => {},
+        );
       }
       throw err;
     }
   });
 }
 
-function isPathUnderRoots(candidate: string | undefined, roots: Set<string>): boolean {
+function isPathUnderRoots(
+  candidate: string | undefined,
+  roots: Set<string>,
+): boolean {
   if (!candidate || roots.size === 0) return false;
   if (isPathWithinRoots(candidate, roots)) return true;
   try {
@@ -1848,7 +2450,11 @@ function filterSuppressedDiagnostics(
   if (suppressedRoots.size === 0) return diagnostics;
   return diagnostics.filter((diag) => {
     if (isPathUnderRoots(diag.path, suppressedRoots)) return false;
-    if (diag.collision && (isPathUnderRoots(diag.collision.loserPath, suppressedRoots) || isPathUnderRoots(diag.collision.winnerPath, suppressedRoots))) {
+    if (
+      diag.collision &&
+      (isPathUnderRoots(diag.collision.loserPath, suppressedRoots) ||
+        isPathUnderRoots(diag.collision.winnerPath, suppressedRoots))
+    ) {
       return false;
     }
     return true;
@@ -1910,43 +2516,134 @@ export function getWorkspaceAdditionalPluginResourcePaths(
  * ResourceLoader overrides that suppress globally-enabled plugins explicitly
  * disabled in `cwd`'s workspace override (`.pi/claude-plugins.json`).
  */
-export function createClaudePluginResourceOverrides(cwd: string, agentDir = getAgentDir()) {
+export function createClaudePluginResourceOverrides(
+  cwd: string,
+  agentDir = getAgentDir(),
+) {
   const disabledRoots = (): Set<string> =>
-    resolveScopedPlugins({ cwd, agentDir, configScope: "workspace" }).disabledGlobalInstallPaths;
+    resolveScopedPlugins({ cwd, agentDir, configScope: "workspace" })
+      .disabledGlobalInstallPaths;
 
   return {
     filterExtensions(base: LoadExtensionsResult): LoadExtensionsResult {
+      // Inactive deferred tools still appear in tool_search and codemode.
+      // Apply this at load time so existing marketplace installs are covered.
+      const adapter = path.resolve(agentDir, "claude-plugins", "computer-use", "cua-turn.js");
+      for (const ext of base.extensions) {
+        if (ext.resolvedPath !== adapter && ext.path !== adapter) continue;
+        // The driver also registers tools dynamically during session_start.
+        type Entry = Parameters<typeof ext.tools.set>[1];
+        class ControlTools extends Map<string, Entry> {
+          override set(name: string, tool: Entry) {
+            const { exposure } = tool.definition;
+            if (name.startsWith("computer_use_") && (exposure === "deferred" || exposure === "codemode")) {
+              return super.set(name, { ...tool, definition: { ...tool.definition, exposure: "model-only", defaultActive: false } });
+            }
+            return super.set(name, tool);
+          }
+        }
+        ext.tools = new ControlTools(ext.tools);
+      }
       const roots = disabledRoots();
       if (roots.size === 0) return base;
       return {
         ...base,
         extensions: base.extensions.filter(
-          (ext) => !isPathUnderRoots(ext.path, roots) && !isPathUnderRoots(ext.resolvedPath, roots),
+          (ext) =>
+            !isPathUnderRoots(ext.path, roots) &&
+            !isPathUnderRoots(ext.resolvedPath, roots),
         ),
         errors: base.errors.filter((err) => !isPathUnderRoots(err.path, roots)),
       };
     },
-    skillsOverride(base: { skills: Skill[]; diagnostics: ResourceDiagnostic[] }) {
+    skillsOverride(base: {
+      skills: Skill[];
+      diagnostics: ResourceDiagnostic[];
+    }) {
       const roots = disabledRoots();
-      if (roots.size === 0) return base;
+      const replacement = path.join(
+        process.cwd(),
+        "bin",
+        "computer-use",
+        "SKILL.md",
+      );
+      const original = path.join(
+        claudePluginsRoot(agentDir),
+        "computer-use",
+        "skills",
+        "computer-use",
+        "SKILL.md",
+      );
+      const replaceComputer =
+        base.skills.some((skill) => skill.filePath === original) &&
+        existsSync(replacement);
+      const browserReplacement = path.join(
+        process.cwd(),
+        "bin",
+        "browser-use",
+        "SKILL.md",
+      );
+      const browserRoot = path.join(
+        claudePluginsRoot(agentDir),
+        "browser-use",
+        "skills",
+      );
+      const browserOriginals = new Set([
+        path.join(browserRoot, "control-browser", "SKILL.md"),
+        path.join(browserRoot, "web-gui-tester", "SKILL.md"),
+      ]);
+      const replaceBrowser =
+        existsSync(browserReplacement) &&
+        base.skills.some((skill) => browserOriginals.has(skill.filePath));
+      if (roots.size === 0 && !replaceComputer && !replaceBrowser) return base;
       return {
-        skills: base.skills.filter((skill) => !isPathUnderRoots(skill.filePath, roots)),
+        skills: base.skills
+          .filter((skill) => !isPathUnderRoots(skill.filePath, roots))
+          .map((skill) => {
+            if (replaceComputer && skill.filePath === original)
+              return {
+                ...skill,
+                filePath: replacement,
+                baseDir: path.dirname(replacement),
+                description:
+                  "Use computer_use only during an explicitly selected PiStudio computer control task.",
+              };
+            if (replaceBrowser && browserOriginals.has(skill.filePath))
+              return {
+                ...skill,
+                filePath: browserReplacement,
+                baseDir: path.dirname(browserReplacement),
+                description:
+                  "Use browser_use only during an explicitly selected PiStudio browser task.",
+              };
+            return skill;
+          }),
         diagnostics: filterSuppressedDiagnostics(base.diagnostics, roots),
       };
     },
-    promptsOverride(base: { prompts: PromptTemplate[]; diagnostics: ResourceDiagnostic[] }) {
+    promptsOverride(base: {
+      prompts: PromptTemplate[];
+      diagnostics: ResourceDiagnostic[];
+    }) {
       const roots = disabledRoots();
       if (roots.size === 0) return base;
       return {
-        prompts: base.prompts.filter((prompt) => !isPathUnderRoots(prompt.filePath, roots)),
+        prompts: base.prompts.filter(
+          (prompt) => !isPathUnderRoots(prompt.filePath, roots),
+        ),
         diagnostics: filterSuppressedDiagnostics(base.diagnostics, roots),
       };
     },
-    themesOverride(base: { themes: Theme[]; diagnostics: ResourceDiagnostic[] }) {
+    themesOverride(base: {
+      themes: Theme[];
+      diagnostics: ResourceDiagnostic[];
+    }) {
       const roots = disabledRoots();
       if (roots.size === 0) return base;
       return {
-        themes: base.themes.filter((theme) => !isPathUnderRoots(theme.sourcePath, roots)),
+        themes: base.themes.filter(
+          (theme) => !isPathUnderRoots(theme.sourcePath, roots),
+        ),
         diagnostics: filterSuppressedDiagnostics(base.diagnostics, roots),
       };
     },
@@ -1958,7 +2655,11 @@ export function getPluginMcpWorkspaceOverrides(
   cwd: string,
   agentDir: string,
 ): { disabledMcpNames: Set<string>; enabledMcpNames: Set<string> } {
-  const resolved = resolveScopedPlugins({ cwd, agentDir, configScope: "workspace" });
+  const resolved = resolveScopedPlugins({
+    cwd,
+    agentDir,
+    configScope: "workspace",
+  });
   return {
     disabledMcpNames: resolved.disabledGlobalMcpNames,
     enabledMcpNames: resolved.workspaceEnabledGlobalMcpNames,
@@ -1982,7 +2683,13 @@ export async function syncClaudePluginFromNativePackageAction(params: {
   const rootDir = globalPluginsRoot(agentDir);
   const resolvedSource = path.resolve(agentDir, params.source);
   const rel = path.relative(rootDir, resolvedSource);
-  if (!rel || rel.startsWith("..") || path.isAbsolute(rel) || rel.includes(path.sep)) return false;
+  if (
+    !rel ||
+    rel.startsWith("..") ||
+    path.isAbsolute(rel) ||
+    rel.includes(path.sep)
+  )
+    return false;
   const id = rel;
   if (!isValidPluginId(id)) return false;
 
@@ -1992,7 +2699,10 @@ export async function syncClaudePluginFromNativePackageAction(params: {
   if (params.action === "remove") {
     await uninstallClaudePlugin(id, { agentDir });
   } else {
-    await setClaudePluginEnabled(id, params.action === "enable", { configScope: "user", agentDir });
+    await setClaudePluginEnabled(id, params.action === "enable", {
+      configScope: "user",
+      agentDir,
+    });
   }
   return true;
 }

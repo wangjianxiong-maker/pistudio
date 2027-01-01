@@ -69,7 +69,8 @@ export function decodePanel(raw: string | null, sessionId: string, cwd: string):
     for (const a of agents) ids.add(`agent:${a.sessionId}`);
     if (p.files === true) ids.add('__uwork_files__');
     const order = list(p.order).filter(str);
-    const active = ids.has(p.active) || p.active === '__uwork_new_tab__' ? p.active : null;
+    const ownedPanel = p.active === `browser:${sessionId}`;
+    const active = ids.has(p.active) || ownedPanel || p.active === '__uwork_new_tab__' ? p.active : null;
     return { tabs, apps, agents, active, order, files: p.files === true, open: p.open === true, expanded: p.expanded === true,
       recent: list(p.recent).filter(t => str(t?.id) && str(t.label) && str(t.filePath) && ['files','file','terminal'].includes(t.kind) && Number.isFinite(t.closedAt)),
       sidebar: p.sidebar !== false, sidebarAlongside: p.sidebarAlongside === true, leftWidth: Number(p.leftWidth), rightWidth: Number(p.rightWidth) };
