@@ -37,6 +37,7 @@ function runHandleSessionDeleted(capturedSelectedSession, active) {
     invalidateWorkspaceRestore() {},
     deletedPanel: {}, parkedPanels: { current: new Map() }, fileWorkspaceStatesRef: { current: new Map() },
     activeDiagrams: { current: new Map() }, lastPanelOpen: { current: new Map() }, setMcpAppTabs() {},
+    closeBrowser(id) { assert.equal(id, "gone-session"); },
     clearTabOpenSession() {},
     setRefreshKey: () => { state.refreshBumped = true; },
     setNewSessionDraftId: (id) => { state.newSessionDraftId = id; },

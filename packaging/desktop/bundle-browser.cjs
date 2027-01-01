@@ -35,7 +35,15 @@ if (!fs.readdirSync(dest).some((name) => name.startsWith("LICENSE")))
   throw new Error("Missing Chromium license");
 if (!windows)
   execFileSync("codesign", ["--verify", "--strict", executablePath]);
-else
+else if (shell.browserVersion === "153.0.8010.12") {
+  // This exact Google Chrome for Testing win64 shell ships without an
+  // Authenticode certificate. Pin every file from the official distribution:
+  // https://storage.googleapis.com/chrome-for-testing-public/153.0.8010.12/win64/chrome-headless-shell-win64.zip
+  // ZIP SHA-256: 7aec872f3090e639c4237467624ea863c20fe2878914c93a6556bdbb52aa6c4c
+  const { browserDigest } = require("./verify-browser.cjs");
+  if (browserDigest(dest) !== "d160b9beeb0b14a142f4c07620ef849995f48d86a9fc7c5e1d578cec3e385dab")
+    throw new Error("Windows browser differs from the verified Google distribution");
+} else
   execFileSync(
     "powershell.exe",
     [

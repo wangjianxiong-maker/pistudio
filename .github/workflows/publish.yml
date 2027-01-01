@@ -77,8 +77,8 @@ jobs:
             npm pack --pack-destination "$RUNNER_TEMP"
             npm publish "$RUNNER_TEMP"/wangjianxiong-pistudio-*.tgz --access public
           fi
-      - name: Preserve the exact npm tarball if publishing fails
-        if: failure()
+      - name: Preserve the exact npm tarball for the GitHub release
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: npm-${{ github.ref_name }}
@@ -236,7 +236,8 @@ jobs:
   release:
     # The installers are the release's own assets; npm and the image publish in
     # parallel, so a registry hiccup does not cost the tag its release.
-    needs: [desktop]
+    needs: [desktop, npm]
+    if: ${{ !cancelled() && needs.desktop.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -253,6 +254,7 @@ jobs:
             assets/**/*.dmg
             assets/**/*.exe
             assets/control-macos/PiStudio-Control.zip*
+            assets/npm-*/wangjianxiong-pistudio-*.tgz
 
   homebrew:
     # The tap lives in wangjianxiong-maker/homebrew-pistudio. Its write deploy
